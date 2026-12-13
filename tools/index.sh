@@ -32,7 +32,11 @@ for d in */; do
   pic=""
   for ext in svg png jpg webp; do [ -f "$d/thumb.$ext" ] && { pic="$d/thumb.$ext"; break; }; done
   printf '<a class="card" href="%s/">' "$d"
-  if [ -n "$pic" ]; then printf '<img class="pic" src="%s" alt="">' "$pic"; else printf '<span class="pic"></span>'; fi
+  if [ -n "$pic" ]; then
+    case "$pic" in *.svg) mime=image/svg+xml;; *.png) mime=image/png;; *.jpg) mime=image/jpeg;; *) mime=image/webp;; esac
+    # inlined, so the card never depends on a second request (a CDN once served an empty copy of the file)
+    printf '<img class="pic" src="data:%s;base64,%s" alt="">' "$mime" "$(base64 -w0 "$pic")"
+  else printf '<span class="pic"></span>'; fi
   printf '<span class="body"><b>%s</b><span>%s</span></span></a>\n' "$(printf '%s' "${title:-$d}" | esc)" "$(printf '%s' "$desc" | esc)"
 done
 echo '</div></main></body></html>'
