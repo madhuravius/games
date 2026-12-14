@@ -1343,6 +1343,7 @@
   });
   addEventListener("pointercancel", () => { g = null; });
   document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
+  addEventListener("blur", pause);     // alt-tab or cmd-tab leaves the page visible, so visibilitychange never fires
   addEventListener("contextmenu", (e) => e.preventDefault());
   // The ? button: credits, and how to play for whatever the player is on.
   const infoBtn = $("info"), aboutEl = $("about");
@@ -1393,7 +1394,7 @@
   volEl.addEventListener("change", () => volEl.blur());     // so the arrow keys steer the snake, not the slider
   // Browsers keep audio locked until the first tap or key. Make the context on the very first gesture (the sounds start baking on the title screen),
   // and resume it on every gesture after, since a phone call or another tab can suspend it again.
-  function unlock() { if (!A.ctx) A.init(); if (A.ctx && A.ctx.state !== "running" && A.ctx.state !== "closed") A.ctx.resume(); }
+  function unlock() { if (!A.ctx) A.init(); if (A.ctx && state !== "paused" && A.ctx.state !== "running" && A.ctx.state !== "closed") A.ctx.resume(); }   // never wake the audio under a pause: only resume() does that
   for (const ev of ["pointerdown", "pointerup", "keydown", "touchend", "click"]) addEventListener(ev, unlock, { capture: true, passive: true });
   applyCalm();
   addEventListener("resize", () => { sizeUi(); sizeBackdrop(); });
