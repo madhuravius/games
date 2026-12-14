@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#2b3a1f"/>
+  <!-- pole -->
+  <rect x="30" y="8" width="4" height="52" rx="1.5" fill="#e8c25a"/>
+  <!-- top: spearhead -->
+  <path d="M32 3 L37 12 L32 15 L27 12 Z" fill="#ffd75e"/>
+  <!-- crossbar -->
+  <rect x="12" y="17" width="40" height="4" rx="2" fill="#e8c25a"/>
+  <circle cx="12" cy="19" r="3" fill="#ffd75e"/>
+  <circle cx="52" cy="19" r="3" fill="#ffd75e"/>
+  <!-- banner -->
+  <path d="M16 21 H48 V44 L32 52 L16 44 Z" fill="#c62828"/>
+  <path d="M16 21 H48 V44 L32 52 L16 44 Z" fill="none" stroke="#ffd75e" stroke-width="2.5" stroke-linejoin="round"/>
+  <!-- emblem -->
+  <circle cx="32" cy="32" r="6" fill="#ffd75e"/>
+  <circle cx="32" cy="32" r="2.6" fill="#c62828"/>
+</svg>

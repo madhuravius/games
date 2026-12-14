@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gaul Command</title>
+  <meta name="description" content="A Roman fort holds the line against Gaulish raiders. Send the legion, guard the supplies, grow a colony.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <style>html,body{background:#000}</style>
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+    { "imports": {
+        "three": "./vendor/three/three.module.min.js",
+        "three/addons/": "./vendor/three/addons/"
+    } }
+  </script>
+  <link rel="modulepreload" href="./vendor/three/three.module.min.js">
+  <link rel="modulepreload" href="./game.js">
+</head>
+<body>
+  <canvas id="game" aria-label="Gaul Command, a top-down strategy game"></canvas>
+
+  <div id="status" class="pane" hidden role="status" aria-live="polite"></div>
+  <div id="brand" class="pane" hidden>GAUL COMMAND</div>
+  <div id="say" class="pane" role="status" aria-live="polite"></div>
+  <button id="mute" class="pane" hidden type="button" aria-label="Mute sound" aria-pressed="false">♪</button>
+  <button id="info" class="pane" hidden type="button" aria-label="About and how to play" aria-expanded="false" aria-controls="about">?</button>
+  <div id="about" class="pane" hidden></div>
+
+  <div id="splash">
+    <div id="card" class="pane">
+      <img id="logo" class="logo" src="assets/logo.svg" alt="" width="104" height="111">
+      <h1>Gaul Command</h1>
+      <div class="ribbon"><span>Hold the line</span></div>
+      <p>Send the legion. Bring them home.</p>
+      <button id="play" type="button" disabled>Loading…</button>
+      <div id="load" aria-hidden="true"><i></i></div>
+      <small>Guard the supplies. Click to send your squad.</small>
+      <button id="howto" type="button" aria-controls="about">How to play</button>
+    </div>
+  </div>
+
+  <script type="module" src="./game.js"></script>
+</body>
+</html>

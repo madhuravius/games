@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" role="img" aria-label="Blob Jam">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" role="img" aria-label="Amoeba Beat">
 <defs>
 <radialGradient id="bg" cx=".5" cy=".5" r=".8"><stop offset="0" stop-color="#2c8a86"/><stop offset=".6" stop-color="#2a4f9a"/><stop offset="1" stop-color="#2a1a6e"/></radialGradient>
 <radialGradient id="g" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#c9ffe8"/><stop offset=".55" stop-color="#35d6a0"/><stop offset="1" stop-color="#1a9c80"/></radialGradient>

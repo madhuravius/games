@@ -1,0 +1,7 @@
+The centurion's voice lines in this folder are synthesized with Piper (https://github.com/rhasspy/piper),
+voice en_GB-northern_english_male-medium, which is trained on the "Crowdsourced high-quality UK and Ireland English
+Dialect speech data set" (Google, OpenSLR 83, https://openslr.org/83, licensed CC BY-SA 4.0).
+
+The generated clips were adapted: text rendered with Piper, then low-passed and roughened with ffmpeg
+(tools/gen_voice.py). They are shared under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
+The rest of the game is MIT (see LICENSE).
