@@ -172,8 +172,8 @@ body.lost .alarm { display: none; }
 @media (prefers-reduced-motion: reduce) { #coachdim { transition: none; } }
 
 /* moves left before the squad must return to base: pips to the right of the stamina bar */
-#vitals .moves { position: relative; display: flex; gap: 3px; margin-left: 2px; min-width: 0; }
-#vitals .moves::before { content: 'TURNS'; position: absolute; left: 0; bottom: 100%; margin-bottom: 4px; font: 800 9px/1 var(--font); letter-spacing: .14em; color: #ffd75e; }
+#vitals .moves { display: flex; align-items: center; gap: 3px; margin-left: 2px; min-width: 0; }
+#vitals .moves::before { content: 'TURNS'; margin-right: 3px; font: 800 9px/1 var(--font); letter-spacing: .14em; color: #ffd75e; }
 #vitals .moves u { all: unset; display: block; width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box; border: 2px solid #ffd75e; background: #ffd75e; transition: background .2s; }
 #vitals .moves u.spent { background: transparent; opacity: .5; }
 #vitals .moves u.last { animation: lowbar 1s ease-in-out infinite; }
