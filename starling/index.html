@@ -73,9 +73,11 @@
       #boot.fail .orrery, #boot.fail .bar { opacity: .25; }
       #boot.fail .o { animation-play-state: paused; }
       #boot.fail .step { opacity: .95; color: #ffc9a8; font-size: 11px; text-transform: none; letter-spacing: .06em; }
+      #boot.fail .keys { display: none; }
+      #boot.ask .enter { display: inline-block; margin-top: 18px; }
       @media (prefers-reduced-motion: reduce) { #boot .o, #boot .sun, #boot .in { animation: none; } #boot { transition-duration: .3s, 0s; transition-delay: 0s, .3s; } }
     </style>
-    <script type="module" crossorigin src="./assets/index-UUQ5d43b.js"></script>
+    <script type="module" crossorigin src="./assets/index-ZrQiHRVT.js"></script>
   </head>
   <body class="intro">
     <div id="boot" role="status" aria-live="polite">
@@ -88,7 +90,7 @@
         <button class="enter" type="button">enter</button>
         <p class="keys"><span class="mouse">drag to orbit · scroll to zoom · click a world to fly there<br />M star map · S whole system · [ ] time</span><span class="touch">drag to orbit · pinch to zoom<br />tap a world to fly there</span></p>
       </div>
-      <noscript>Starling needs JavaScript and WebGL 2.</noscript>
+      <noscript>Starling needs JavaScript and a graphics card (WebGL 2).</noscript>
     </div>
   </body>
 </html>
