@@ -6664,6 +6664,8 @@ void main() {
 #ui input{-webkit-appearance:none;appearance:none;width:160px;height:1px;background:rgba(255,255,255,.5);outline:none;margin:0}
 #ui input::-webkit-slider-thumb{-webkit-appearance:none;width:7px;height:7px;border-radius:50%;background:#fff;cursor:pointer}
 @media (max-width:720px){#ui .speed{position:fixed;z-index:5;left:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px))}#ui .side{max-height:calc(100dvh - 120px);overflow-y:auto}}
+/* a phone: no room for the list of worlds beside the picture. Drag, pinch and tap a world (or its label) instead. */
+@media (max-width:480px),(max-height:480px) and (max-width:920px){#ui .names{display:none}}
 @media (pointer:coarse){
   #ui .names{gap:17px;font-size:12px}
   #ui .speed{padding:16px 18px}
