@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Starling (engine demo)</title>
+    <meta name="description" content="Not a game: a real-time star-system engine to look around in. The Solar System with its moons and eclipses, and 80 nearby stars to fly between." />
+    <meta name="theme-color" content="#000005" />
+    <meta property="og:title" content="Starling (engine demo)" />
+    <meta property="og:description" content="Not a game: a real-time star-system engine to look around in. The Solar System and 80 nearby stars." />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="thumb.svg" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #000; overscroll-behavior: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+      canvas { display: block; }
+
+      /* Loader: shown before any script runs, animated on the compositor so it keeps moving while the
+         page is busy baking the sky and compiling shaders. src/loader.js drives the bar and the fade. */
+      #boot { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 24px; box-sizing: border-box;
+        color: #fff; font: 11px/1.6 ui-sans-serif, system-ui, sans-serif; letter-spacing: .14em; text-transform: lowercase; text-align: center;
+        background:
+          radial-gradient(1px 1px at 12% 22%, rgba(255,255,255,.8), transparent 60%), radial-gradient(1px 1px at 81% 14%, rgba(255,255,255,.7), transparent 60%),
+          radial-gradient(1.5px 1.5px at 67% 71%, rgba(190,215,255,.8), transparent 60%), radial-gradient(1px 1px at 28% 83%, rgba(255,255,255,.6), transparent 60%),
+          radial-gradient(1px 1px at 91% 56%, rgba(255,230,200,.7), transparent 60%), radial-gradient(1px 1px at 6% 61%, rgba(255,255,255,.5), transparent 60%),
+          radial-gradient(1.5px 1.5px at 44% 9%, rgba(255,240,220,.7), transparent 60%), radial-gradient(1px 1px at 56% 92%, rgba(255,255,255,.5), transparent 60%),
+          radial-gradient(1px 1px at 36% 41%, rgba(200,220,255,.45), transparent 60%), radial-gradient(1px 1px at 74% 36%, rgba(255,255,255,.4), transparent 60%),
+          radial-gradient(ellipse at 50% 46%, #080d1c 0%, #03050b 50%, #000 100%);
+        transition: opacity 1.6s ease, visibility 0s linear 1.6s; }
+      #boot.done { opacity: 0; visibility: hidden; pointer-events: none; }
+      #boot .in { width: min(360px, 100%); animation: boot-in 1.2s ease both; }
+      @keyframes boot-in { from { opacity: 0; transform: translateY(6px); } }
+      #boot .orrery { position: relative; width: 132px; height: 132px; margin: 0 auto 30px; }
+      #boot .orrery i { position: absolute; inset: 0; margin: auto; border-radius: 50%; }
+      #boot .sun { width: 14px; height: 14px; background: radial-gradient(circle, #fff 0%, #ffe2a8 45%, #ffb347 100%);
+        box-shadow: 0 0 14px 4px rgba(255,190,100,.55), 0 0 44px 14px rgba(255,150,60,.22); animation: boot-pulse 3.2s ease-in-out infinite; }
+      #boot .o { border: 1px dashed rgba(184,200,240,.28); animation: boot-spin linear infinite; }
+      #boot .o::after { content: ""; position: absolute; top: 50%; left: -3px; width: 5px; height: 5px; margin-top: -3px; border-radius: 50%; background: #9fc4ff; box-shadow: 0 0 6px rgba(140,190,255,.9); }
+      #boot .o1 { width: 44px; height: 44px; animation-duration: 3.4s; }
+      #boot .o1::after { background: #d9c7a6; box-shadow: 0 0 5px rgba(230,210,170,.8); width: 4px; height: 4px; }
+      #boot .o2 { width: 84px; height: 84px; animation-duration: 6.8s; }
+      #boot .o3 { width: 130px; height: 130px; animation-duration: 13s; }
+      #boot .o3::after { background: #e8b98a; box-shadow: 0 0 7px rgba(240,180,120,.8); width: 7px; height: 7px; left: -4px; margin-top: -4px; }
+      @keyframes boot-spin { to { transform: rotate(360deg); } }
+      @keyframes boot-pulse { 50% { box-shadow: 0 0 18px 6px rgba(255,190,100,.7), 0 0 56px 18px rgba(255,150,60,.28); } }
+      #boot h1 { margin: 0 0 8px; padding-left: .62em; font: 300 30px/1.1 ui-sans-serif, system-ui, sans-serif; letter-spacing: .62em; text-transform: lowercase; }
+      #boot .tag { margin: 0 0 30px; opacity: .6; }
+      #boot .bar { height: 1px; width: 220px; max-width: 100%; margin: 0 auto 12px; background: rgba(255,255,255,.18); overflow: hidden; }
+      #boot .bar i { display: block; height: 100%; background: #fff; transform-origin: left; transform: scaleX(.03); transition: transform .5s ease-out; }
+      #boot .step { min-height: 1.6em; opacity: .55; font-size: 10px; }
+      #boot .keys { margin: 26px 0 0; opacity: .34; font-size: 10px; line-height: 2; }
+      /* Title state: loading is done, the scene shows through with no interface, and Enter lets you in. */
+      #boot .in { transition: opacity .5s ease; }
+      #boot.swap .in { opacity: 0; }
+      #boot.title { background: radial-gradient(ellipse at 22% 78%, rgba(0,0,6,.55) 0%, rgba(0,0,6,0) 55%); place-items: end start; padding: clamp(24px, 7vw, 96px); text-align: left; transition: opacity 1.4s ease, visibility 0s linear 1.4s; }
+      #boot.title .orrery, #boot.title .bar, #boot.title .step { display: none; }
+      #boot.title h1 { padding-left: 0; font-size: clamp(30px, 5vw, 46px); text-shadow: 0 0 24px rgba(0,0,0,.8); }
+      #boot.title .tag { margin-bottom: 26px; opacity: .75; text-shadow: 0 0 10px #000; }
+      #boot.title .keys { margin-top: 22px; opacity: .5; text-shadow: 0 0 8px #000; }
+      #boot .enter { display: none; height: 40px; padding: 0 26px 0 calc(26px + .3em); border-radius: 6px; background: rgba(4,6,14,.6); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+        border: 1px solid rgba(255,255,255,.45); color: #fff; font: 12px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: .3em; text-transform: lowercase; cursor: pointer; transition: background .2s, border-color .2s; }
+      #boot .enter:hover, #boot .enter:focus-visible { background: rgba(255,255,255,.14); border-color: #fff; outline: none; }
+      #boot.title .enter { display: inline-block; }
+      /* no interface until you enter */
+      #ui { transition: opacity 1.2s ease; }
+      body.intro #ui, body.intro #smBar, body.intro #gear, body.intro #fsBtn, body.intro #panel, body.intro #fps, body.intro .lbl { opacity: 0 !important; pointer-events: none !important; }
+      #boot .keys .touch { display: none; }
+      @media (pointer: coarse) { #boot .keys .mouse { display: none; } #boot .keys .touch { display: inline; } #boot .enter { height: 46px; padding: 0 32px 0 calc(32px + .3em); } }
+      #boot.title { padding-bottom: calc(clamp(24px, 7vw, 96px) + env(safe-area-inset-bottom, 0px)); }
+      #boot.fail .orrery, #boot.fail .bar { opacity: .25; }
+      #boot.fail .o { animation-play-state: paused; }
+      #boot.fail .step { opacity: .95; color: #ffc9a8; font-size: 11px; text-transform: none; letter-spacing: .06em; }
+      @media (prefers-reduced-motion: reduce) { #boot .o, #boot .sun, #boot .in { animation: none; } #boot { transition-duration: .3s, 0s; transition-delay: 0s, .3s; } }
+    </style>
+    <script type="module" crossorigin src="./assets/index-BLT_gmTi.js"></script>
+  </head>
+  <body class="intro">
+    <div id="boot" role="status" aria-live="polite">
+      <div class="in">
+        <div class="orrery" aria-hidden="true"><i class="o o3"></i><i class="o o2"></i><i class="o o1"></i><i class="sun"></i></div>
+        <h1>Starling</h1>
+        <p class="tag">a star-system engine · the solar system and the stars next door</p>
+        <div class="bar" aria-hidden="true"><i></i></div>
+        <div class="step">loading</div>
+        <button class="enter" type="button">enter</button>
+        <p class="keys"><span class="mouse">drag to orbit · scroll to zoom · click a world to fly there<br />M star map · S whole system · [ ] time</span><span class="touch">drag to orbit · pinch to zoom<br />tap a world to fly there</span></p>
+      </div>
+      <noscript>Starling needs JavaScript and WebGL 2.</noscript>
+    </div>
+  </body>
+</html>
