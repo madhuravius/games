@@ -21,6 +21,5 @@
 <circle cx="248" cy="55" r="1.6" fill="#cfcfcf"/>
 <circle cx="52" cy="146" r="9" fill="#e0b98a"/>
 <ellipse cx="52" cy="146" rx="16" ry="4" fill="none" stroke="#e8d3b0" stroke-opacity=".8" stroke-width="1.4" transform="rotate(-18 52 146)"/>
-<text x="160" y="176" text-anchor="middle" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="13" font-weight="300" letter-spacing="7">STARLING</text>
-<text x="160" y="191" text-anchor="middle" fill="#b8c8f0" fill-opacity=".85" font-family="ui-sans-serif,system-ui,sans-serif" font-size="7.5" letter-spacing="3.2">STAR-SYSTEM ENGINE · NOT A GAME</text>
+<text x="160" y="184" text-anchor="middle" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="13" font-weight="300" letter-spacing="7">STARLING</text>
 </svg>

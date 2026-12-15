@@ -3,11 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Starling (engine demo)</title>
-    <meta name="description" content="Not a game: a real-time star-system engine to look around in. The Solar System with its moons and eclipses, and 80 nearby stars to fly between." />
+    <title>Starling</title>
+    <meta name="description" content="A real-time star-system engine to look around in: the Solar System with its moons and eclipses, and 80 nearby stars to fly between." />
     <meta name="theme-color" content="#000005" />
-    <meta property="og:title" content="Starling (engine demo)" />
-    <meta property="og:description" content="Not a game: a real-time star-system engine to look around in. The Solar System and 80 nearby stars." />
+    <meta property="og:title" content="Starling" />
+    <meta property="og:description" content="A real-time star-system engine to look around in: the Solar System and 80 nearby stars." />
     <meta property="og:type" content="website" />
     <meta property="og:image" content="thumb.svg" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
@@ -63,7 +63,7 @@
       #boot.title .enter { display: inline-block; }
       /* no interface until you enter */
       #ui { transition: opacity 1.2s ease; }
-      body.intro #ui, body.intro #smBar, body.intro #gear, body.intro #fsBtn, body.intro #panel, body.intro #fps, body.intro .lbl { opacity: 0 !important; pointer-events: none !important; }
+      body.intro #ui, body.intro #smBar, body.intro #gear, body.intro #fsBtn, body.intro #panel, body.intro #about, body.intro #fps, body.intro .lbl { opacity: 0 !important; pointer-events: none !important; }
       #boot .keys .touch { display: none; }
       @media (pointer: coarse) { #boot .keys .mouse { display: none; } #boot .keys .touch { display: inline; } #boot .enter { height: 46px; padding: 0 32px 0 calc(32px + .3em); } }
       #boot.title { padding-bottom: calc(clamp(24px, 7vw, 96px) + env(safe-area-inset-bottom, 0px)); }
@@ -72,14 +72,14 @@
       #boot.fail .step { opacity: .95; color: #ffc9a8; font-size: 11px; text-transform: none; letter-spacing: .06em; }
       @media (prefers-reduced-motion: reduce) { #boot .o, #boot .sun, #boot .in { animation: none; } #boot { transition-duration: .3s, 0s; transition-delay: 0s, .3s; } }
     </style>
-    <script type="module" crossorigin src="./assets/index-BLT_gmTi.js"></script>
+    <script type="module" crossorigin src="./assets/index-Cc_QZgtZ.js"></script>
   </head>
   <body class="intro">
     <div id="boot" role="status" aria-live="polite">
       <div class="in">
         <div class="orrery" aria-hidden="true"><i class="o o3"></i><i class="o o2"></i><i class="o o1"></i><i class="sun"></i></div>
         <h1>Starling</h1>
-        <p class="tag">a star-system engine · the solar system and the stars next door</p>
+        <p class="tag">the solar system and the stars next door</p>
         <div class="bar" aria-hidden="true"><i></i></div>
         <div class="step">loading</div>
         <button class="enter" type="button">enter</button>

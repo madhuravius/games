@@ -1,0 +1,11 @@
+Starling
+
+Code: MIT, see LICENSE.
+three.js (bundled): MIT, see LICENSE-three.txt.
+
+Surface maps (textures/):
+- Earth colour, water mask and night lights: NASA Blue Marble / Earth Observatory imagery (public domain), via the three.js examples.
+- Moon: NASA lunar imagery (public domain), via the three.js examples.
+- Mars: USGS/NASA Viking MDIM 2.1 colorized global mosaic (public domain), from Wikimedia Commons.
+
+Every other world, star and sky is generated in the browser.
