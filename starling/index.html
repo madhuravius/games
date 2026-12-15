@@ -12,7 +12,8 @@
     <meta property="og:image" content="thumb.svg" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #000; overscroll-behavior: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #000; overscroll-behavior: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+      input, textarea { user-select: text; -webkit-user-select: text; }   /* nothing on the page is text to copy, except what you type */
       canvas { display: block; }
 
       /* Loader: shown before any script runs, animated on the compositor so it keeps moving while the
@@ -72,7 +73,7 @@
       #boot.fail .step { opacity: .95; color: #ffc9a8; font-size: 11px; text-transform: none; letter-spacing: .06em; }
       @media (prefers-reduced-motion: reduce) { #boot .o, #boot .sun, #boot .in { animation: none; } #boot { transition-duration: .3s, 0s; transition-delay: 0s, .3s; } }
     </style>
-    <script type="module" crossorigin src="./assets/index-BbKE20p9.js"></script>
+    <script type="module" crossorigin src="./assets/index-NdE4CeSQ.js"></script>
   </head>
   <body class="intro">
     <div id="boot" role="status" aria-live="polite">
