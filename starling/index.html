@@ -62,9 +62,11 @@
         border: 1px solid rgba(255,255,255,.45); color: #fff; font: 12px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: .3em; text-transform: lowercase; cursor: pointer; transition: background .2s, border-color .2s; }
       #boot .enter:hover, #boot .enter:focus-visible { background: rgba(255,255,255,.14); border-color: #fff; outline: none; }
       #boot.title .enter { display: inline-block; }
-      /* no interface until you enter */
+      /* no interface until you enter, except the four small buttons top right: fullscreen, sound, settings, ? */
       #ui { transition: opacity 1.2s ease; }
-      body.intro #ui, body.intro #smBar, body.intro #gear, body.intro #fsBtn, body.intro #panel, body.intro #about, body.intro #fps, body.intro .lbl { opacity: 0 !important; pointer-events: none !important; }
+      body.intro #ui, body.intro #fps, body.intro .lbl { opacity: 0 !important; pointer-events: none !important; }
+      body.intro #smHome, body.intro #sysBtn, body.intro #smBtn, body.intro #panel .seed { display: none !important; }
+      body.intro #smBar, body.intro #panel, body.intro #about { z-index: 101 !important; }   /* above the loading and title screen */
       #boot .keys .touch { display: none; }
       @media (pointer: coarse) { #boot .keys .mouse { display: none; } #boot .keys .touch { display: inline; } #boot .enter { height: 46px; padding: 0 32px 0 calc(32px + .3em); } }
       #boot.title { padding-bottom: calc(clamp(24px, 7vw, 96px) + env(safe-area-inset-bottom, 0px)); }
@@ -73,7 +75,7 @@
       #boot.fail .step { opacity: .95; color: #ffc9a8; font-size: 11px; text-transform: none; letter-spacing: .06em; }
       @media (prefers-reduced-motion: reduce) { #boot .o, #boot .sun, #boot .in { animation: none; } #boot { transition-duration: .3s, 0s; transition-delay: 0s, .3s; } }
     </style>
-    <script type="module" crossorigin src="./assets/index-NdE4CeSQ.js"></script>
+    <script type="module" crossorigin src="./assets/index-BU8uNSkc.js"></script>
   </head>
   <body class="intro">
     <div id="boot" role="status" aria-live="polite">
