@@ -18,6 +18,8 @@ The landing page (`tools/index.sh`) builds one card per folder from that game's 
 Sections, in page order:
 
 - **Lab** (`lab`): the regular section, and the default when the tag is missing or has any other value.
-- **Kids** (`kids`): things made for small children, e.g. `mem-flash`.
+- **Kids' Games** (`kids`): things made for small children, e.g. `mem-flash`.
 
 Each tag must sit on one line, with the attributes in the order shown. A section with no games is left out.
+
+`.nojekyll` tells GitHub Pages to serve the folders as they are, without running Jekyll over them.

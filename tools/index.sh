@@ -2,7 +2,7 @@
 # Prints a landing page: one card per top-level folder with an index.html, grouped into sections.
 # From each game's own files it reads: <title>, <meta name="description">, <meta name="section">,
 # and thumb.(svg|png|jpg|webp). Sections: "lab" (the default, also for a missing or unknown value)
-# and "kids", shown in that order; an empty section is left out.
+# and "kids" (headed "Kids' Games"), shown in that order; an empty section is left out.
 cat <<'HTML'
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -58,5 +58,5 @@ section() { # $1 = section id, $2 = heading; prints the heading and one card per
   [ -z "$open" ] || echo '</div>'
 }
 section lab Lab
-section kids Kids
+section kids "Kids' Games"
 echo '</main></body></html>'
