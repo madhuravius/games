@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" role="img" aria-label="mem-flash">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b1b6b"/><stop offset=".55" stop-color="#5b2a9d"/><stop offset="1" stop-color="#e0457b"/></linearGradient>
+<radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffd86b" stop-opacity=".55"/><stop offset="1" stop-color="#ffd86b" stop-opacity="0"/></radialGradient>
+<linearGradient id="card" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#ffeedd"/></linearGradient>
+<linearGradient id="bird" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3fd0ff"/><stop offset="1" stop-color="#1a8fe0"/></linearGradient>
+</defs>
+<rect width="320" height="200" fill="url(#bg)"/>
+<path d="M0 150 Q80 120 160 150 T320 140 V200 H0Z" fill="#1d1250" opacity=".55"/>
+<path d="M0 172 Q90 148 180 172 T320 166 V200 H0Z" fill="#150c3d" opacity=".7"/>
+<circle cx="160" cy="98" r="110" fill="url(#glow)"/>
+<g fill="#fff"><circle cx="28" cy="30" r="2.2"/><circle cx="66" cy="62" r="1.4"/><circle cx="292" cy="26" r="2.4"/><circle cx="262" cy="64" r="1.4"/><circle cx="44" cy="112" r="1.6"/><circle cx="286" cy="112" r="1.8"/><circle cx="118" cy="20" r="1.3"/><circle cx="214" cy="16" r="1.6"/></g>
+<g fill="#ffd86b"><path d="M70 28l2.4 6.2 6.2 2.4-6.2 2.4-2.4 6.2-2.4-6.2-6.2-2.4 6.2-2.4z"/><path d="M252 124l1.8 4.6 4.6 1.8-4.6 1.8-1.8 4.6-1.8-4.6-4.6-1.8 4.6-1.8z"/></g>
+<!-- left card: apple -->
+<g transform="translate(-24 4) rotate(-14 96 108)">
+<rect x="52" y="52" width="88" height="112" rx="14" fill="#150c3d" opacity=".35" transform="translate(4 6)"/>
+<rect x="52" y="52" width="88" height="112" rx="14" fill="url(#card)"/>
+<path d="M96 92c-12-9-28-1-28 16 0 16 12 30 20 30 4 0 5-2 8-2s4 2 8 2c8 0 20-14 20-30 0-17-16-25-28-16z" fill="#ff5a5f"/>
+<path d="M76 104c0-8 5-13 11-14" fill="none" stroke="#ffb3b0" stroke-width="4" stroke-linecap="round"/>
+<path d="M96 92c0-7 3-12 8-15" fill="none" stroke="#7a4a2b" stroke-width="4" stroke-linecap="round"/>
+<path d="M100 82c4-9 14-11 21-8-3 8-12 12-21 8z" fill="#42c96b"/>
+</g>
+<!-- right card: letter -->
+<g transform="translate(24 4) rotate(14 224 108)">
+<rect x="180" y="52" width="88" height="112" rx="14" fill="#150c3d" opacity=".35" transform="translate(4 6)"/>
+<rect x="180" y="52" width="88" height="112" rx="14" fill="url(#card)"/>
+<path d="M224 76l26 64h-14l-5-13h-22l-5 13h-14l26-64zm-8 40h14l-7-19z" fill="#ff9f1c" transform="translate(0 2)"/>
+</g>
+<!-- middle card: bird -->
+<rect x="110" y="30" width="100" height="130" rx="16" fill="#150c3d" opacity=".4" transform="translate(4 7)"/>
+<rect x="110" y="30" width="100" height="130" rx="16" fill="url(#card)"/>
+<ellipse cx="160" cy="140" rx="26" ry="5" fill="#150c3d" opacity=".12"/>
+<path d="M131 110c-9-3-14-10-14-17 8 0 15 3 19 9z" fill="#1577c4"/>
+<path d="M126 100c0-24 15-42 36-42s34 16 34 38-15 40-36 40-34-14-34-36z" fill="url(#bird)"/>
+<path d="M140 112c2-13 12-20 24-18 9 2 14 10 13 20-1 11-10 19-21 19-10 0-17-9-16-21z" fill="#bfeeff"/>
+<path d="M186 86l22 7-22 9z" fill="#ffb21c"/><path d="M186 94l22-1-22 9z" fill="#f08a00"/>
+<circle cx="172" cy="84" r="11" fill="#fff"/><circle cx="175" cy="85" r="6" fill="#150c3d"/><circle cx="177" cy="82.500" r="2.200" fill="#fff"/>
+<path d="M150 58c2-8 8-12 14-12-1 6-2 10 0 14z" fill="#1577c4"/>
+<g stroke="#f08a00" stroke-width="4" stroke-linecap="round"><path d="M152 134v9"/><path d="M168 134v9"/></g>
+</svg>
