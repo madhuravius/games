@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "categories": [
+    { "id": "animals", "name": "Animals", "icon": "🐾" },
+    { "id": "vehicles", "name": "Vehicles", "icon": "🚗" },
+    { "id": "colors", "name": "Colors", "icon": "🎨" }
+  ],
+  "items": [
+    {
+      "id": "cat", "name": "Cat", "category": "animals",
+      "images": [
+        { "id": "cat-1", "file": "images/placeholder.svg", "sourceUrl": "https://example.com/cat-1", "author": "Placeholder", "license": "CC0", "status": "pending" },
+        { "id": "cat-2", "file": "images/placeholder.svg", "sourceUrl": "https://example.com/cat-2", "author": "Placeholder", "license": "CC0", "status": "liked" }
+      ],
+      "audio": [{ "id": "cat-name", "file": "audio/silence.wav", "label": "Name" }]
+    },
+    {
+      "id": "dog", "name": "Dog", "category": "animals",
+      "images": [{ "id": "dog-1", "file": "images/placeholder.svg", "sourceUrl": "https://example.com/dog-1", "author": "Placeholder", "license": "CC0", "status": "disliked" }]
+    },
+    {
+      "id": "bus", "name": "Bus", "category": "vehicles",
+      "images": [{ "id": "bus-1", "file": "images/placeholder.svg", "sourceUrl": "https://example.com/bus-1", "author": "Placeholder", "license": "CC0", "status": "pending" }]
+    },
+    { "id": "red", "name": "Red", "category": "colors" }
+  ]
+}
