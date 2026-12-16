@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "voice": {"name":"Kokoro af_heart, speed 0.85","dir":"audio/voice"},
+  "voice": {"name": "Kokoro af_heart, speed 0.85", "dir": "audio/voice", "voice": "af_heart", "speed": 0.85},
   "categories": [
     {"id": "animals", "name": "Animals", "icon": "🐾"},
     {"id": "food", "name": "Food", "icon": "🍎"},
