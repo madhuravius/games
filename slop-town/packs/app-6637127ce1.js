@@ -4161,7 +4161,7 @@ class Town extends Phaser.Scene {
       const c = document.createElement('canvas'), src = img.texture.getSourceImage(); c.width = w + 2 * P; c.height = ht + 2 * P; const x = c.getContext('2d');
       x.shadowColor = '#ffcf5a'; x.shadowBlur = 11; for (let i = 0; i < 2; i++) x.drawImage(src, 0, 0, w, ht, P, P, w, ht);
       x.shadowColor = 'transparent'; x.shadowBlur = 0; x.globalCompositeOperation = 'source-in'; x.fillStyle = '#ffc64a'; x.fillRect(0, 0, c.width, c.height);
-      x.globalCompositeOperation = 'destination-out'; x.globalAlpha = 0.74; x.drawImage(src, 0, 0, w, ht, P, P, w, ht); // inside the outline only a warm wash is left
+      x.globalCompositeOperation = 'destination-out'; x.globalAlpha = 0.82; x.drawImage(src, 0, 0, w, ht, P, P, w, ht); // inside the outline only a warm wash is left
       this.textures.addCanvas(hk, c); this.halos.push(hk);
     }
     h.setTexture(hk).setOrigin((img.originX * w + P) / (w + 2 * P), (img.originY * ht + P) / (ht + 2 * P)).setPosition(img.x, img.y).setScale(img.scaleX, img.scaleY).setDepth(img.depth + 2e-6).setAlpha(a).setVisible(true);

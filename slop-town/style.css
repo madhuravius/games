@@ -219,6 +219,7 @@ body.compact #details { left: 8px; right: 8px; width: auto; bottom: calc(var(--d
 body.compact.detailing #inspect { display: none; }
 #views button.back { color: var(--text); background: rgba(255, 255, 255, .1); padding-left: 6px; margin-right: 4px; }
 #views.compact button.back .nm { display: inline; }
+body.compact #views button.back .nm, body.compact #views button[aria-pressed="true"] .nm { display: inline; } /* on a phone the buttons are pictures: the group you are in and the view on show keep their names */
 #hand { margin: 0 4px 5px; padding: 0 4px 6px; border-bottom: var(--edge); font-size: 11px; line-height: 1.35; color: var(--muted); white-space: normal; }
 #hand b { color: var(--accent); }
 #hand kbd { font: 700 10px var(--font); color: var(--text); background: rgba(255, 255, 255, .1); border-radius: 5px; padding: 0 5px; }
