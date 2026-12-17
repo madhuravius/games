@@ -192,6 +192,33 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #inspect.kept { pointer-events: auto; border-color: rgba(255, 178, 56, .7); }
 body.tight #inspect { left: calc(var(--col) + 28px); max-height: calc(100dvh - var(--below, 260px) - 14px); }
 #inspect .tip { margin: 7px 0 0; font-size: 11px; color: var(--muted); }
+/* the details window: the people of a home, a business or a service, a household, a person */
+#details { position: fixed; right: 14px; bottom: 14px; z-index: 8; width: min(370px, calc(100vw - 28px)); max-height: min(620px, calc(100dvh - var(--inset) - var(--rail) - 40px)); display: flex; flex-direction: column; padding: 12px 14px 10px; border-radius: 18px; font-size: 12.5px; border-color: rgba(255, 178, 56, .55); }
+#details[hidden] { display: none; }
+#details header { display: flex; align-items: center; gap: 8px; }
+#details h2 { margin: 0 auto 0 0; font-size: 16px; line-height: 1.2; }
+#details .clock { font: 800 11px var(--font); font-variant-numeric: tabular-nums; color: var(--muted); background: rgba(255, 255, 255, .08); border-radius: 999px; padding: 2px 8px; }
+#details .back { font-size: 18px; line-height: 1; padding: 0 6px 2px; }
+#details .sub { color: var(--muted); margin: 3px 0 8px; }
+#details .body { overflow-y: auto; min-height: 0; padding-right: 2px; }
+#details h3 { margin: 10px 0 4px; font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+#details a { color: var(--accent); font-weight: 800; text-decoration: none; } #details a:hover, #details a:focus-visible { text-decoration: underline; }
+#details a.in { font-weight: 700; }
+#details .rows { margin: 0; padding: 0; list-style: none; }
+#details .rows li { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 5px 0; border-top: var(--edge); }
+#details .rows li > span { color: var(--muted); text-align: right; }
+#details .rows li > small { grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+#details .facts, #details .foot { margin: 0 0 4px; color: var(--muted); line-height: 1.45; } #details .foot { margin-top: 8px; font-size: 11.5px; }
+#details .nowdoing { margin: 0 0 6px; padding: 6px 9px; border-radius: 10px; background: rgba(255, 178, 56, .12); }
+#details dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 6px; padding-top: 6px; border-top: var(--edge); }
+#details dt { color: var(--muted); } #details dd { margin: 0; }
+#details .story { margin: 0 0 6px; line-height: 1.5; }
+#details .at { border: 0; background: rgba(255, 255, 255, .1); color: var(--text); border-radius: 999px; cursor: pointer; font-size: 12px; line-height: 1; padding: 2px 5px; vertical-align: baseline; } #details .at:hover { background: var(--accent); color: #3b1d00; }
+#details .more { display: block; margin: 6px auto 0; }
+body.compact #details { left: 8px; right: 8px; width: auto; bottom: calc(var(--dock) + 8px); max-height: 52dvh; }
+body.compact.detailing #inspect { display: none; }
+#views button.back { color: var(--text); background: rgba(255, 255, 255, .1); padding-left: 6px; margin-right: 4px; }
+#views.compact button.back .nm { display: inline; }
 #hand { margin: 0 4px 5px; padding: 0 4px 6px; border-bottom: var(--edge); font-size: 11px; line-height: 1.35; color: var(--muted); white-space: normal; }
 #hand b { color: var(--accent); }
 #hand kbd { font: 700 10px var(--font); color: var(--text); background: rgba(255, 255, 255, .1); border-radius: 5px; padding: 0 5px; }

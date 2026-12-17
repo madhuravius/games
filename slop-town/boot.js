@@ -58,10 +58,14 @@
     const imports = {}, data = {};
     for (const [path, [pack, at, size]] of Object.entries(files)) {
       if (!blobs[pack]) continue;
-      const url = URL.createObjectURL(blobs[pack].slice(at, at + size, TYPES[path.slice(path.lastIndexOf('.') + 1)] ?? ''));
-      if (path === 'phaser.js') imports.phaser = url; else if (path.endsWith('.js')) imports[`slop/${path}`] = url; else data[path] = url;
+      const piece = blobs[pack].slice(at, at + size, TYPES[path.slice(path.lastIndexOf('.') + 1)] ?? '');
+      // Data is handed over as text, not as an address to fetch: a site that only lets a page fetch from its own
+      // origin (Content-Security-Policy: connect-src 'self') refuses a fetch of a blob: address.
+      if (!path.endsWith('.js')) { data[path] = await piece.text(); continue; }
+      const url = URL.createObjectURL(piece);
+      if (path === 'phaser.js') imports.phaser = url; else imports[`slop/${path}`] = url;
     }
-    globalThis.__slopPack = { files: data }; // data files by name, for src/data.js
+    globalThis.__slopPack = { text: data }; // data files by name, for src/data.js
     map(imports);
     await import(`slop/${entry}`);
   })().catch(fail);

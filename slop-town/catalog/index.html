@@ -271,6 +271,7 @@
       <a href="#gp-money">12. Money and taxes</a>
       <a href="#gp-prices">13. Price list</a>
       <a href="#gp-saving">14. Saving and new towns</a>
+      <a href="#gp-people">15. People, households and traffic</a>
     </nav>
     <main>
       <div class="pane soon">
@@ -343,7 +344,7 @@
           <p>Zones first, then roads, power, water, schools, services and decor, and Demolish (the bulldozer) at the bottom. Pick one, then click or drag on the map. Pick it again, or press Esc, to put it down. The line at the top of the toolbar always says what you are holding.</p>
           <ul><li>A tool with several kinds (Power, Water, Services, Decor) opens a second row beside the toolbar; press its key again to step through.</li><li>While you hold a tool, the tiles it would change are outlined and the price is shown. Red tiles can't take it, and a line of text says why.</li></ul></section>
         <section class="gp-note pane"><h2>Map views</h2>
-          <p>The row of tabs along the top of the screen colours the map by one thing at a time: land value, pollution, crime, each service's reach, power, water and mood. When the window is too narrow for the names the tabs become pictures: point at one to see what it is. See <a href="#gp-views">Map views</a>.</p></section>
+          <p>The row of buttons along the top of the screen colours the map by one thing at a time. <b>Town</b> is the map as it is; the other four are groups: <b>Land</b> (land value, pollution, crime), <b>Services</b> (education, health, police, fire), <b>Power and water</b>, and <b>People</b> (mood, traffic). A group's button opens its own views in the row's place, showing the one you looked at last; the arrow at the left end goes back to the first row. When the window is too narrow for the names the buttons become pictures: point at one to see what it is. See <a href="#gp-views">Map views</a>.</p></section>
         <section class="gp-note pane"><h2>Notifications</h2>
           <p>Top right, under the buttons: a bell with everything that needs attention, such as a power shortage, lots too far from a road or people wanting more homes, followed by what has just happened (a building lost to fire). While something is burning, a warning says so.</p>
           <p>Two things are not notes: when a building is abandoned, <i>Abandoned</i> floats up in red over it, and when a building goes up over power lines you paid for, the refund (<b>+◎ 8</b>) floats up over it. Both fade by themselves. A fire says <i>Fire!</i> the same way when it starts, and <i>Saved</i> or <i>Burned down</i> when it ends.</p>
@@ -351,8 +352,8 @@
         <section class="gp-note pane"><h2>Graphs</h2>
           <p>The line-chart button in the top-right menu, beside the budget, opens the town's numbers month by month: people, money, demand, mood, crime, pollution, jobs, land value and services. See <a href="#gp-views">Map views</a>.</p></section>
         <section class="gp-note pane"><h2>Point to inspect</h2>
-          <p>With nothing in hand, point at anything on the map. A card on the left, under the coins, says what is there, how many people or jobs it holds, its land value, pollution and crime, whether it has power and water, and, for an empty or troubled lot, exactly what it is waiting for.</p>
-          <ul><li>Click to keep the card open while you look elsewhere: what you clicked is outlined in gold. Click it again, press ✕ or Esc, or right click, to let go.</li><li>On a touch screen, tap a tile instead.</li></ul></section>
+          <p>With nothing in hand, point at anything on the map. A building or a car under the pointer lights up gold, and a card on the left, under the coins, says what is there, how many people or jobs it holds, its land value, pollution and crime, whether it has power and water, and, for an empty or troubled lot, exactly what it is waiting for.</p>
+          <ul><li>Click to keep the card open while you look elsewhere: what you clicked is outlined in gold. Click it again, press ✕ or Esc, or right click, to let go.</li><li>Click a building and a second window opens at the bottom right with its people: the households of a home, the staff of a business or a service. Click a car to meet the household it belongs to. See <a href="#gp-people">People, households and traffic</a>.</li><li>On a touch screen, tap instead.</li></ul></section>
         <section class="gp-note pane"><h2>Where things can go</h2>
           <ul><li><b>Zones, roads, pipes, buildings:</b> land only. No bridges.</li><li><b>Power lines:</b> land, or across water up to two tiles wide. A line may cross a road but not run along one.</li><li><b>Water pumps:</b> on land right beside water.</li></ul>
           <p>Try it on the little map above: the river is narrow enough for power, the lake is not.</p></section>
@@ -368,7 +369,7 @@
           <tr><td><kbd>R</kbd></td><td>Turn the building you are about to place</td></tr>
           <tr><td><kbd>Esc</kbd></td><td>Let go of everything at once: what you were drawing, the tool, the card you kept open and any open panel</td></tr>
           <tr><td>Right click</td><td>Let go of one thing: what you were drawing, else the tool, else the card you kept open, else the map view. A right-drag still moves the map</td></tr>
-          <tr><td>Point, with nothing in hand</td><td>See what is on a tile. Click to keep its card open</td></tr>
+          <tr><td>Point, with nothing in hand</td><td>See what is on a tile: a building or car lights up. Click to keep its card open, and to open the people of a building or the household of a car</td></tr>
           <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, arrows, right-drag (or drag with no tool)</td><td>Move around the map</td></tr>
           <tr><td>Mouse wheel · pinch with two fingers</td><td>Zoom</td></tr>
           <tr><td>Two fingers dragging</td><td>Move the map, whatever tool you hold (on a touch screen one finger draws with a tool, and moves the map without one)</td></tr>
@@ -441,6 +442,9 @@
         <p>Smoke from power stations (widest of all) and from industry: old works and heavy plants are the worst, clean-tech and solar farms make next to none. It thins with distance and adds up where sources overlap. It cuts land value, makes people less keen to move to town, and homes in the thick of it are abandoned.</p>
         <h3>Crime</h3>
         <p>It gathers where many people live and work, and more around abandoned buildings. Unemployment makes it worse across town; schools cut it a little and police cut it a lot. It lowers land value and demand for homes and shops, and where it gets bad, buildings empty.</p>
+        <h3>Traffic</h3>
+        <p>Everybody with a job goes from home to work and back. Within <span data-eco="walk-tiles"></span> tiles of road they walk; further than that they drive, by the shortest way, and the cars over each stretch of road are counted. Traffic runs from 0 (clear) to 100 (a standstill). A jammed road makes every drive through it longer, takes value from the land beside it, wears on the buildings there and puts people off moving to town. The <b>Traffic</b> map view (under <b>People</b>) colours every road, and a warning stands in the notifications while roads are jammed.</p>
+        <ul><li><b>More streets side by side.</b> Where two ways are as short, drivers split between them, so a grid carries far more than one main road.</li><li><b>Work near homes.</b> People who can walk leave the car at home. One big block of homes at one end of town and all the work at the other is the worst case.</li><li><b>More ways in and out</b> of a big building's block, so its people don't all join the same street at the same corner.</li></ul>
         <h3>Fire</h3>
         <p>Now and then a building catches fire, industry three times as often as anything else. It burns for about a week, and what happens next depends on the fire station. A station has two rings, both drawn while you place it and both shown in the Fire map view.</p>
         <ul>
@@ -455,7 +459,7 @@
         <p>The tabs along the top of the screen. <b>Town</b> is the normal view; each of the others washes the map in one colour scale and shows a key with a line of advice and the town's figure for it. You can keep building in any view.</p>
         <table class="gp-table" id="gp-t-views"></table>
         <h3>Graphs</h3>
-        <p>The map shows the town as it is; the <b>graphs</b> (the line-chart button beside the budget, or <kbd>G</kbd>) show how it got there. Once a month the town's numbers are written down, and each tab draws one subject as a line over the years: <b>People</b> (residents and jobs), <b>Money</b> (the bank, and what each month added), <b>Demand</b> for each zone, <b>Mood</b> (how happy the town is, and how many buildings are abandoned), <b>Crime</b>, <b>Pollution</b>, <b>Jobs</b> (out of work, and jobs nobody fills), <b>Land value</b> and <b>Services</b> (how many residents each service reaches, and whether power and water keep up). Pick the last two years, ten years or everything; point at a line, or use the arrow keys, to read each month; open <i>Show as a table</i> for the numbers. A new town starts with an empty graph, which fills in from the first payday. Graphs are kept with the town.</p>
+        <p>The map shows the town as it is; the <b>graphs</b> (the line-chart button beside the budget, or <kbd>G</kbd>) show how it got there. Once a month the town's numbers are written down, and each tab draws one subject as a line over the years: <b>People</b> (residents and jobs), <b>Money</b> (the bank, and what each month added), <b>Demand</b> for each zone, <b>Mood</b> (how happy the town is, and how many buildings are abandoned), <b>Crime</b>, <b>Pollution</b>, <b>Jobs</b> (out of work, jobs nobody fills, and the traffic where people live), <b>Land value</b> and <b>Services</b> (how many residents each service reaches, and whether power and water keep up). Pick the last two years, ten years or everything; point at a line, or use the arrow keys, to read each month; open <i>Show as a table</i> for the numbers. A new town starts with an empty graph, which fills in from the first payday. Graphs are kept with the town.</p>
       </section>
 
       <section id="gp-decline" class="gp-sec pane"><h2>11. Decline and abandoned buildings</h2>
@@ -466,7 +470,7 @@
           <li>Losing a service the building needed.</li>
           <li>Too much of its zone: the demand bar well below the line.</li>
           <li>A tax above 14% in its zone, a little more trouble for every point above. The rich mind most.</li>
-          <li>Heavy pollution on homes; heavy crime anywhere.</li>
+          <li>Heavy pollution on homes; heavy crime anywhere; a jammed road outside.</li>
           <li>Homes with no jobs to go to; shops and factories with no one to work in them.</li>
         </ul>
         <p>The <b>Mood</b> map view shows how close each building is, and clicking a building lists its troubles.</p>
@@ -506,6 +510,24 @@
           <li><b>Starting money</b> is Plenty, Normal or Tight, chosen in that window.</li>
           <li><b>Settings</b> (the gear, top right) has the music volume and the map grid.</li>
         </ul>
+      </section>
+
+      <section id="gp-people" class="gp-sec pane"><h2>15. People, households and traffic</h2>
+        <p>The residents are not just a number. Every home holds <b>households</b>, every household has <b>members</b>, and every member is somebody: a name, an age, a place in the family, a past, likes and grudges, and a day to get through. They move in as their building fills up and are gone when it empties. The same map always has the same people in it.</p>
+        <h3>The details window</h3>
+        <p>Click a building with nothing in hand and a window opens at the bottom right. Everything in it that is underlined leads on, so you can go from a house to a family, to one of its people, to where they work, to the people they work with. The arrow at the top goes back a step; ✕ or Esc closes it. The little target button beside a place moves the map there.</p>
+        <ul>
+          <li><b>A home:</b> its households, how many people each has, and where they all are just now: at home, at work, at school, on the road.</li>
+          <li><b>A household:</b> its members, what each does, where each works, when they leave in the morning and when they are back, and what each is doing at this minute. The household's car is named too.</li>
+          <li><b>A person:</b> their job and hours, the way to work (on foot or by car, how long it takes and how much of that is traffic), who they live with, and their story.</li>
+          <li><b>A business:</b> it has a name of its own. How many of its jobs are filled, its staff one by one with the household each comes from, how they get there, and, for a shop, who is in it just now.</li>
+          <li><b>A service or a plant:</b> its staff the same way; a school also lists its pupils, a hospital its patients, a park whoever is in it.</li>
+        </ul>
+        <p>While the window is open, gold lines on the map join the building to the places its people have to do with: a home to its workplaces, a business to the homes of its staff. The clock at the top of the window is the time of day in town.</p>
+        <h3>The day</h3>
+        <p>A day in town lasts five weeks of the calendar, dawn to dawn. Most workers leave in the morning and are back in the evening; some at hospitals, police and fire stations, power stations and factories work nights. Children go to school if one reaches their home. People at home shop near by, sit in the park and see the hospital now and then. People with no job go out looking: jobs are handed out a few at a time as places open, nearest home first.</p>
+        <h3>Cars</h3>
+        <p>Every car on the road belongs to a household and is carrying one of its people, to work in the morning, home in the evening, or on an errand in between. Point at a car to see whose it is; click it to open the household. A richer home drives a better car. The cars you see are a sample: the traffic itself counts everybody (see <a href="#gp-land">Traffic</a>).</p>
       </section>
     </main>
   </div>
