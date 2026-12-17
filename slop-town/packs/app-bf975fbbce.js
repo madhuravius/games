@@ -1,0 +1,6522 @@
+// Aircraft that now and then fly straight across the map: a small propeller plane, a helicopter, or a big jet so high
+// up that it throws no shadow but leaves two contrails that spread and fade. One at a time, every half minute or so.
+// Each is a little 3D model (flat-shaded parts, lit like the buildings) drawn in the game's iso projection, once for
+// each of the 8 headings it can fly (along the tile axes and the diagonals), at 2x like the rest of the art. It flies
+// along the heading it is drawn at. Low flyers also get a shadow: the model flattened onto the ground.
+import { MAP } from 'slop/config.js';
+import { rng, toScreen, edge } from 'slop/iso.js';
+import { tone } from 'slop/kit.js';
+
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const add = (scene, key, c) => { if (!scene.textures.exists(key)) scene.textures.addCanvas(key, c); };
+const S = 2, Z = 26; // drawn at 2x; Z: game px of height per tile, so models are in tiles all round
+const V = [1, 1, 32 / Z]; // the way to the viewer: a face whose normal points along it can be seen
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const mid = (P) => P.reduce((m, p) => [m[0] + p[0] / P.length, m[1] + p[1] / P.length, m[2] + p[2] / P.length], [0, 0, 0]);
+const NAVY = '#2b2f63', GLASS = '#7fd6ff', WHITE = '#f4f1ff', GREY = '#d6dbf2', ORANGE = '#ff8a3d', CORAL = '#ff6b5e', YELLOW = '#ffc94a', AMBER = '#f0a93a';
+
+// headings: 0 runs along the map's x axis (screen down-right), then every 45 degrees round to 7
+export const DIRS = 8;
+export const DIRNAME = ['SE', 'S', 'SW', 'W', 'NW', 'N', 'NE', 'E'];
+const heading = (k) => [Math.cos(k * Math.PI / 4), Math.sin(k * Math.PI / 4)];
+
+// --- model parts, in the aircraft's own frame: x forward, y to the right, z up, all in tiles --------------------
+// A part is a convex list of faces { P, col, a (alpha), two (seen from both sides) } and its middle (for outward
+// normals). Parts are drawn back to front; top: drawn after the rest (props and rotors).
+export const part = (faces, o = {}) => ({ faces, c: mid(faces.flatMap((f) => f.P)), top: !!o.top, layer: o.layer || 0 });
+export const shift = (p, dx, dy, dz = 0) => part(p.faces.map((f) => ({ ...f, P: f.P.map(([x, y, z]) => [x + dx, y + dy, z + dz]) })), p);
+// a body swept through sections [x, half width, half height, z of its middle]; col: colour or (section, around) => colour
+export function loft(secs, col, n = 12) {
+  const ring = ([x, r, h, zc]) => Array.from({ length: n }, (_, j) => { const a = (j - 0.5) * 2 * Math.PI / n; return [x, r * Math.cos(a), zc + h * Math.sin(a)]; });
+  const R = secs.map(ring), faces = [], cf = typeof col === 'function' ? col : () => col;
+  for (let i = 0; i + 1 < R.length; i++) for (let j = 0; j < n; j++) faces.push({ P: [R[i][j], R[i][(j + 1) % n], R[i + 1][(j + 1) % n], R[i + 1][j]], col: cf(i, j) });
+  for (const i of [0, R.length - 1]) if (secs[i][1] > 0.004) faces.push({ P: R[i], col: cf(i, -1) });
+  return part(faces);
+}
+// a flat plate: outline pts in the plane named (x and y for a wing, x and z for a fin), at depth d, t thick
+export function plate(pts, plane, d, t, col) {
+  const at = (p, e) => (plane === 'xy' ? [p[0], p[1], d + e] : [p[0], d + e, p[1]]);
+  const A = pts.map((p) => at(p, t / 2)), B = pts.map((p) => at(p, -t / 2)), faces = [{ P: A, col }, { P: B, col }];
+  for (let i = 0; i < pts.length; i++) faces.push({ P: [A[i], A[(i + 1) % pts.length], B[(i + 1) % pts.length], B[i]], col });
+  return part(faces);
+}
+export const mirror = (pts) => pts.map(([x, y]) => [x, -y]);
+const along = (c, a, b, pts) => pts.map(([p, q]) => [c[0] + a[0] * p + b[0] * q, c[1] + a[1] * p + b[1] * q, c[2] + a[2] * p + b[2] * q]);
+// a thin double-sided blade from centre c out along b, w wide across a; or a disc of radius r in the plane of a and b
+const blade = (c, a, b, len, w, col, al) => part([{ P: along(c, a, b, [[-w, 0], [w, 0], [w * 0.7, len], [-w * 0.7, len]]), col, two: true, a: al }], { top: true });
+const disc = (c, a, b, r, col, al) => part([{ P: along(c, a, b, Array.from({ length: 28 }, (_, i) => [Math.cos(i / 28 * Math.PI * 2) * r, Math.sin(i / 28 * Math.PI * 2) * r])), col, two: true, a: al }], { top: true });
+
+function jet() {
+  const body = loft([[-0.8, 0.012, 0.02, 0.05], [-0.6, 0.055, 0.06, 0.02], [-0.3, 0.075, 0.075, 0], [0.55, 0.075, 0.075, 0], [0.7, 0.06, 0.058, -0.005], [0.8, 0.012, 0.012, -0.015]],
+    (i, j) => (i === 4 && j >= 2 && j <= 4 ? NAVY : (i === 2 || i === 3) && (j === 0 || j === 6) ? '#3fb6ff' : WHITE));
+  const wing = [[0.2, 0.05], [-0.18, 0.72], [-0.3, 0.72], [-0.12, 0.05]], tip = [[-0.17, 0.7], [-0.19, 0.74], [-0.31, 0.74], [-0.29, 0.7]];
+  const tail = [[-0.55, 0.04], [-0.73, 0.27], [-0.81, 0.27], [-0.76, 0.04]];
+  const engine = loft([[-0.02, 0.026, 0.026, -0.075], [0.04, 0.036, 0.036, -0.075], [0.19, 0.036, 0.036, -0.075], [0.2, 0.028, 0.028, -0.075]], (i) => (i === 3 ? NAVY : '#a7aed6'), 10);
+  const parts = [body, plate([[-0.56, 0.06], [-0.76, 0.32], [-0.86, 0.32], [-0.8, 0.06]], 'xz', 0, 0.014, ORANGE)];
+  for (const sd of [1, -1]) {
+    const m = (p) => (sd > 0 ? p : mirror(p));
+    parts.push(plate(m(wing), 'xy', -0.03, 0.016, GREY), plate(m(tip), 'xy', -0.03, 0.017, ORANGE), plate(m(tail), 'xy', 0.04, 0.012, GREY), shift(engine, 0, sd * 0.28));
+  }
+  return parts;
+}
+
+function plane(f) {
+  const body = loft([[-0.34, 0.012, 0.014, 0.03], [-0.12, 0.04, 0.045, 0.01], [0.08, 0.055, 0.06, 0], [0.24, 0.052, 0.055, 0], [0.31, 0.03, 0.03, 0]],
+    (i, j) => (i === 2 && j >= 2 && j <= 4 ? GLASS : CORAL));
+  const parts = [body, plate([[-0.22, 0.04], [-0.3, 0.15], [-0.35, 0.15], [-0.34, 0.03]], 'xz', 0, 0.012, CORAL)];
+  for (const sd of [1, -1]) {
+    const m = (p) => (sd > 0 ? p : mirror(p));
+    parts.push(plate(m([[0.16, 0.04], [0.16, 0.36], [0.04, 0.36], [0.04, 0.04]]), 'xy', 0.068, 0.014, WHITE), plate(m([[0.16, 0.36], [0.15, 0.43], [0.05, 0.43], [0.04, 0.36]]), 'xy', 0.068, 0.015, CORAL));
+    parts.push(plate(m([[-0.26, 0.01], [-0.28, 0.14], [-0.33, 0.14], [-0.34, 0.01]]), 'xy', 0.03, 0.01, WHITE));
+  }
+  parts.push(loft([[0.31, 0.022, 0.022, 0], [0.34, 0.001, 0.001, 0]], NAVY, 8)); // spinner, then the propeller: two blades, or a blur
+  if (f) parts.push(disc([0.335, 0, 0], [0, 1, 0], [0, 0, 1], 0.12, '#c9cde8', 0.4));
+  else for (const sd of [1, -1]) parts.push(blade([0.335, 0, 0], [0, 0.6, -0.8], [0, 0.8 * sd, 0.6 * sd], 0.12, 0.014, NAVY));
+  return parts;
+}
+
+function heli(f) {
+  const skid = plate([[-0.1, -0.012], [0.14, -0.012], [0.17, 0.012], [-0.1, 0.012]], 'xy', -0.12, 0.012, '#3c4378');
+  const parts = [
+    loft([[-0.15, 0.04, 0.05, 0.03], [-0.07, 0.085, 0.085, 0.01], [0.04, 0.09, 0.09, 0], [0.12, 0.07, 0.07, -0.01], [0.17, 0.02, 0.03, -0.02]],
+      (i, j) => (i >= 2 && j >= 0 && j <= 4 ? (j === 3 ? '#bfefff' : GLASS) : YELLOW)),
+    loft([[-0.12, 0.028, 0.03, 0.04], [-0.5, 0.012, 0.014, 0.06]], AMBER, 8),
+    plate([[-0.44, 0.05], [-0.5, 0.15], [-0.54, 0.15], [-0.53, 0.04]], 'xz', 0, 0.012, AMBER),
+    plate([[-0.4, 0.09], [-0.4, -0.09], [-0.44, -0.09], [-0.44, 0.09]], 'xy', 0.06, 0.01, AMBER),
+    loft([[-0.005, 0.014, 0.014, 0.1], [0.005, 0.014, 0.014, 0.1]], NAVY, 6), // rotor mast
+    shift(skid, 0, 0.085), shift(skid, 0, -0.085),
+  ];
+  const tr = f * Math.PI / 4, ta = [Math.cos(tr), 0, Math.sin(tr)], tb = [-Math.sin(tr), 0, Math.cos(tr)]; // tail rotor, right of the fin
+  for (const sd of [1, -1]) parts.push(blade([-0.52, 0.02, 0.1], ta, tb.map((q) => q * sd), 0.07, 0.008, NAVY));
+  parts.push(disc([0, 0, 0.13], [1, 0, 0], [0, 1, 0], 0.46, '#ffffff', 0.16)); // main rotor: a faint disc and four blades
+  for (let k = 0; k < 4; k++) { const a = (k + f / 4) * Math.PI / 2 + 0.3; parts.push(blade([0, 0, 0.135], [-Math.sin(a), Math.cos(a), 0], [Math.cos(a), Math.sin(a), 0], 0.46, 0.016, NAVY, 0.9)); }
+  return parts;
+}
+
+// size: tiles per model unit, h: height above the ground in game px, speed: tiles a second, depth: jets fly over the
+// clouds (7) and birds (8), the others under them. trail: where the contrails start, in model units.
+export const AIR = {
+  plane: { name: 'small plane', model: plane, size: 1.7, h: 120, speed: 3, depth: 7.8, frames: 2, fps: 18 },
+  heli: { name: 'helicopter', model: heli, size: 1.5, h: 80, speed: 2.4, depth: 7.6, frames: 4, fps: 26 },
+  jet: { name: 'large plane', model: jet, size: 1.4, h: 330, speed: 5, depth: 9.2, frames: 1, trail: [[-0.04, 0.28, -0.075], [-0.04, -0.28, -0.075]] },
+};
+export const skyAlpha = (high, h) => 1 - 0.92 * high * Math.min(1, h / 140); // see Air.update
+export const TRAIL = { life: 9, every: 0.07 }; // seconds a contrail lasts, and between its points
+export const FEET = {}; // texture key -> the model's middle, as a fraction of the canvas: its origin in game
+
+// a model point, turned to angle ang on the map and scaled, to tiles [u, v, z]
+const turn = (ang, size) => { const c = Math.cos(ang), s = Math.sin(ang); return ([x, y, z]) => [(x * c - y * s) * size, (x * s + y * c) * size, z * size]; };
+const place = (o, k) => turn(k * Math.PI / 4, o.size);
+// where model point p ends up on screen, in game px from the model's middle
+// the same for any model point at angle ang and size (ships use it too)
+export const project = (size, ang, p) => { const [u, v, z] = turn(ang, size)(p); return [(u - v) * 32, (u + v) * 16 - z * Z]; };
+export const offset = (kind, k, p) => { const [u, v, z] = place(AIR[kind], k)(p); return [(u - v) * 32, (u + v) * 16 - z * Z]; };
+
+// Draw parts (already placed) to a canvas. shadow: every face flattened onto z = 0, in black.
+function render(parts, shadow = false) {
+  const pr = ([u, v, z]) => [(u - v) * 32 * S, ((u + v) * 16 - (shadow ? 0 : z) * Z) * S];
+  const all = parts.flatMap((p) => p.faces.flatMap((f) => f.P.map(pr))).concat([[0, 0]]);
+  const x0 = Math.min(...all.map((p) => p[0])) - 4, y0 = Math.min(...all.map((p) => p[1])) - 4;
+  const c = mk(Math.ceil(Math.max(...all.map((p) => p[0])) - x0 + 4), Math.ceil(Math.max(...all.map((p) => p[1])) - y0 + 4)), x = c.getContext('2d');
+  const depth = (P) => dot(mid(P), V), order = [...parts].sort((a, b) => (a.layer || 0) - (b.layer || 0) || a.top - b.top || dot(a.c, V) - dot(b.c, V));
+  for (const p of order) {
+    const faces = [];
+    for (const f of p.faces) {
+      if (shadow) { faces.push({ f, col: '#000', a: f.a !== undefined && f.a < 0.3 ? 0.45 : 1 }); continue; }
+      let n = cross(sub(f.P[1], f.P[0]), sub(f.P[2], f.P[0]));
+      if (f.two ? dot(n, V) < 0 : dot(n, sub(mid(f.P), p.c)) < 0) n = n.map((q) => -q);
+      if (dot(n, V) <= 1e-9) continue; // turned away
+      const m = Math.hypot(...n) || 1, [nu, nv, nz] = n.map((q) => q / m);
+      const lit = nz * nz * 1.05 + nv * nv * (nv > 0 ? 0.9 : 1.08) + nu * nu * (nu > 0 ? 0.74 : 1.1); // as kit.js lights walls
+      faces.push({ f, col: tone(f.col, lit), a: f.a ?? 1 });
+    }
+    faces.sort((a, b) => depth(a.f.P) - depth(b.f.P));
+    for (const { f, col, a } of faces) {
+      x.globalAlpha = a; x.fillStyle = col; x.beginPath();
+      f.P.forEach((q, i) => { const [px, py] = pr(q); x[i ? 'lineTo' : 'moveTo'](px - x0, py - y0); }); x.closePath(); x.fill();
+      if (a === 1) { x.strokeStyle = col; x.lineWidth = 0.6; x.stroke(); } // closes hairline gaps between faces
+    }
+  }
+  x.globalAlpha = 1;
+  return { canvas: c, foot: [-x0 / c.width, -y0 / c.height] };
+}
+
+// Cuts a face at the water (z = 0), keeping what is above it.
+function above(P) {
+  const out = [];
+  P.forEach((a, i) => {
+    const b = P[(i + 1) % P.length];
+    if (a[2] >= 0) out.push(a);
+    if ((a[2] >= 0) !== (b[2] >= 0)) { const t = a[2] / (a[2] - b[2]); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0]); }
+  });
+  return out;
+}
+// draws model parts turned to angle ang on the map, size tiles per model unit (or their shadow); for the birds and
+// the sea too. o.pitch tips the nose up (radians, negative is down), o.lift raises it (model units) and o.wet cuts
+// away all of it that is under the water, so a whale's back or a leaping dolphin rises out of it.
+export function drawModel(parts, ang, size, shadow = false, o = {}) {
+  const at = turn(ang, size), c = Math.cos(o.pitch || 0), s = Math.sin(o.pitch || 0), up = o.lift || 0;
+  const tip = ([x, y, z]) => at([x * c - z * s, y, x * s + z * c + up]);
+  return render(parts.map((p) => {
+    const q = part(p.faces.map((f) => ({ ...f, P: f.P.map(tip) })), p);
+    return o.wet ? { ...q, faces: q.faces.map((f) => ({ ...f, P: above(f.P) })).filter((f) => f.P.length > 2) } : q;
+  }).filter((p) => p.faces.length), shadow);
+}
+// draws one aircraft at heading k, frame f (or its shadow)
+export function drawAir(kind, k, f = 0, shadow = false) {
+  const o = AIR[kind], at = place(o, k);
+  return render(o.model(f).map((p) => part(p.faces.map((q) => ({ ...q, P: q.P.map(at) })), p)), shadow);
+}
+// textures: plane<k>f<f>, heli<k>f<f>, jet<k>f0 for each heading k, and shadows planeS<k>, heliS<k>
+export function makeAirArt(scene) {
+  for (const [kind, o] of Object.entries(AIR)) for (let k = 0; k < DIRS; k++) {
+    for (let f = 0; f < o.frames; f++) { const b = drawAir(kind, k, f); FEET[`${kind}${k}f${f}`] = b.foot; add(scene, `${kind}${k}f${f}`, b.canvas); }
+    if (kind !== 'jet') { const b = drawAir(kind, k, 0, true); FEET[`${kind}S${k}`] = b.foot; add(scene, `${kind}S${k}`, b.canvas); }
+  }
+}
+
+// Contrails: each is a list of points {x, y, t}. A point is pale where it was just laid down (the trail forms a little
+// way behind the engine), then the line widens and fades out over TRAIL.life seconds. g is a Phaser Graphics, or
+// anything with lineStyle / beginPath / moveTo / lineTo / strokePath.
+export function drawTrails(g, trails, now, fade = null) { // fade(x, y): 0..1, how much of the trail shows there
+  for (const pts of trails) for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], age = now - (a.t + b.t) / 2, k = age / TRAIL.life;
+    if (k >= 1) continue;
+    const alpha = 0.62 * Math.min(1, age / 0.5) * (1 - k) ** 1.5 * (fade ? fade((a.x + b.x) / 2, (a.y + b.y) / 2) : 1);
+    if (alpha < 0.004) continue;
+    g.lineStyle(1.6 + k * 7, 0xffffff, alpha); g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.strokePath();
+  }
+}
+
+export class Air {
+  constructor(scene, seed = 1) {
+    this.scene = scene; this.r = rng(seed * 7 + 3); this.craft = null; this.trails = [];
+    this.g = scene.add.graphics().setDepth(9.1);
+    // ?fly=jet|plane|heli sends one straight away, through the middle of the map; ?fly=jet:4 also picks its heading
+    const [want, dir] = (new URLSearchParams(location.search).get('fly') || '').split(':');
+    this.first = AIR[want] ? { kind: want, k: dir === undefined ? null : Number(dir) % DIRS } : null; this.next = this.first ? 1 : 8 + this.r() * 10;
+  }
+
+  // A straight line across the map along one of the 8 headings, a bit off centre. It comes in just past the map's
+  // edge and leaves just past the other (the jet, drawn far above its spot, from further out).
+  launch(kind, now, pick = null) {
+    const sc = this.scene, o = AIR[kind], r = this.r, n = MAP.n, k = pick?.k ?? Math.floor(r() * DIRS), [dx, dy] = heading(k), off = pick ? 0 : (r() - 0.5) * n * (k % 2 ? 0.9 : 0.6);
+    const mx = n / 2 - dy * off, my = n / 2 + dx * off, m = kind === 'jet' ? 14 : 5;
+    const slab = (p, d) => Math.abs(d) < 1e-6 ? [-1e9, 1e9] : [(-m - p) / d, (n + m - p) / d].sort((a, b) => a - b);
+    const [a0, a1] = slab(mx, dx), [b0, b1] = slab(my, dy), s0 = Math.max(a0, b0), s1 = Math.min(a1, b1);
+    const key = `${kind}${k}f0`, s = sc.add.image(0, 0, key).setOrigin(...FEET[key]).setScale(0.5).setDepth(o.depth);
+    s.setLighting(false); // it is far above the street lamps, so it must not catch their light: main.js tints it with the sky instead
+    const sh = kind === 'jet' ? null : sc.add.image(0, 0, `${kind}S${k}`).setOrigin(...FEET[`${kind}S${k}`]).setScale(0.5).setDepth(4.5).setAlpha(0.16);
+    this.craft = { kind, o, k, s, sh, x0: mx + dx * s0, y0: my + dy * s0, dx, dy, len: s1 - s0, t0: now, ph: r() * 6, pts: o.trail ? o.trail.map(() => []) : null, last: 0 };
+    if (this.craft.pts) this.trails.push(...this.craft.pts);
+  }
+
+  // high: how far zoomed in (0 out .. 1 in). Like the clouds, things high up fade out as you zoom in, the higher the
+  // more, leaving their shadows on the ground.
+  update(now, high = 0) {
+    if (!this.craft && now > this.next) {
+      const roll = this.r(), kind = this.first?.kind || (roll < 0.4 ? 'plane' : roll < 0.7 ? 'jet' : 'heli');
+      this.launch(kind, now, this.first); this.first = null;
+    }
+    const c = this.craft;
+    if (c) {
+      const o = c.o, dist = (now - c.t0) * o.speed, wob = c.kind === 'heli' ? Math.sin(now * 0.7 + c.ph) * 0.6 : 0;
+      const p = toScreen(c.x0 + c.dx * dist - c.dy * wob, c.y0 + c.dy * dist + c.dx * wob), h = o.h + (c.kind === 'jet' ? 0 : Math.sin(now * 1.3 + c.ph) * 4);
+      const key = `${c.kind}${c.k}f${Math.floor(now * (o.fps || 1)) % o.frames}`;
+      c.s.setTexture(key).setOrigin(...FEET[key]).setPosition(p.x, p.y - h).setAlpha(skyAlpha(high, h) * edge(p.x, p.y - h, 0.5));
+      c.sh?.setPosition(p.x + h * 0.45, p.y + h * 0.15).setAlpha(0.16 * edge(p.x + h * 0.45, p.y + h * 0.15, 0.5));
+      if (c.pts && now - c.last >= TRAIL.every) { // a new point behind each engine, where it is now
+        c.last = now;
+        o.trail.forEach((q, i) => { const [ox, oy] = offset(c.kind, c.k, q); c.pts[i].push({ x: p.x + ox, y: p.y - h + oy, t: now }); });
+      }
+      if (dist > c.len) { c.s.destroy(); c.sh?.destroy(); this.craft = null; this.next = now + 20 + this.r() * 25; }
+    }
+    for (const pts of this.trails) { while (pts.length && now - pts[0].t > TRAIL.life) pts.shift(); } // drop faded points
+    this.trails = this.trails.filter((pts) => pts.length || c?.pts?.includes(pts));
+    this.g.clear().setAlpha(skyAlpha(high, AIR.jet.h)); drawTrails(this.g, this.trails, now, edge);
+  }
+}
+//# sourceURL=slop-town/src/air.js
+// All art is generated at runtime on canvases: terrain tiles, beaches and clouds. No image files to load.
+import { TW, TH, MAP, LH, MAXL } from 'slop/config.js';
+import { rng, toScreen, level } from 'slop/iso.js';
+
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const T = [32, 0], R = [64, 16], B = [32, 32], L = [0, 16], C = [32, 16];
+const lerp = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+const diamond = (ctx) => { ctx.beginPath(); ctx.moveTo(...T); ctx.lineTo(...R); ctx.lineTo(...B); ctx.lineTo(...L); ctx.closePath(); };
+const inside = (x, y) => Math.abs(x - 32) / 32 + Math.abs(y - 16) / 16 < 0.88;
+
+// Water: a plain rippled tile. Beaches are not per tile: the coast is traced as one smooth outline (see coast()).
+function water(seed) {
+  const c = mk(TW, TH), ctx = c.getContext('2d'), r = rng(900 + seed);
+  ctx.fillStyle = '#2f86d4'; diamond(ctx); ctx.fill(); ctx.save(); diamond(ctx); ctx.clip();
+  ctx.lineCap = 'round'; ctx.lineWidth = 1.6; ctx.strokeStyle = '#3f95de';
+  for (let i = 0; i < 3; i++) { const x = 10 + r() * 40, y = 6 + r() * 18, l = 4 + r() * 5; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + l, y + l / 2); ctx.stroke(); }
+  ctx.restore();
+  return c;
+}
+
+// Outline of all land as closed loops of tile corners (land on the right-hand side, water around the map edge),
+// then every corner is rounded with a curve: convex land points and concave coves both come out soft.
+function coast(terrain) {
+  // Past the map's edge each tile repeats the nearest one, for a margin of P tiles: land and rivers that reach the edge
+  // carry on under the frame instead of getting a beach along the border.
+  const n = terrain.length, P = 2, cl = (v) => Math.max(0, Math.min(n - 1, v));
+  const isLand = (x, y) => x >= -P && y >= -P && x < n + P && y < n + P && terrain[cl(y)][cl(x)] !== 'w';
+  const out = new Map(), add = (a, b) => { const k = a.join(); (out.get(k) || out.set(k, []).get(k)).push(b); };
+  for (let y = -P; y < n + P; y++) for (let x = -P; x < n + P; x++) {
+    if (!isLand(x, y)) continue;
+    if (!isLand(x, y - 1)) add([x, y], [x + 1, y]);
+    if (!isLand(x + 1, y)) add([x + 1, y], [x + 1, y + 1]);
+    if (!isLand(x, y + 1)) add([x + 1, y + 1], [x, y + 1]);
+    if (!isLand(x - 1, y)) add([x, y + 1], [x, y]);
+  }
+  const path = new Path2D(), mid = (p, q) => [(p.x + q.x) / 2, (p.y + q.y) / 2];
+  for (const [k, outs] of out) {
+    while (outs.length) {
+      const pts = []; let cur = k.split(',').map(Number), nxt = outs.pop();
+      for (;;) {
+        pts.push(toScreen(cur[0], cur[1]));
+        const list = out.get(nxt.join()); cur = nxt;
+        if (cur.join() === k) break;
+        nxt = list.pop();
+      }
+      const m = pts.length, start = mid(pts[m - 1], pts[0]);
+      path.moveTo(...start);
+      for (let i = 0; i < m; i++) { const q = mid(pts[i], pts[(i + 1) % m]); path.quadraticCurveTo(pts[i].x, pts[i].y, q[0], q[1]); }
+      path.closePath();
+    }
+  }
+  return path;
+}
+
+let waters;
+function init() { waters = [water(0), water(1), water(2)]; }
+
+// Land: each tile is two flat triangles between its four raised corners, every triangle shaded by which way it faces
+// (light from the upper left and above), so hills read as simple faceted slopes. A few blades of grass are sprinkled
+// on top, following the ground.
+const LAND = { g0: [106, 196, 105], g1: [102, 192, 103], g2: [110, 200, 108], d: [199, 154, 100] };
+const SPECK = { g: ['#8fe08a', '#4fa857', '#a6ea98'], d: ['#dbb27c', '#a97d4c', '#b88a55'] };
+const SUN = (() => { const v = [-0.57, -0.19, 1], m = Math.hypot(...v); return v.map((a) => a / m); })();
+const ZS = 0.4; // one height level, in tile widths, for the lighting
+export function facet(a, b, c) { // brightness of a triangle given as [u, v, level] corners; 1 for flat ground
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = (b[2] - a[2]) * ZS, vx = c[0] - a[0], vy = c[1] - a[1], vz = (c[2] - a[2]) * ZS;
+  let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+  const m = Math.hypot(nx, ny, nz); return Math.max(0.8, Math.min(1.14, 1 + ((nx * SUN[0] + ny * SUN[1] + nz * SUN[2]) / m - SUN[2]) * 0.8));
+}
+const rgb = ([r, g, b], f) => `rgb(${Math.min(255, r * f) | 0},${Math.min(255, g * f) | 0},${Math.min(255, b * f) | 0})`;
+
+// Water everywhere, then the beach (foam, sand, shallows) stroked along the coast outline, then the land. Tiles next to
+// water are always flat; those are clipped to the rounded coastline. Raised tiles come after, back to front, and the
+// two front edges of the map get an earth wall under any raised ground.
+function paintTerrain(ctx, terrain, path, ox, oy, cw, ch) {
+  const n = terrain.length, tile = (x, y, img) => {
+    const s = toScreen(x, y), px = s.x - TW / 2 - ox, py = s.y - oy;
+    if (px < cw && py < ch && px + TW > 0 && py + TH > 0) ctx.drawImage(img, px, py);
+  };
+  const P = (u, v, l) => { const s = toScreen(u, v); return [s.x, s.y - l * LH]; };
+  const fill = (pts, col) => { ctx.fillStyle = ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(...pts[0]); for (const p of pts.slice(1)) ctx.lineTo(...p); ctx.closePath(); ctx.fill(); ctx.lineWidth = 0.8; ctx.stroke(); };
+  const flat = (x, y) => !level(terrain, x, y) && !level(terrain, x + 1, y) && !level(terrain, x + 1, y + 1) && !level(terrain, x, y + 1);
+  const land = (x, y) => {
+    const s = toScreen(x, y);
+    if (s.x - TW / 2 > ox + cw || s.x + TW / 2 < ox || s.y - MAXL * LH > oy + ch || s.y + TH < oy) return;
+    const k = terrain[y][x], base = LAND[k], c = [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]].map(([u, v]) => [u, v, level(terrain, u, v)]);
+    const tris = c[3][2] === c[1][2] ? [[c[3], c[0], c[1]], [c[3], c[1], c[2]]] : [[c[0], c[1], c[2]], [c[0], c[2], c[3]]]; // fold along the level diagonal
+    for (const t of tris) fill(t.map((q) => P(...q)), rgb(base, facet(...t)));
+    const r = rng(x * 7919 + y * 104729 + 17), cols = SPECK[k[0]]; ctx.lineWidth = 1.4;
+    for (let i = 0; i < 10; i++) {
+      const u = 0.1 + r() * 0.8, v = 0.1 + r() * 0.8, l = ((c[0][2] * (1 - u) + c[1][2] * u) * (1 - v) + (c[3][2] * (1 - u) + c[2][2] * u) * v);
+      const [px, py] = P(x + u, y + v, l); ctx.strokeStyle = cols[Math.floor(r() * cols.length)];
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + (r() - 0.5) * 2, py - 2.5); ctx.stroke();
+    }
+  };
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) tile(x, y, waters[(x * 7 + y * 3) % 3]);
+  ctx.save(); ctx.translate(-ox, -oy); ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(120,205,240,.6)'; ctx.lineWidth = 34; ctx.stroke(path);   // shallows
+  ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 16; ctx.stroke(path);  // foam line
+  ctx.strokeStyle = '#f1dca4'; ctx.lineWidth = 13; ctx.stroke(path);                // sand
+  ctx.save(); ctx.clip(path);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (terrain[y][x] !== 'w' && flat(x, y)) land(x, y);
+  ctx.restore();
+  for (let d = 0; d < 2 * n - 1; d++) for (let x = Math.max(0, d - n + 1); x <= Math.min(d, n - 1); x++) { const y = d - x; if (terrain[y][x] !== 'w' && !flat(x, y)) land(x, y); }
+  for (let i = 0; i < n; i++) { // earth walls along the two front edges
+    for (const [a, b, f] of [[[n, i], [n, i + 1], 0.72], [[i, n], [i + 1, n], 0.88]]) {
+      const la = level(terrain, ...a), lb = level(terrain, ...b);
+      if (la || lb) fill([P(...a, la), P(...b, lb), P(...b, 0), P(...a, 0)], rgb([168, 116, 72], f));
+    }
+  }
+  ctx.restore();
+}
+
+// Paints the whole map into 2x2 big canvas textures (one draw each, instead of thousands of sprites). Land and
+// water are on the same plane.  Returns the 4 image keys to destroy later.
+export function bakeTerrain(scene, terrain) {
+  init();
+  const { n } = MAP, X0 = -n * (TW / 2), Y0 = -MAXL * LH, W = n * TW, H = n * TH + TH + MAXL * LH, cw = W / 2, ch = H / 2, keys = [];
+  const path = coast(terrain);
+  for (let cy = 0; cy < 2; cy++) for (let cx = 0; cx < 2; cx++) {
+    const key = `terrain${cy * 2 + cx}`, ox = X0 + cx * cw, oy = Y0 + cy * ch;
+    if (scene.textures.exists(key)) scene.textures.remove(key);
+    const tex = scene.textures.createCanvas(key, cw, ch), ctx = tex.getContext();
+    paintTerrain(ctx, terrain, path, ox, oy, cw, ch);
+    tex.refresh(); keys.push([key, ox, oy]);
+  }
+  return keys;
+}
+
+// Clouds as you see them from above in a city builder: a flat cluster of round puffs lying over the land, in the
+// Kurzgesagt manner. Flat colours, no outline, no gradient: a white top, a pale shade on the side away from the sun
+// and a blue-lilac underside peeking out below, which gives the cloud its thickness.
+const CW = 380, CH = 220;
+const puffs = (seed) => {
+  const r = rng(seed), n = 6 + Math.floor(r() * 3), list = [[190, 98, 50 + r() * 10]];
+  for (let i = 0; i < n; i++) { const a = (i / n) * 6.283 + r() * 0.5, d = 0.55 + r() * 0.45; list.push([190 + Math.cos(a) * 105 * d, 98 + Math.sin(a) * 36 * d, 28 + r() * 24]); }
+  return list;
+};
+function sil(ctx, list, dx = 0, dy = 0) {
+  ctx.beginPath();
+  for (const [x, y, rad] of list) { ctx.moveTo(x + dx + rad, y + dy); ctx.arc(x + dx, y + dy, rad, 0, Math.PI * 2); }
+  ctx.fill();
+}
+function cloud(scene, key, seed) {
+  const tex = scene.textures.createCanvas(key, CW, CH), ctx = tex.getContext(), list = puffs(seed), top = mk(CW, CH), t = top.getContext('2d');
+  t.fillStyle = '#dfe9f8'; sil(t, list); t.globalCompositeOperation = 'source-atop'; t.fillStyle = '#ffffff'; sil(t, list, -9, -12);
+  ctx.fillStyle = '#a3b9e6'; sil(ctx, list, 0, 16); ctx.drawImage(top, 0, 0);
+  tex.refresh();
+}
+// Soft cloud shadow: the same shape, heavily blurred so the edge is diffuse.
+function shadow(scene, key, seed) {
+  const pad = 60, tex = scene.textures.createCanvas(key, CW + pad * 2, CH + pad * 2), ctx = tex.getContext();
+  ctx.filter = 'blur(22px)'; ctx.fillStyle = '#fff'; ctx.translate(pad, pad); sil(ctx, puffs(seed));
+  tex.refresh();
+}
+export function makeClouds(scene) {
+  for (let i = 0; i < 3; i++) if (!scene.textures.exists('cloud' + i)) { cloud(scene, 'cloud' + i, 100 + i * 17); shadow(scene, 'shadow' + i, 100 + i * 17); }
+}
+
+// Lapping water: three frames of one wave at growing reach up the beach, baked half size. Each is a thin sheet of
+// water with a bright foam edge leading it. Life fades them in sequence so the wave runs up the sand and sinks away.
+export function bakeLap(scene, terrain) {
+  const path = coast(terrain), { n } = MAP, X0 = -n * (TW / 2), W = n * TW, H = n * TH + TH, cw = W / 2, ch = H / 2, out = [];
+  for (let c = 0; c < 4; c++) for (let f = 0; f < 3; f++) {
+    const key = `lap${c}_${f}`, ox = X0 + (c % 2) * cw, oy = Math.floor(c / 2) * ch;
+    if (scene.textures.exists(key)) scene.textures.remove(key);
+    const tex = scene.textures.createCanvas(key, cw / 2, ch / 2), ctx = tex.getContext();
+    ctx.scale(0.5, 0.5); ctx.translate(-ox, -oy); drawLap(ctx, path, f);
+    tex.refresh(); out.push({ key, c, f, x: ox, y: oy });
+  }
+  return out;
+}
+function drawLap(ctx, path, f) {
+  const w = [46, 32, 19][f]; ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = w; ctx.stroke(path);                                   // foam edge...
+  ctx.globalCompositeOperation = 'destination-out'; ctx.lineWidth = w - 7; ctx.stroke(path);
+  ctx.globalCompositeOperation = 'source-over'; ctx.strokeStyle = 'rgba(190,235,255,.4)'; ctx.stroke(path); // ...with a sheet of water behind it
+  ctx.globalCompositeOperation = 'destination-out'; ctx.strokeStyle = ctx.fillStyle = '#000'; ctx.lineWidth = [34, 13, 5][f]; ctx.stroke(path); ctx.fill(path);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// For the catalog page: a water tile, a small patch of terrain, and one surf frame along that patch's coast.
+export const waterTile = (i) => water(i);
+export function paintSample(ctx, terrain, ox, oy, cw, ch) { init(); paintTerrain(ctx, terrain, coast(terrain), ox, oy, cw, ch); }
+export function lapSample(ctx, terrain, f, ox, oy) { ctx.save(); ctx.translate(-ox, -oy); drawLap(ctx, coast(terrain), f); ctx.restore(); }
+//# sourceURL=slop-town/src/art.js
+// Buildings for every zone and lot size. Zoned tiles are grouped into lots (packLots): 1x1, 1x2, 2x2 and 3x3.
+// Each zone has a building for each size; a 2x2 lot also has a land value (low, medium or high) that picks one of
+// three buildings, and a 3x3 lot is always the zone's heavy (dense) building. Every building is drawn from a small
+// spec: its kind, a variant seed for the details, the colour theme (homes only use it), turn and drop.
+import { rng, level } from 'slop/iso.js';
+import { LH } from 'slop/config.js';
+import { kit, C, LEAVES, tone, mix } from 'slop/kit.js';
+import { THEMES, homeSpec, drawHome, describe as describeHome } from 'slop/homes.js';
+import { abandoned, drawRubble } from 'slop/ruin.js';
+
+import { SIZES } from 'slop/lots.js';
+export { SIZES };
+export const VALUES = ['low', 'medium', 'high'];
+export const KINDS = {
+  r: { '1x1': 'home', '1x2': 'duplex', low: 'flats', medium: 'family', high: 'villa', '3x3': 'tower' },
+  c: { '1x1': 'shop', '1x2': 'shoprow', low: 'gas', medium: 'office', high: 'glass', '3x3': 'skyscraper' },
+  i: { '1x1': 'workshop', '1x2': 'warehouse', low: 'oldworks', medium: 'factory', high: 'cleantech', '3x3': 'plant' },
+};
+export const NAMES = {
+  home: 'house', duplex: 'duplex', flats: 'walk-up flats', family: 'family house', villa: 'villa', tower: 'apartment tower',
+  shop: 'corner shop', shoprow: 'shop row', gas: 'gas station', office: 'office block', glass: 'glass offices', skyscraper: 'skyscraper',
+  workshop: 'workshop', warehouse: 'warehouse', oldworks: 'old works', factory: 'factory', cleantech: 'clean-tech plant', plant: 'heavy plant',
+};
+const SHOP = { walls: ['#f4f1ff', '#ffe9d6', '#e3f0ff', '#fff6d8', '#e6f7ec'], accents: ['#ff5d73', '#3fb6ff', '#ffb238', '#7a5cff', '#2fbf8f'] };
+const WORKS = { walls: ['#c9cbd9', '#b9c4d6', '#d8c8b4', '#aab3cb'], roofs: ['#7d86a8', '#8c6b5a', '#5f7d8c', '#6b6f99'], accents: ['#ff8a3d', '#ffd23f', '#3fb6ff', '#ff5d73'] };
+const GLASS = ['#3f7fd8', '#2fa3b8', '#5b6fd8', '#3a9ad0'];
+
+// A building spec for a lot. long: a 1x2 lot running along the map's y axis. face: the side its front should be on,
+// 'x' or 'y' (the two the viewer sees: see City.facing), or nothing to leave that to the building's own look. Every
+// building is drawn with its front (door, path, car park) on its +v side, which is the map's y side, or its x side
+// when turned; a home's door may be on either wall. A 1x2's front is always on its long side.
+export function lotSpec({ zone, size, value = 'medium', seed, theme = 'mixed', drop = 0, long = false, face = null }) {
+  const kind = KINDS[zone][size === '2x2' ? value : size];
+  if (kind === 'home') { const h = homeSpec(seed, theme); return { kind, ...h, turn: face ? (h.door === 'v') === (face === 'x') : h.turn, drop }; }
+  const r = rng(seed), keys = Object.keys(THEMES);
+  const t = zone !== 'r' ? undefined : THEMES[theme] ? theme : keys[Math.floor(r() * keys.length)];
+  const turn = size === '1x2' ? long : r() < 0.5;
+  return { kind, zone, size, value: size === '2x2' ? value : undefined, theme: t, seed, turn: size !== '1x2' && face ? face === 'x' : turn, drop };
+}
+
+// Draws a spec. Returns { canvas, foot, desc }.
+export function drawBuilding(spec) {
+  if (spec.kind === 'home') return { ...drawHome(spec), desc: describeHome(spec) };
+  const r = rng(spec.seed * 7 + 1), pick = (a) => a[Math.floor(r() * a.length)];
+  const [fu, fv] = SIZES[spec.size], p = THEMES[spec.theme] ?? THEMES.meadow;
+  const out = GEN[spec.kind]({ r, pick, p, spec, fu, fv });
+  return { ...out.K.done(), desc: out.desc + (spec.drop ? ` · on a ${spec.drop}px slope` : '') };
+}
+
+// The same building left empty (see ruin.js): no smoke from its chimneys, and no lit windows at night.
+let still = false;
+export function drawRuin(spec) {
+  still = true; let b; try { b = drawBuilding(spec); } finally { still = false; }
+  let h = 7; for (const ch of JSON.stringify(spec)) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0; // a home's spec has no seed: its look is the seed
+  return { ...abandoned(b, h & 0xfffff), desc: b.desc + ' · abandoned' };
+}
+const ruins = new Map();
+const addTexture = (scene, key, b) => { if (scene.textures.exists(key)) scene.textures.remove(key); const t = scene.textures.addCanvas(key, b.canvas); if (b.normal) t?.setDataSource?.(b.normal); };
+// The texture of a lot's building once abandoned, made once per look like buildingTexture. Returns { key, foot }.
+export function ruinTexture(scene, spec) {
+  const key = 'ruin:' + JSON.stringify(spec);
+  if (!scene.textures.exists(key) || !ruins.has(key)) { const b = drawRuin(spec); addTexture(scene, key, b); ruins.set(key, b.foot); }
+  return { key, foot: ruins.get(key) };
+}
+// The texture of a fallen building on a lot of a by b tiles (a along the map's x axis). Returns { key, foot }.
+export function rubbleTexture(scene, a, b, seed = 1) {
+  const key = `rubble:${a}x${b}:${seed}`;
+  if (!scene.textures.exists(key) || !ruins.has(key)) { const d = drawRubble(a, b, seed); addTexture(scene, key, d); ruins.set(key, d.foot); }
+  return { key, foot: ruins.get(key) };
+}
+
+const feet = new Map();
+// The texture for a spec, made once and shared by every building that looks the same. Returns { key, foot, lights }:
+// lights are two textures of the same size with a random share of the windows lit in each (half for a house, more for bigger buildings) (for the night; a building
+// swaps between them now and then, so the windows come and go), or null for a building with no windows.
+export function buildingTexture(scene, spec) {
+  const key = 'b:' + JSON.stringify(spec);
+  if (!scene.textures.exists(key) || !feet.has(key)) {
+    const b = drawBuilding(spec); if (scene.textures.exists(key)) scene.textures.remove(key); scene.textures.addCanvas(key, b.canvas)?.setDataSource(b.normal);
+    const r = rng((spec.seed | 0) * 31 + 9), lights = [], base = [], cols = [];
+    const lit = Math.min(0.82, 0.45 + (b.glow?.length || 0) * 0.012); // a house has half its windows lit, a block or tower most of them
+    for (let v = 0; v < 2 && b.glow?.length; v++) {
+      const lk = `${key}:lit${v}`, c = document.createElement('canvas'); c.width = b.canvas.width; c.height = b.canvas.height; const x = c.getContext('2d');
+      x.shadowBlur = 5;
+      b.glow.forEach((q, i) => {
+        base[i] ??= r() < lit; if (v && r() < 0.14) base[i] = !base[i]; // the second picture differs by a few windows only
+        if (!base[i]) return;
+        const col = (cols[i] ??= r() < 0.15 ? '#bfe3ff' : r() < 0.3 ? '#ffe9a8' : '#ffc968'); // mostly warm lamps, a few cool screens
+        x.fillStyle = x.shadowColor = col; x.beginPath(); q.forEach(([px, py], i) => x[i ? 'lineTo' : 'moveTo'](px, py)); x.closePath(); x.fill();
+      });
+      if (scene.textures.exists(lk)) scene.textures.remove(lk); scene.textures.addCanvas(lk, c); lights.push(lk);
+    }
+    feet.set(key, { foot: b.foot, lights: lights.length ? lights : null });
+  }
+  return { key, ...feet.get(key) };
+}
+
+const storeys = (n) => `${n} storey${n > 1 ? 's' : ''}`;
+const GEN = {
+  // ---------------------------------------------------------------------------------------------- residential
+  duplex({ r, pick, p, spec }) {
+    const K = kit(2, 1, spec.turn, 70), st = r() < 0.5 ? 2 : 1, H = 1 + st * 13, wallA = pick(p.walls), wallB = r() < 0.5 ? wallA : pick(p.walls), roofCol = pick(p.roofs), hip = r() < 0.35;
+    K.pad(spec.drop, C.lawn);
+    const doors = [-0.27, 0.51]; // one door per home, each beside a window
+    for (const u of doors) K.rect(u - 0.06, u + 0.06, 0.16, 0.465, 1.02, C.paving); // paths to the doors
+    const halves = [[-0.78, 0, wallA], [0, 0.78, wallB]].map(([u0, u1, col], h) => {
+      const b = K.box(u0, u1, -0.36, 0.16, 1, H, col), du = doors[h];
+      K.panel(b, 'v', du - 0.095, du + 0.095, 1, 11.2, p.trim); K.panel(b, 'v', du - 0.075, du + 0.075, 1, 10.2, pick(p.doors));
+      K.win(b, 'v', du - 0.25, 7.5, 0.07, 3.2, { trim: p.trim, glass: p.glass });
+      for (let k = 1; k < st; k++) K.wins(b, 'v', 2, 1 + k * 13 + 6.5, 0.07, 3.2, { trim: p.trim, glass: p.glass });
+      return b;
+    });
+    for (let k = 0; k < st; k++) K.win(halves[1], 'u', -0.1, 1 + k * 13 + 6.5, 0.07, 3.2, { trim: p.trim, glass: p.glass });
+    const R = K.roof({ u0: -0.78, u1: 0.78, v0: -0.36, v1: 0.16, z1: H }, 8, hip, roofCol, wallB);
+    for (const u of [-0.08, 0.04]) K.box(u - 0.035, u + 0.035, -0.13, -0.07, R.z(0.03), R.top + 4, p.chimney);
+    for (const [a, b] of [[-0.94, -0.36], [-0.18, 0.42], [0.6, 0.94]]) K.box(a, b, 0.4, 0.45, 1, 5, C.hedge);
+    return { K, desc: `two homes under one ${hip ? 'hip' : 'gable'} roof · ${storeys(st)} · front hedge` };
+  },
+  flats({ r, pick, p, spec }) {
+    const K = kit(2, 2, spec.turn, 90), st = 3 + (r() < 0.4 ? 1 : 0), sh = 12, H = 1 + st * sh, wall = mix(pick(p.walls), '#b8b4c8', 0.35);
+    K.pad(spec.drop, C.lawnDry);
+    K.park(0.5, 0.88, -0.85, 0.55, { out: 'v', at: 0.69, w: 0.3, bays: 5 });
+    K.rect(-0.3, -0.12, 0.3, 0.95, 1.02, C.concrete);
+    const b = K.box(-0.85, 0.35, -0.85, 0.3, 1, H, wall);
+    for (let k = 0; k < st; k++) {
+      const z = 1 + k * sh + 6;
+      K.wins(b, 'v', 5, z, 0.055, 2.8, { trim: '#e9e6f2', glass: p.glass, skip: k === 0 ? [2] : [] });
+      K.wins(b, 'u', 4, z, 0.055, 2.8, { trim: '#e9e6f2', glass: p.glass });
+    }
+    K.panel(b, 'v', -0.31, -0.11, 1, 10.5, '#8b8fa8'); K.panel(b, 'v', -0.29, -0.13, 1, 9.5, pick(p.doors));
+    K.box(-0.33, -0.09, 0.3, 0.4, 11, 12.5, '#d6d3e2'); // door canopy
+    const z = K.flatRoof(b, '#d6d3e2', '#9a9db8');
+    K.box(-0.6, -0.4, -0.65, -0.45, z, z + 5, '#c3c1d3'); // stair housing
+    K.cyl(0.05, -0.3, 0.1, z, z + 7, '#9aa0bd', '#b9bed6');
+    for (const [u, col] of [[0.1, '#4f8f5a'], [0.2, '#7a7f99']]) K.box(u - 0.04, u + 0.04, 0.36, 0.44, 1, 5, col); // bins
+    K.tree(-0.65, 0.7, 1, 0.9, LEAVES[2]);
+    return { K, desc: `walk-up flats · ${storeys(st)} · dry lawn, bins, a small car park` };
+  },
+  family({ r, pick, p, spec }) {
+    const K = kit(2, 2, spec.turn, 80), wall = pick(p.walls), roofCol = pick(p.roofs), o = { trim: p.trim, glass: p.glass };
+    K.pad(spec.drop, C.lawn);
+    K.rect(0.32, 0.78, -0.1, 0.965, 1.02, '#9ea3bd'); // driveway
+    K.rect(-0.05, 0.07, 0.35, 0.965, 1.02, C.paving); // path
+    K.tree(-0.78, -0.78, 1, 1.05, pick(LEAVES));
+    const main = K.box(-0.75, 0.25, -0.72, -0.17, 1, 27, wall);
+    K.wins(main, 'v', 3, 21, 0.07, 3.2, o); K.win(main, 'v', -0.15, 8, 0.07, 3.2, o);
+    K.panel(main, 'v', -0.075 + 0.01, 0.115, 1, 12.2, p.trim); K.panel(main, 'v', -0.045, 0.085, 1, 11.2, pick(p.doors));
+    K.wins(main, 'u', 2, 8, 0.07, 3.2, o); K.wins(main, 'u', 2, 21, 0.07, 3.2, o);
+    const R = K.roof(main, 9, false, roofCol, wall);
+    if (r() < 0.6) K.box(-0.55, -0.47, -0.42, -0.34, R.z(0.105), R.top + 5, p.chimney);
+    const wing = K.box(-0.75, -0.27, -0.17, 0.35, 1, 14, wall);
+    K.win(wing, 'v', -0.51, 7.5, 0.11, 3.6, o); K.wins(wing, 'u', 2, 7.5, 0.07, 3.2, o);
+    K.roof(wing, 8, false, roofCol, wall, true);
+    const gar = K.box(0.3, 0.8, -0.7, -0.12, 1, 13, wall);
+    K.panel(gar, 'v', 0.36, 0.74, 1, 10, '#f1f1f8'); for (let i = 1; i < 4; i++) K.panel(gar, 'v', 0.36, 0.74, 1 + i * 2.3, 1.5 + i * 2.3, '#c9cbe0');
+    K.flatRoof(gar, roofCol, mix(roofCol, '#ffffff', 0.25));
+    for (const [a, b] of [[-0.96, -0.12], [0.1, 0.24]]) K.box(a, b, 0.9, 0.96, 1, 5, C.hedge);
+    K.tree(-0.55, 0.68, 1, 0.85, pick(LEAVES));
+    return { K, desc: 'family house · two-storey main wing, one-storey side wing, garage and driveway, hedge and trees' };
+  },
+  villa({ r, pick, p, spec }) {
+    const K = kit(2, 2, spec.turn, 90), wall = mix(pick(p.walls), '#ffffff', 0.4), roofCol = pick(p.roofs), o = { trim: p.trim, glass: p.glass };
+    K.pad(spec.drop, C.lawnRich);
+    K.box(-0.965, 0.965, -0.965, -0.9, 1, 7, C.hedge); K.box(-0.965, -0.9, -0.9, 0.965, 1, 7, C.hedge);
+    K.cypress(0.8, -0.8, 1, 1.1); K.cypress(-0.8, 0.8, 1, 1.1);
+    K.rect(0.17, 0.92, 0.08, 0.85, 1.02, C.paving); K.rect(0.24, 0.85, 0.16, 0.77, 1.04, C.pool);
+    for (let i = 0; i < 3; i++) K.rect(0.3 + i * 0.18, 0.38 + i * 0.18, 0.24, 0.29, 1.06, '#a8ecff');
+    K.rect(0.0, 0.13, 0.05, 0.965, 1.02, C.paving);
+    const main = K.box(-0.75, 0.4, -0.75, 0.0, 1, 31, wall);
+    K.wins(main, 'v', 4, 23, 0.055, 4.4, { ...o, skip: [] }); K.wins(main, 'v', 4, 8.5, 0.055, 4.4, { ...o, skip: [2] });
+    K.wins(main, 'u', 3, 23, 0.055, 4.4, o); K.wins(main, 'u', 3, 8.5, 0.055, 4.4, o);
+    K.panel(main, 'v', 0.0, 0.13, 1, 14, pick(p.doors));
+    K.roof(main, 11, true, roofCol, wall, false, 0.08);
+    const wing = K.box(-0.75, -0.3, 0.0, 0.42, 1, 15, wall); K.wins(wing, 'v', 2, 8, 0.06, 4, o); K.wins(wing, 'u', 2, 8, 0.06, 4, o);
+    K.flatRoof(wing, '#ffffff', '#c8d9b8'); K.box(-0.7, -0.35, 0.37, 0.4, 17.5, 20, '#dfefff');
+    for (const u of [-0.02, 0.15]) K.box(u - 0.02, u + 0.02, 0.1, 0.14, 1, 16, '#ffffff'); // porch columns
+    K.box(-0.05, 0.18, -0.0, 0.16, 16, 18.5, '#ffffff');
+    for (const v of [0.25, 0.45]) K.box(-0.2, -0.08, v - 0.04, v + 0.04, 1, 2.5, '#ffffff'); // sun loungers
+    K.cyl(-0.15, 0.62, 0.012, 1, 12, '#ffffff'); K.cyl(-0.15, 0.62, 0.12, 12, 12.2, pick(p.roofs), pick(p.roofs), 10, 3);
+    K.box(-0.9, -0.05, 0.91, 0.965, 1, 4, C.hedge); K.box(0.18, 0.965, 0.91, 0.965, 1, 4, C.hedge); K.box(0.91, 0.965, -0.85, 0.91, 1, 4, C.hedge);
+    K.tree(0.75, -0.25, 1, 0.9, pick(LEAVES));
+    return { K, desc: 'villa · hip roof, tall windows, porch, pool with loungers, hedged garden' };
+  },
+  tower({ r, pick, p, spec }) {
+    const K = kit(3, 3, spec.turn, 190), st = 8 + Math.floor(r() * 5), sh = 11, H = 1 + 14 + (st - 1) * sh, wall = pick(p.walls), acc = pick(p.roofs);
+    K.pad(spec.drop, C.paving);
+    K.rect(-1.42, -0.3, 0.3, 1.42, 1.02, C.lawn); K.park(0.45, 1.3, 0.2, 1.15, { out: 'v', at: 0.7, w: 0.3, bays: 4, row: 1 });
+    const b = K.box(-1.25, 0.2, -1.25, 0.05, 1, H, wall);
+    K.ribbon(b, 'v', 2.5, 12, p.glass, '#ffffff'); K.ribbon(b, 'u', 2.5, 12, p.glass, '#ffffff');
+    for (let k = 1; k < st; k++) {
+      const z0 = 15 + (k - 1) * sh;
+      for (const side of ['u', 'v']) {
+        K.wins(b, side, 5, z0 + 6, 0.06, 2.8, { trim: null, glass: p.glass, margin: 0.06 });
+        K.panel(b, side, ...(side === 'u' ? [b.v0 + 0.08, b.v1 - 0.08] : [b.u0 + 0.08, b.u1 - 0.08]), z0, z0 + 2.4, acc, 1, 0.05); // balcony band
+      }
+    }
+    const z = K.flatRoof(b, '#ffffff', '#a7abc6');
+    K.box(-0.9, -0.5, -0.9, -0.55, z, z + 8, '#d9d6e6'); K.cyl(-0.2, -0.75, 0.12, z, z + 9, '#9aa0bd', '#b9bed6');
+    const low = K.box(0.35, 1.3, -1.3, -0.3, 1, 1 + 3 * 12, mix(wall, '#ffffff', 0.2));
+    for (let k = 0; k < 3; k++) { K.wins(low, 'v', 4, 1 + k * 12 + 6, 0.06, 3, { trim: '#ffffff', glass: p.glass }); K.wins(low, 'u', 4, 1 + k * 12 + 6, 0.06, 3, { trim: '#ffffff', glass: p.glass }); }
+    K.flatRoof(low, '#ffffff', '#8fcf88');
+    for (const [u, v] of [[-1.15, 0.6], [-0.75, 1.0], [-1.2, 1.2], [-0.45, 0.55]]) K.tree(u, v, 1, 0.95, pick(LEAVES));
+    return { K, desc: `apartment tower · ${storeys(st)} with balconies, a three-storey block, lawn and car park` };
+  },
+
+  // ---------------------------------------------------------------------------------------------- commercial
+  shop({ r, pick, spec }) {
+    const K = kit(1, 1, spec.turn, 70), wall = pick(SHOP.walls), acc = pick(SHOP.accents), up = r() < 0.5, H = 1 + 15 + (up ? 12 : 0);
+    K.pad(spec.drop, C.paving);
+    const b = K.box(-0.38, 0.3, -0.38, 0.3, 1, H, wall);
+    for (const side of ['v', 'u']) K.ribbon(b, side, 2, 11, '#6fa8ff', '#ffffff', 0.05, 0.16);
+    K.panel(b, 'v', 0.08, 0.22, 1.5, 11, '#3a5aa8');
+    K.awning(b, 'v', -0.34, 0.26, 14, 0.12, acc, '#ffffff', 6); if (r() < 0.6) K.awning(b, 'u', -0.34, 0.26, 14, 0.12, acc, '#ffffff', 6);
+    if (up) for (const side of ['u', 'v']) K.wins(b, side, 2, 22.5, 0.06, 3, { glass: C.glass });
+    const z = K.flatRoof(b, wall, '#a9acc9');
+    const sb = K.box(-0.3, 0.22, 0.24, 0.29, z, z + 8, acc);
+    for (let i = 0; i < 4; i++) K.panel(sb, 'v', -0.24 + i * 0.12, -0.16 + i * 0.12, z + 2.5, z + 5.5, '#ffffff');
+    K.box(-0.25, -0.1, -0.25, -0.1, z, z + 4, '#c9cde0');
+    K.box(0.36, 0.44, 0.36, 0.44, 1, 4, '#c9a07a'); K.tree(0.4, 0.4, 4, 0.45, LEAVES[0]);
+    return { K, desc: `corner shop · ${up ? 'flat above' : 'one storey'} · shop windows, striped awning, rooftop sign` };
+  },
+  shoprow({ r, pick, spec }) {
+    const K = kit(2, 1, spec.turn, 60), n = 2 + (r() < 0.5 ? 1 : 0), H = 1 + 17;
+    K.pad(spec.drop, C.paving);
+    K.park(-0.8, 0.8, 0.18, 0.38, { out: 'v', at: [-0.6, 0.6], w: 0.2, bays: 7, depth: 0.15 });
+    const b = K.box(-0.9, 0.9, -0.42, 0.12, 1, H, pick(SHOP.walls));
+    for (let i = 0; i < n; i++) {
+      const a0 = -0.9 + (1.8 * i) / n, a1 = -0.9 + (1.8 * (i + 1)) / n, acc = pick(SHOP.accents);
+      K.panel(b, 'v', a0 + 0.05, a1 - 0.05, 2, 11, '#6fa8ff'); K.panel(b, 'v', a0 + 0.05, a0 + 0.05 + (a1 - a0) * 0.3, 6, 11, C.glassHi, 0.95);
+      K.panel(b, 'v', a1 - 0.2, a1 - 0.08, 1.5, 11, '#3a5aa8');
+      K.awning(b, 'v', a0 + 0.04, a1 - 0.04, 14, 0.1, acc, '#ffffff', 6);
+      K.panel(b, 'v', a0 + 0.1, a1 - 0.1, 14.5, 17.5, acc); K.panel(b, 'v', a0 + 0.16, a1 - 0.16, 15.4, 16.6, '#ffffff');
+      if (i < n - 1) K.panel(b, 'v', a1 - 0.006, a1 + 0.006, 1, H, '#ffffff', 0.9);
+    }
+    K.ribbon(b, 'u', 2, 11, '#6fa8ff', '#ffffff', 0.08, 0.15);
+    const z = K.flatRoof(b, '#ffffff', '#a9acc9');
+    for (const u of [-0.5, 0.3]) K.box(u - 0.08, u + 0.08, -0.25, -0.1, z, z + 4, '#c9cde0');
+    for (const [a, b] of [[-0.96, -0.83], [-0.37, 0.37], [0.83, 0.96]]) K.box(a, b, 0.41, 0.46, 1, 4, C.hedge);
+    return { K, desc: `shop row · ${n} shops with awnings and signs, a car park out front with two ways in` };
+  },
+  gas({ r, pick, spec }) {
+    const K = kit(2, 2, spec.turn, 90), acc = pick(SHOP.accents);
+    K.pad(spec.drop, C.paving);
+    K.rect(-0.95, -0.62, -0.2, 0.95, 1.02, C.lawn);
+    K.park(-0.5, 0.85, -0.25, 0.75, { out: 'v', at: [-0.25, 0.6], w: 0.24 });
+    for (const v of [0.15, 0.45]) K.rect(0.15, 0.45, v - 0.05, v + 0.05, 1.03, '#c9cbe0');
+    const k = K.box(-0.85, -0.1, -0.85, -0.38, 1, 16, '#f6f7ff');
+    K.ribbon(k, 'v', 2, 11, '#6fa8ff', '#ffffff', 0.06, 0.15); K.panel(k, 'v', -0.3, -0.18, 1.5, 11, '#3a5aa8');
+    K.panel(k, 'v', -0.82, -0.13, 12, 15, acc); K.wins(k, 'u', 2, 7, 0.06, 3);
+    K.flatRoof(k, '#f6f7ff', '#a9acc9');
+    const posts = [[0.05, 0.05], [0.55, 0.05], [0.05, 0.55], [0.55, 0.55]];
+    K.box(0.03, 0.07, 0.03, 0.07, 1, 22, '#e9ebf6');
+    for (const v of [0.15, 0.45]) { const pb = K.box(0.27, 0.33, v - 0.03, v + 0.03, 1, 9, '#f6f7ff', acc); K.panel(pb, 'u', v - 0.02, v + 0.02, 4, 7, acc); }
+    for (const [u, v] of posts.slice(1)) K.box(u - 0.02, u + 0.02, v - 0.02, v + 0.02, 1, 22, '#e9ebf6');
+    const cb = K.box(-0.12, 0.72, -0.12, 0.72, 22, 26, acc, '#f6f7ff'); K.panel(cb, 'v', -0.05, 0.65, 22.8, 25.2, '#ffffff'); K.panel(cb, 'u', -0.05, 0.65, 22.8, 25.2, '#ffffff');
+    K.box(0.86, 0.9, -0.88, -0.84, 1, 38, '#9aa0bd'); const s = K.box(0.8, 0.96, -0.9, -0.82, 32, 46, acc);
+    for (let i = 0; i < 3; i++) K.panel(s, 'u', -0.89, -0.83, 34 + i * 3.8, 36 + i * 3.8, '#ffffff');
+    K.tree(-0.75, 0.75, 1, 0.8, LEAVES[2]);
+    return { K, desc: 'gas station · a forecourt with a way in and a way out, canopy over two pumps, kiosk shop, price sign · low value' };
+  },
+  office({ r, pick, spec }) {
+    const K = kit(2, 2, spec.turn, 110), st = 4 + Math.floor(r() * 2), sh = 11, H = 1 + 13 + (st - 1) * sh, wall = pick(SHOP.walls), glass = pick(GLASS), acc = pick(SHOP.accents);
+    K.pad(spec.drop, C.paving);
+    K.park(0.55, 0.88, -0.85, 0.5, { out: 'v', at: 0.72, w: 0.28, bays: 5, row: 1 });
+    const b = K.box(-0.85, 0.42, -0.85, 0.35, 1, H, wall);
+    for (const side of ['u', 'v']) { K.ribbon(b, side, 2, 12, '#6fa8ff', '#ffffff', 0.05, 0.14); for (let k = 1; k < st; k++) K.ribbon(b, side, 14 + (k - 1) * sh + 2.5, 14 + (k - 1) * sh + 8.5, glass, wall, 0.05, 0.13); }
+    K.panel(b, 'v', -0.3, -0.12, 1.5, 11, '#2f4f9a');
+    const z = K.flatRoof(b, wall, '#a9acc9');
+    for (const [u, v] of [[-0.6, -0.6], [-0.2, -0.55], [-0.55, -0.1]]) K.box(u - 0.08, u + 0.08, v - 0.08, v + 0.08, z, z + 4.5, '#c9cde0');
+    const sb = K.box(-0.5, 0.1, 0.28, 0.33, z, z + 7, acc); K.panel(sb, 'v', -0.42, 0.02, z + 2, z + 5, '#ffffff');
+    for (const u of [-0.7, -0.35, 0.0, 0.3]) { K.box(u - 0.06, u + 0.06, 0.62, 0.74, 1, 4, '#c9cbe0'); K.tree(u, 0.68, 4, 0.6, LEAVES[0]); }
+    return { K, desc: `office block · ${storeys(st)}, strip windows, glass lobby, car park and planters · medium value` };
+  },
+  glass({ r, pick, spec }) {
+    const K = kit(2, 2, spec.turn, 170), st = 8 + Math.floor(r() * 3), sh = 11, H = 1 + st * sh, glass = pick(GLASS), frame = '#e9ecf8';
+    K.pad(spec.drop, C.paving);
+    for (let i = -2; i < 3; i++) K.rect(-0.95, 0.95, i * 0.36 - 0.02, i * 0.36 + 0.02, 1.02, '#d1d0e2');
+    K.cyl(-0.55, 0.6, 0.2, 1, 3, '#c9cbe0', C.pool); K.cyl(-0.55, 0.6, 0.03, 3, 7, '#ffffff');
+    const b = K.box(-0.7, 0.4, -0.7, 0.4, 1, H, glass);
+    for (const side of ['u', 'v']) {
+      const [a0, a1] = side === 'u' ? [b.v0, b.v1] : [b.u0, b.u1];
+      K.panel(b, side, a0, a0 + (a1 - a0) * 0.35, 1, H, C.glassHi, 0.75);
+      for (let k = 1; k < st; k++) K.panel(b, side, a0, a1, 1 + k * sh - 1.2, 1 + k * sh + 1.2, frame);
+      for (let i = 1; i < 8; i++) { const s = a0 + ((a1 - a0) * i) / 8; K.panel(b, side, s - 0.005, s + 0.005, 1, H, frame); }
+      K.panel(b, side, a0, a0 + 0.04, 1, H, frame); K.panel(b, side, a1 - 0.04, a1, 1, H, frame);
+    }
+    K.panel(b, 'v', -0.25, -0.05, 1, 10, '#2a3f7a');
+    const top = K.box(-0.55, 0.25, -0.55, 0.25, H, H + 8, frame); K.panel(top, 'v', -0.5, 0.2, H + 2, H + 6, glass); K.panel(top, 'u', -0.5, 0.2, H + 2, H + 6, glass);
+    K.flatRoof(top, frame, '#a9acc9', 1.5);
+    for (const [u, v] of [[0.7, -0.6], [0.7, 0.1], [0.15, 0.75], [0.7, 0.75]]) K.tree(u, v, 1, 0.85, pick(LEAVES));
+    return { K, desc: `glass offices · ${storeys(st)} curtain-wall tower on a plaza with a fountain · high value` };
+  },
+  skyscraper({ r, pick, spec }) {
+    const K = kit(3, 3, spec.turn, 290), st = 14 + Math.floor(r() * 5), sh = 11, glass = pick(GLASS), frame = '#e9ecf8', wall = pick(SHOP.walls);
+    K.pad(spec.drop, C.paving);
+    for (let i = -3; i < 4; i++) K.rect(-1.45, 1.45, i * 0.4 - 0.02, i * 0.4 + 0.02, 1.02, '#d1d0e2');
+    const pod = K.box(-1.3, 0.95, -1.3, 0.95, 1, 1 + 3 * 12, wall);
+    for (const side of ['u', 'v']) { K.ribbon(pod, side, 2, 12, '#6fa8ff', '#ffffff', 0.06, 0.15); for (let k = 1; k < 3; k++) K.ribbon(pod, side, 1 + k * 12 + 2.5, 1 + k * 12 + 9, glass, wall, 0.06, 0.15); }
+    const pz = K.flatRoof(pod, wall, '#8fcf88');
+    const H = pz + st * sh, b = K.box(-1.0, 0.5, -1.0, 0.5, pz, H, glass);
+    for (const side of ['u', 'v']) {
+      K.panel(b, side, -1.0, -0.45, pz, H, C.glassHi, 0.72);
+      for (let k = 1; k < st; k++) K.panel(b, side, -1.0, 0.5, pz + k * sh - 1, pz + k * sh + 1, frame);
+      for (let i = 1; i < 10; i++) { const s = -1.0 + 0.15 * i; K.panel(b, side, s - 0.005, s + 0.005, pz, H, frame); }
+    }
+    const c = K.box(-0.8, 0.3, -0.8, 0.3, H, H + 4 * sh, glass);
+    for (const side of ['u', 'v']) { K.panel(c, side, -0.8, -0.4, H, H + 4 * sh, C.glassHi, 0.72); for (let k = 1; k < 4; k++) K.panel(c, side, -0.8, 0.3, H + k * sh - 1, H + k * sh + 1, frame); }
+    const zt = K.flatRoof(c, frame, '#a9acc9');
+    K.box(-0.3, -0.2, -0.3, -0.2, zt, zt + 30, '#c9cde0'); K.box(-0.27, -0.23, -0.27, -0.23, zt + 30, zt + 34, '#ff5d73');
+    for (const [u, v] of [[1.25, -1.1], [1.25, -0.3], [1.25, 0.5], [1.25, 1.25], [-1.1, 1.25], [-0.3, 1.25], [0.5, 1.25]]) K.tree(u, v, 1, 0.9, pick(LEAVES));
+    return { K, desc: `skyscraper · ${storeys(st + 7)}: a podium with a green roof, a glass tower, a setback crown and an antenna` };
+  },
+
+  // ---------------------------------------------------------------------------------------------- industrial
+  workshop({ r, pick, spec }) {
+    const K = kit(1, 1, spec.turn, 50), wall = pick(WORKS.walls), roofCol = pick(WORKS.roofs), acc = pick(WORKS.accents);
+    K.pad(spec.drop, C.concrete);
+    const b = K.box(-0.38, 0.28, -0.38, 0.22, 1, 17, wall);
+    K.panel(b, 'v', -0.28, 0.02, 1, 12, '#8c91ad'); for (let i = 1; i < 5; i++) K.panel(b, 'v', -0.28, 0.02, 1 + i * 2.2, 1.5 + i * 2.2, '#a3a8c2');
+    K.panel(b, 'v', -0.3, 0.04, 12, 13, acc); K.win(b, 'v', 0.15, 7, 0.05, 2.6, { trim: null, glass: '#5b6a9a' });
+    K.wins(b, 'u', 2, 9, 0.06, 2.6, { trim: null, glass: '#5b6a9a' });
+    K.roof(b, 5, false, roofCol, wall, r() < 0.5, 0.04);
+    for (const [u, v] of [[0.38, -0.2], [0.38, -0.08], [0.33, 0.36]]) K.cyl(u, v, 0.045, 1, 7, pick(['#3f7fd8', '#ff8a3d', '#5aa05a']), '#d9dbe8', 10);
+    K.box(-0.3, -0.1, 0.3, 0.42, 1, 3, '#c9a07a'); K.box(-0.28, -0.12, 0.32, 0.4, 3, 7, '#b88f63');
+    return { K, desc: 'workshop · small shed with a roll-up door, barrels and a crate' };
+  },
+  warehouse({ r, pick, spec }) {
+    const K = kit(2, 1, spec.turn, 60), wall = pick(WORKS.walls), roofCol = pick(WORKS.roofs), acc = pick(WORKS.accents);
+    K.pad(spec.drop, C.concrete);
+    K.park(-0.82, 0.82, 0.17, 0.39, { out: 'u', at: 0.28, w: 0.2, bays: 3, depth: 0.08, line: C.yellow });
+    const b = K.box(-0.9, 0.9, -0.42, 0.14, 1, 21, wall);
+    for (const u of [-0.6, -0.15, 0.3]) { K.panel(b, 'v', u - 0.14, u + 0.14, 1, 14, acc); K.panel(b, 'v', u - 0.12, u + 0.12, 1, 13, '#8c91ad'); for (let i = 1; i < 6; i++) K.panel(b, 'v', u - 0.12, u + 0.12, 1 + i * 2.1, 1.5 + i * 2.1, '#a3a8c2'); }
+    K.panel(b, 'v', 0.62, 0.74, 1, 10, '#4b5070'); K.win(b, 'v', 0.68, 15.5, 0.08, 2.2, { trim: null, glass: '#5b6a9a' });
+    K.ribbon(b, 'u', 15, 18.5, '#5b6a9a', wall, 0.05, 0.12);
+    K.roof(b, 5, false, roofCol, wall, false, 0.04);
+    K.box(-0.92, 0.92, 0.43, 0.445, 1, 5, C.metal); // a fence along the front: the yard opens to the side
+    return { K, desc: 'warehouse · long shed with three loading doors and an empty yard, which opens to the side' };
+  },
+  oldworks({ r, pick, spec }) {
+    const K = kit(2, 2, spec.turn, 150), roofCol = pick(['#8c5a4a', '#7a6a6a', '#6b5a7a']), sh = 70 + Math.floor(r() * 20);
+    K.pad(spec.drop, C.dirt);
+    K.cyl(-0.72, -0.82, 0.09, 1, sh, C.brick, '#6b4a44', 14); K.cyl(-0.72, -0.82, 0.1, sh - 5, sh, '#8a4a3a', '#3b2f3a', 14);
+    if (!still) K.smoke(-0.72, -0.82, sh, 4, '#b9bccf', 1);
+    const b = K.box(-0.85, 0.25, -0.65, 0.05, 1, 23, C.brick);
+    for (const side of ['u', 'v']) { const [a0, a1] = side === 'u' ? [b.v0, b.v1] : [b.u0, b.u1], n = Math.round((a1 - a0) / 0.2); for (let i = 0; i < n; i++) { const s = a0 + (a1 - a0) * (i + 0.5) / n; K.panel(b, side, s - 0.05, s + 0.05, 7, 17, r() < 0.25 ? '#8a6a4a' : '#5b6a8a'); K.panel(b, side, s - 0.065, s + 0.065, 17, 18.5, '#e9d9c8'); } }
+    K.panel(b, 'v', -0.2, 0.05, 1, 13, '#6b5a4a');
+    K.roof(b, 9, false, roofCol, C.brick, false, 0.05);
+    K.pile(0.65, -0.55, 0.22, 1, 9, '#9aa0b5'); K.pile(0.55, 0.45, 0.2, 1, 7, C.rust); K.pile(-0.2, 0.62, 0.17, 1, 6, '#8c91ad');
+    for (const [u, v] of [[0.75, 0.05], [0.85, 0.15], [-0.65, 0.45]]) K.cyl(u, v, 0.045, 1, 7, pick(['#b8674a', '#5a7a5a', '#7a7f99']), '#d9dbe8', 10);
+    K.box(0.15, 0.45, 0.8, 0.95, 1, 4, '#9aa0bd');
+    return { K, desc: 'old works · brick shed with a smoking chimney, scrap and gravel heaps · low value' };
+  },
+  factory({ r, pick, spec }) {
+    const K = kit(2, 2, spec.turn, 130), wall = pick(WORKS.walls), roofCol = pick(WORKS.roofs), acc = pick(WORKS.accents), sh = 72 + Math.floor(r() * 16);
+    K.pad(spec.drop, C.concrete);
+    K.park(-0.85, 0.85, 0.3, 0.72, { out: 'v', at: 0.55, w: 0.3, bays: 4, row: 0, depth: 0.1, line: C.yellow });
+    K.cyl(-0.65, -0.9, 0.055, 1, sh, '#d9dbe8', '#7a7f99', 12); K.cyl(-0.65, -0.9, 0.06, sh - 10, sh - 5, acc, acc, 12);
+    if (!still) K.smoke(-0.65, -0.9, sh, 4, C.smoke, 0.9);
+    const H = 23, b = K.box(-0.85, 0.35, -0.8, 0.22, 1, H, wall);
+    K.ribbon(b, 'v', 9, 16, '#5b6a9a', wall, 0.05, 0.12); K.ribbon(b, 'u', 9, 16, '#5b6a9a', wall, 0.05, 0.12);
+    K.panel(b, 'v', -0.2, 0.15, 1, 15, acc); K.panel(b, 'v', -0.18, 0.13, 1, 14, '#8c91ad');
+    const n = 4, w = (b.u1 - b.u0) / n; // sawtooth roof: a steep glazed face toward +u on each tooth
+    for (let i = 0; i < n; i++) {
+      const u0 = b.u0 + i * w, u1 = u0 + w, h = 9, cc = [u0 + w * 0.65, (b.v0 + b.v1) / 2, H + h / 3];
+      const pts = (v) => [[u0, v, H], [u1, v, H], [u1, v, H + h]];
+      const [A, B] = [pts(b.v0), pts(b.v1)];
+      for (let j = 0; j < 3; j++) K.face([A[j], A[(j + 1) % 3], B[(j + 1) % 3], B[j]], j === 1 ? '#6f86c8' : roofCol, cc);
+      K.face(B, wall, cc); K.face(A, wall, cc);
+    }
+    for (const [u, v] of [[0.62, -0.62], [0.62, -0.18]]) K.cyl(u, v, 0.17, 1, 34, '#d9dbe8', '#eef0fa', 18, 5);
+    K.box(0.35, 0.47, -0.42, -0.38, 22, 24.5, '#9aa0bd');
+    for (const u of [-0.6, -0.35]) K.box(u - 0.09, u + 0.09, 0.4, 0.55, 1, 6, '#c9a07a');
+    K.box(-0.92, 0.36, 0.88, 0.93, 1, 4, C.hedge); K.box(0.74, 0.92, 0.88, 0.93, 1, 4, C.hedge);
+    return { K, desc: 'factory · sawtooth roof, two tanks, a smokestack, a loading yard with a gate in the hedge · medium value' };
+  },
+  cleantech({ r, pick, spec }) {
+    const K = kit(2, 2, spec.turn, 110), glass = pick(GLASS);
+    K.pad(spec.drop, C.lawn);
+    K.rect(-0.25, -0.1, 0.15, 0.965, 1.02, C.paving);
+    K.park(0.48, 0.88, -0.22, 0.68, { out: 'v', at: 0.68, w: 0.26, bays: 4, col: '#b9bdd4', kerb: C.white });
+    const b = K.box(-0.85, 0.35, -0.85, 0.15, 1, 25, '#f6f7ff');
+    K.ribbon(b, 'v', 9, 18, glass, '#f6f7ff', 0.05, 0.14); K.ribbon(b, 'u', 9, 18, glass, '#f6f7ff', 0.05, 0.14);
+    K.panel(b, 'v', -0.28, -0.07, 1, 8.5, glass); K.box(-0.32, -0.03, 0.15, 0.3, 9, 10.5, '#ffffff');
+    const z = K.flatRoof(b, '#ffffff', '#c9cde0');
+    for (let i = 0; i < 4; i++) { // rows of solar panels, tilted to the sky
+      const v = -0.78 + i * 0.22;
+      K.poly([[-0.78, v, z + 4], [0.28, v, z + 4], [0.28, v + 0.14, z + 1], [-0.78, v + 0.14, z + 1]], tone('#2b4f9e', 1.05));
+      K.poly([[-0.78, v, z + 4], [0.28, v, z + 4], [0.28, v + 0.025, z + 3.5], [-0.78, v + 0.025, z + 3.5]], tone('#8fb8ff', 1));
+    }
+    K.cyl(0.65, -0.55, 0.15, 1, 46, '#f6f7ff', '#ffffff', 18, 4); K.cyl(0.65, -0.55, 0.152, 30, 35, '#3fb6ff', null, 18);
+    K.turbine(-0.7, 0.7, 1, 62, r() * 2);
+    for (const [u, v] of [[-0.55, 0.45], [0.2, 0.6]]) K.tree(u, v, 1, 0.8, pick(LEAVES));
+    return { K, desc: 'clean-tech plant · white hall with glass bands, solar roof, a tank and a wind turbine · high value' };
+  },
+  plant({ r, pick, spec }) {
+    const K = kit(3, 3, spec.turn, 200), wall = pick(WORKS.walls), roofCol = pick(WORKS.roofs), acc = pick(['#ff5d73', '#ff8a3d']), ns = 2 + (r() < 0.5 ? 1 : 0);
+    K.pad(spec.drop, C.concrete);
+    K.park(-1.3, 1.0, 0.28, 0.8, { out: 'v', at: 0, w: 0.26, bays: 8, depth: 0.12, line: C.yellow });
+    for (let i = 0; i < ns; i++) {
+      const u = -1.2 + i * 0.42, h = 105 + i * 8;
+      K.cyl(u, -1.35, 0.09, 1, h, '#e9ebf6', '#5a5f7a', 16);
+      for (const z of [h - 16, h - 32]) K.cyl(u, -1.35, 0.092, z, z + 6, acc, null, 16);
+      if (!still) K.smoke(u, -1.35, h, 5, C.smoke, 1.15);
+    }
+    const H = 33, b = K.box(-1.4, 0.25, -1.2, 0.05, 1, H, wall);
+    K.ribbon(b, 'v', 20, 28, '#5b6a9a', wall, 0.06, 0.13); K.ribbon(b, 'u', 20, 28, '#5b6a9a', wall, 0.06, 0.13);
+    for (const u of [-1.0, -0.35]) { K.panel(b, 'v', u - 0.18, u + 0.18, 1, 17, acc); K.panel(b, 'v', u - 0.16, u + 0.16, 1, 16, '#8c91ad'); }
+    K.roof(b, 7, false, roofCol, wall, false, 0.04);
+    K.box(0.25, 0.6, -0.62, -0.56, 24, 27, '#9aa0bd'); K.box(0.25, 0.6, -0.12, -0.06, 18, 21, '#9aa0bd');
+    for (const [u, v] of [[0.8, -1.1], [1.2, -1.1], [0.8, -0.58], [1.2, -0.58], [0.8, -0.08], [1.2, -0.08]]) K.cyl(u, v, 0.18, 1, 48, '#d9dbe8', '#eef0fa', 18, 7);
+    K.pile(-1.0, 0.95, 0.3, 1, 12, '#4b4f6a'); K.pile(-0.45, 1.15, 0.22, 1, 9, '#5a5f7a');
+    for (const [u, v, col] of [[0.5, 1.0, pick(WORKS.accents)], [0.9, 1.0, pick(WORKS.accents)], [0.7, 1.25, pick(WORKS.accents)]]) K.box(u - 0.16, u + 0.16, v - 0.07, v + 0.07, 1, 9, col);
+    return { K, desc: `heavy plant · big hall, ${ns} striped smokestacks, six silos, coal heaps, containers and a yard` };
+  },
+};
+
+// --- lots ------------------------------------------------------------------------------------------------------
+// Grouping zoned tiles into lots lives in lots.js (no drawing there, so the town's rules can use it too).
+export { packLots } from 'slop/lots.js';
+//# sourceURL=slop-town/src/buildings.js
+// How busy the town looks. Pure sums with no drawing, so the tests can hold them to account: how many cars and people
+// are out on the streets, how far along a building site is, and the beat of the hammer on it.
+
+// Cars and walkers for a town: more as it fills with residents and jobs, never more than the streets have room for.
+// { roads, residents, jobs } in, { cars, folk } out.
+export function crowd({ roads, residents, jobs }) {
+  if (!(roads > 0) || !(residents + jobs > 0)) return { cars: 0, folk: 0 };
+  return {
+    cars: Math.min(60, Math.floor(roads / 3), Math.ceil(residents / 18 + jobs / 30)),
+    folk: Math.min(120, Math.floor(roads * 0.8), Math.ceil(residents / 6 + jobs / 12)),
+  };
+}
+
+// How much of a building site is done, 0 to 1: the share of its weeks that have gone. A site is never shown empty,
+// so there is always something to see.
+export const SITE_MIN = 0.1;
+export function progress(L) { return Math.min(1, Math.max(SITE_MIN, 1 - L.t / L.total)); }
+
+// The hammer: one swing takes SWING seconds. It rises slowly for most of that and comes down fast. `at` is how far
+// through the swing (0 to 1); returns { angle, strike }, where strike is true on the downstroke's last stretch.
+export const SWING = 1.1, STRIKE_AT = 0.82;
+export function hammer(at) {
+  const t = ((at % 1) + 1) % 1, up = -1.05, down = 0.35;
+  if (t < STRIKE_AT) { const k = t / STRIKE_AT; return { angle: down + (up - down) * (k * k * (3 - 2 * k)), strike: false }; }
+  const k = (t - STRIKE_AT) / (1 - STRIKE_AT);
+  return { angle: up + (down - up) * k * k, strike: true };
+}
+// the moment of each blow: the swing that has just come down, counted from time `t` (seconds), offset by `phase`
+export const blows = (t, phase = 0) => Math.floor((t + phase * SWING) / SWING);
+//# sourceURL=slop-town/src/bustle.js
+// The catalog (catalog/index.html): every sprite the game makes, drawn by the game's own code, each on a labelled card
+// with an ID to quote in feedback, grouped into chapters with a short explanation of each. No Phaser here: a stand-in
+// for Phaser's texture manager collects the canvases.
+import { COLORS, LH } from 'slop/config.js';
+import { makeClouds, waterTile, paintSample, lapSample } from 'slop/art.js';
+import { FOLK_ANIMS, CAR_ANIMS, CAR_TYPES, SKIN, HAIR, TIERS, FOLK_SIZE, CAR_SIZE, ENGINE, makeLook, wear, makeRide, drawFolk, drawCar } from 'slop/folk.js';
+import { makeLifeArt, FOOT, BIRDS, BIRD_DIRS, drawBird } from 'slop/life.js';
+import { THEMES, homeSpec, drawHome, describe } from 'slop/homes.js';
+import { KINDS, NAMES, lotSpec, drawBuilding, drawRuin, packLots } from 'slop/buildings.js';
+import { drawRubble } from 'slop/ruin.js';
+import { CIVIC, civicSpec, drawCivic } from 'slop/civic.js';
+import { AIR, TRAIL, DIRS, DIRNAME, makeAirArt, drawAir, drawTrails, offset } from 'slop/air.js';
+import { toScreen, rng } from 'slop/iso.js';
+import { loadJSON } from 'slop/data.js';
+import { VIEWS, css as rampCss } from 'slop/overlay.js';
+import { BULLDOZER } from 'slop/icons.js';
+import { SEA, makeSeaArt, drawSea, drawFoam } from 'slop/sea.js';
+import { NETS, netIcon, netProblem, GROUPS, toolIcon, toolName, isCivic } from 'slop/tools.js';
+import { SLOPES, MASKS, shape, slopeCode, drawRoad, drawPipe, pipeFrames, drawPower } from 'slop/infra.js';
+
+const $ = (id) => document.getElementById(id);
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const tex = new Map();
+const scene = { textures: {
+  exists: (k) => tex.has(k), remove: (k) => tex.delete(k), addCanvas: (k, c) => tex.set(k, c),
+  createCanvas: (k, w, h) => { const c = mk(w, h); tex.set(k, c); return { getContext: () => c.getContext('2d'), refresh() {} }; },
+} };
+makeLifeArt(scene); makeClouds(scene); makeAirArt(scene); makeSeaArt(scene);
+
+// light art goes on a dark backdrop and dark art on a light one, by the average brightness of its opaque pixels
+function autoBg(c) {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0, n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 80) { s += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; n++; }
+  return n && s / n / 255 > 0.62 ? 'dark' : 'light';
+}
+const copy = (c) => { const o = mk(c.width, c.height); o.getContext('2d').drawImage(c, 0, 0); return o; };
+const tinted = (c, col, a) => { const o = copy(c), x = o.getContext('2d'); x.globalCompositeOperation = 'source-in'; x.globalAlpha = a; x.fillStyle = col; x.fillRect(0, 0, o.width, o.height); return o; };
+
+// One card. o: { id, name, key, desc, c (canvas), scale (its size in game, per canvas pixel), sy, foot, bg, under: [a, b, zone] }
+const cards = [];
+function card(grid, o) {
+  const el = document.createElement('div'); el.className = 'card';
+  const stage = document.createElement('div'), meta = document.createElement('div');
+  stage.className = 'stage'; meta.className = 'meta';
+  meta.innerHTML = `<span class="id"></span><span class="name"></span><p class="desc"></p>`;
+  meta.querySelector('.id').textContent = o.id; meta.querySelector('.name').textContent = o.name;
+  meta.querySelector('.desc').textContent = o.desc;
+  meta.querySelector('.id').addEventListener('click', () => { navigator.clipboard?.writeText(`${o.id} ${o.name}`); toast(`copied ${o.id}`); });
+  o.auto = o.bg || autoBg(o.c); o.pick = null; o.el = el; o.stage = stage;
+  stage.addEventListener('click', () => { const order = ['light', 'dark', 'grass']; o.pick = order[(order.indexOf(o.pick || bgOf(o)) + 1) % 3]; paint(o); });
+  o.sec = grid.sec; o.base = o.name.replace(/\s*·\s*variant \d+$/, '').replace(/\s+\d+$/, '');
+  const lead = o.sec.leads.get(o.base);   // cards of a section that share a name are variants of one item: the first leads, the rest hide until asked for
+  if (lead) { o.lead = lead; lead.kids.push(o); o.el.classList.add('variant'); } else { o.kids = []; o.open = false; o.sec.leads.set(o.base, o); }
+  o.text = ` ${o.id} ${o.name} ${o.desc} `.toLowerCase();
+  el.append(stage, meta); grid.append(el); cards.push(o); grid.sec.cards.push(o); paint(o);
+  if (o.sec.toc) { filter(); tiles(); } // a card that arrives late (the logo, once its image loads)
+}
+const bgOf = (o) => o.pick || ($('bg').value === 'auto' ? o.auto : $('bg').value);
+function paint(o) {
+  const z = Number($('zoom').value), s = (o.scale ?? 1) * z, w = Math.round(o.c.width * s), h = Math.round(o.c.height * s * (o.sy ?? 1));
+  let c = o.under ? lotUnder(o.c, o.foot, ...o.under) : o.c;
+  if ($('feet').checked && o.foot) { c = copy(c); const x = c.getContext('2d'); x.fillStyle = '#ff2d55'; x.beginPath(); x.arc(o.foot[0] * c.width, o.foot[1] * c.height, 3 / (o.scale ?? 1) / z * 2, 0, 7); x.fill(); }
+  const show = copy(c); show.style.width = w + 'px'; show.style.aspectRatio = `${w} / ${h}`;
+  o.el.style.setProperty('--w', Math.max(200, w + 28) + 'px'); show.style.height = 'auto';
+  o.stage.className = 'stage ' + bgOf(o); o.stage.replaceChildren(show);
+  const tag = document.createElement('span'); tag.className = 'bgtag'; tag.textContent = bgOf(o) + (o.pick ? ' (picked)' : ''); o.stage.append(tag);
+}
+// cards with frames (o.frames: drawn sprites) loop through them
+let tick = 0;
+setInterval(() => { tick++; for (const o of cards) if (o.frames) { o.c = o.frames[tick % o.frames.length].canvas; paint(o); } }, 200);
+// The catalog is a few chapters, each a banner and some sections of cards. chapter() starts the next one; the sections
+// made after it belong to it. k is the chapter's colour (the zone colours, then the rest of the game's palette).
+const CHAPTERS = {
+  zoned: { name: 'Zoned buildings', k: '#46d39a', blurb: 'The houses, shops and factories that grow on the tiles you zone.',
+    lede: 'Paint a zone and the tiles are grouped into lots of 1×1, 1×2, 2×2 or 3×3. Every lot grows a generated building for its zone: houses, duplexes, flats and towers for residential; shops, offices and skyscrapers for commercial; workshops, warehouses and factories for industrial. A 2×2 lot has a low, medium or high land value that picks its building, and a 3×3 lot is always the zone\'s heavy one. Every building also has an abandoned look, and a lot whose building has fallen shows a heap of rubble.',
+    facts: ['Green residential, blue commercial, orange industrial', 'Lots never carry roads', 'Car parks stay empty', 'Every building can be abandoned'] },
+  civic: { name: 'Amenities, power and water', k: '#ff7eb6', blurb: 'Schools, police, hospitals, parks, power stations, pumps and towers.',
+    lede: 'Standalone buildings you place one at a time rather than grow on a zone: the services that let a town grow up, parks and fountains that lift land value, and the plants, pumps and towers that give it power and water.',
+    facts: ['Placed one at a time', 'Press R to turn one before placing it', 'Three variants of each'] },
+  net: { name: 'Roads, pipes and power', k: '#ffb238', blurb: 'The networks that tie a town together.',
+    lede: 'Two-way streets with stop signs, one-way streets with traffic lights, underground water pipes (dry, or with water flowing) and modern power lines. Every piece is drawn on all 15 ground shapes a tile can take, so networks can follow hills.',
+    facts: ['Every piece on 15 slopes', 'Compass directions are on screen', 'One-way streets are drawn but not laid in the game yet'] },
+  land: { name: 'Land and nature', k: '#6ac469', blurb: 'The ground, the water it meets, and what grows on it.',
+    lede: 'Water, shallows, foam, sand, grass and hills, each tile two flat-lit triangles. Trees, bushes and flowers stand on top of it in stands and clumps, and sway a little.',
+    facts: ['An island, a lake, a river or a coast', 'Any land can be zoned; water can\'t', 'Shores are always flat'] },
+  sky: { name: 'The sky', k: '#a99bff', blurb: 'Clouds, birds, planes and helicopters.',
+    lede: 'Everything that passes over the town. Clouds drift across the map and fade as you zoom in. Birds circle in pairs and singly. Now and then a small plane, a helicopter or a large plane (with contrails) flies straight across. Aircraft are little 3D models drawn in the same iso view as the buildings.',
+    facts: ['Clouds and aircraft fade as you zoom in', 'Birds stay solid', 'An aircraft every 20–45 s', 'For show: they carry nothing'] },
+  sea: { name: 'The sea', k: '#3fb6ff', blurb: 'A cargo ship, dolphins and whales.',
+    lede: 'Out on big water that runs off the map\'s edge (island and coast maps, not lakes, ponds or rivers) the odd cargo ship sails round the coast, a pod of dolphins leaps past or a whale surfaces to blow. They are cut off at the water line, so they rise out of the sea and sink back in.',
+    facts: ['About as often as an aircraft', 'Dolphins and whales come up where you are looking', 'For show: the town does not trade by sea'] },
+  folk: { name: 'People and cars', k: '#4fd1c5', blurb: 'Townsfolk and traffic, mixed from parts.',
+    lede: 'People and cars are little 3D models in the same iso view as the birds and planes, drawn in 8 headings and animated. Nothing is a fixed picture: a person is a look (sex, income, skin, hair, clothes, shoes, what they carry) and a car is a ride (body type, paint, roof, glass, rims), each part picked on its own from a seed, so any mix can turn up. They walk and drive along the streets once people live in town.',
+    facts: ['Low, medium and high income (or car value)', 'Male and female, seven skin tones', 'Idle, walk, run, coffee and eat; drive and idle'] },
+  brand: { name: 'Brand', k: '#f4f1ff', blurb: 'The logo.', lede: 'The splash screen logo, the favicon and the share image.', facts: [] },
+};
+const sections = [], chapters = [];
+let cur = null;
+function chapter(id) {
+  const o = CHAPTERS[id], el = document.createElement('article'), head = document.createElement('header');
+  el.className = 'chapter'; el.id = 'c-' + id; el.style.setProperty('--k', o.k); head.className = 'chead pane';
+  head.innerHTML = '<div class="kick"></div><h2></h2><p></p><div class="facts"></div>';
+  head.querySelector('.kick').textContent = `Chapter ${chapters.length + 1}`; head.querySelector('h2').textContent = o.name; head.querySelector('p').textContent = o.lede;
+  head.querySelector('.facts').append(...o.facts.map((t) => Object.assign(document.createElement('span'), { textContent: t })));
+  el.append(head); $('out').append(el);
+  cur = { id, ...o, el, sections: [], cards: 0, shown: 0 }; chapters.push(cur);
+}
+function section(title, text) {
+  const s = document.createElement('section'), g = document.createElement('div');
+  s.innerHTML = '<h2></h2><p></p>'; s.querySelector('h2').textContent = title; s.querySelector('p').textContent = text;
+  s.id = 's-' + title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  g.className = 'grid'; s.append(g); cur.el.append(s);
+  g.sec = { title, el: s, ch: cur, cards: [], leads: new Map(), text: ` ${title} ${text} `.toLowerCase(), toc: null, shown: 0 }; sections.push(g.sec); cur.sections.push(g.sec); return g;
+}
+
+// --- table of contents and filter ---------------------------------------------------------------------------------
+// Every word typed must be found in a card's ID, name, key or description, or in its section's title. A word that
+// looks like an ID (letters then digits, e.g. RM3) matches that ID exactly, so RM3 doesn't also bring up RM30.
+const terms = () => $('q').value.toLowerCase().split(/\s+/).filter(Boolean);
+const isId = (w) => /^[a-z]+\d+$/.test(w);
+const hit = (o, w) => isId(w) ? o.id.toLowerCase() === w || (o.text.replace(` ${o.id.toLowerCase()} `, ' ').includes(w)) : o.text.includes(w) || o.sec.title.toLowerCase().includes(w);
+function apply(sec) {
+  const ws = terms(); sec.shown = 0;
+  for (const o of sec.cards) {
+    const on = ws.every((w) => hit(o, w)) && (ws.length || !o.lead || o.lead.open); // searching shows every match, variants too
+    o.el.classList.toggle('hidden', !on); sec.shown += on;
+    if (o.kids?.length) moreButton(o);
+  }
+  sec.el.classList.toggle('hidden', !sec.shown);
+}
+function moreButton(o) {
+  let b = o.el.querySelector('.more');
+  if (!b) {
+    b = document.createElement('button'); b.type = 'button'; b.className = 'more'; o.el.querySelector('.meta').append(b);
+    b.addEventListener('click', () => { o.open = !o.open; filter(); });
+  }
+  b.textContent = o.open ? 'Hide variants' : `Show ${o.kids.length} more variant${o.kids.length === 1 ? '' : 's'}`; b.setAttribute('aria-expanded', String(o.open));
+  b.hidden = terms().length > 0;
+}
+// (an abandoned look has its building's ID with an A after it, and is left out of the range)
+const idRange = (sec) => { const ids = sec.cards.filter((o) => !o.ruin).map((o) => o.id); return ids.length > 1 ? `${ids[0]}–${ids.at(-1)}` : ids[0] || ''; };
+function tocEntry(sec) {
+  const ws = terms().length;
+  sec.toc.querySelector('.t').textContent = sec.title; sec.toc.querySelector('.ids').textContent = idRange(sec);
+  sec.toc.querySelector('.n').textContent = ws ? `${sec.shown}/${sec.cards.length}` : String(sec.cards.length);
+  sec.toc.classList.toggle('none', !sec.shown);
+}
+function filter() {
+  for (const sec of sections) { apply(sec); if (sec.toc) tocEntry(sec); }
+  for (const ch of chapters) { ch.shown = ch.sections.reduce((a, s) => a + s.shown, 0); ch.el.classList.toggle('hidden', !ch.shown); ch.toc?.classList.toggle('none', !ch.shown); }
+  const shown = sections.reduce((a, s) => a + s.shown, 0), ws = terms().length;
+  $('count').textContent = ws ? `${shown} of ${cards.length} shown` : `${cards.length} sprites`;
+  $('hero').hidden = ws > 0; $('empty').hidden = shown > 0;
+  document.querySelectorAll('.chead').forEach((h) => h.hidden = ws > 0);
+  const u = new URL(location.href); if ($('q').value) u.searchParams.set('q', $('q').value); else u.searchParams.delete('q'); history.replaceState(null, '', u);
+}
+function toc() {
+  const nav = $('toc'); nav.innerHTML = '';
+  const go = (a, el) => a.addEventListener('click', (e) => { e.preventDefault(); el.scrollIntoView({ behavior: 'smooth', block: 'start' }); history.replaceState(null, '', a.getAttribute('href')); });
+  for (const ch of chapters) {
+    const a = document.createElement('a'); a.className = 'ch'; a.href = '#' + ch.el.id; a.style.setProperty('--k', ch.k); a.innerHTML = '<i></i><span></span>'; a.lastChild.textContent = ch.name;
+    go(a, ch.el); ch.toc = a; nav.append(a);
+    for (const sec of ch.sections) {
+      const b = document.createElement('a'); b.className = 's'; b.href = '#' + sec.el.id; b.innerHTML = '<span><span class="t"></span><span class="ids"></span></span><span class="n"></span>';
+      go(b, sec.el); sec.toc = b; nav.append(b);
+    }
+  }
+  tiles(); filter();
+}
+// the front page: a tile per chapter
+function tiles() {
+  $('tiles').replaceChildren(...chapters.map((ch) => {
+    const a = document.createElement('a'), n = ch.sections.reduce((t, s) => t + s.cards.length, 0); a.className = 'tile'; a.href = '#' + ch.el.id; a.style.setProperty('--k', ch.k);
+    a.innerHTML = '<h3></h3><p></p><small></small>'; a.querySelector('h3').textContent = ch.name; a.querySelector('p').textContent = ch.blurb;
+    a.querySelector('small').textContent = `${n} sprite${n === 1 ? '' : 's'} · ${ch.sections.length} section${ch.sections.length === 1 ? '' : 's'}`;
+    a.addEventListener('click', (e) => { e.preventDefault(); ch.el.scrollIntoView({ behavior: 'smooth', block: 'start' }); history.replaceState(null, '', a.href); });
+    return a;
+  }));
+}
+// the section at the top of the screen (and its chapter) is lit in the list
+function spy() {
+  const top = $('toc').getBoundingClientRect().top + 20; let sc = null, cc = null;
+  for (const sec of sections) if (!sec.el.classList.contains('hidden') && sec.el.getBoundingClientRect().top <= top + 60) sc = sec;
+  for (const ch of chapters) if (!ch.el.classList.contains('hidden') && ch.el.getBoundingClientRect().top <= top + 60) cc = ch;
+  sc ||= sections.find((s) => !s.el.classList.contains('hidden')); cc ||= sc?.ch;
+  for (const sec of sections) sec.toc?.classList.toggle('here', sec === sc);
+  for (const ch of chapters) ch.toc?.classList.toggle('here', ch === cc);
+  if (sc?.toc) { const n = $('toc'), r = sc.toc.getBoundingClientRect(), b = n.getBoundingClientRect(); if (r.top < b.top + 30) n.scrollTop += r.top - b.top - 30; else if (r.bottom > b.bottom - 10) n.scrollTop += r.bottom - b.bottom + 10; }
+}
+addEventListener('scroll', () => requestAnimationFrame(spy), { passive: true });
+const headerH = () => document.documentElement.style.setProperty('--hh', $('top').offsetHeight + 'px');
+addEventListener('resize', headerH); headerH();
+let tn = 0; const toast = (t) => { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(tn); tn = setTimeout(() => el.classList.remove('on'), 1100); };
+
+// --- buildings ----------------------------------------------------------------------------------------------------
+let seedBase = 1;
+const ZNAME = { r: 'Residential', c: 'Commercial', i: 'Industrial' };
+const hexCol = (n) => '#' + n.toString(16).padStart(6, '0');
+// the lot under a building: grass with the zone's tint, a by b tiles, centred on the ground point (canvases are 2x)
+function lotUnder(c, [fx, fy], a, b, zone) {
+  const o = mk(c.width, c.height), x = o.getContext('2d'), cx = fx * c.width, cy = fy * c.height;
+  const P = [[-a / 2, -b / 2], [a / 2, -b / 2], [a / 2, b / 2], [-a / 2, b / 2]].map(([u, v]) => [cx + (u - v) * 64, cy + (u + v) * 32]);
+  const path = () => { x.beginPath(); P.forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](...p)); x.closePath(); };
+  x.fillStyle = '#6ac469'; path(); x.fill();
+  if (zone) { x.globalAlpha = 0.35; x.fillStyle = hexCol(COLORS[zone]); path(); x.fill(); x.globalAlpha = 1; }
+  x.drawImage(c, 0, 0); return o;
+}
+const RUIN_TEXT = ' · abandoned: faded and stained, the windows dark, boarded or broken, weeds along the front, no lights at night';
+const homeCard = (g, id, name, spec, extra = '', ruin = false) => { const b = ruin ? drawRuin({ kind: 'home', ...spec }) : drawHome(spec); card(g, { id, name, key: `home · ${spec.theme}${ruin ? ' · abandoned' : ''}`, desc: describe(spec) + (ruin ? RUIN_TEXT : '') + extra, c: b.canvas, scale: 0.5, foot: b.foot, under: [1, 1, 'r'], bg: 'light', ruin }); };
+const SIZE_TEXT = { '1x1': '1×1', '1x2': '1×2', '2x2': '2×2', '3x3': '3×3' };
+function lotCard(g, id, zone, size, value, seed, theme, long = false, pre = '', ruin = false) {
+  const spec = lotSpec({ zone, size, value, seed, theme, long }), b = ruin ? drawRuin(spec) : drawBuilding(spec), [a, bb] = size === '1x2' ? (long ? [1, 2] : [2, 1]) : size === '3x3' ? [3, 3] : size === '2x2' ? [2, 2] : [1, 1];
+  const label = `${pre}${SIZE_TEXT[size]}${size === '2x2' ? ` ${value} value` : size === '3x3' ? ' heavy' : ''} · ${NAMES[spec.kind]}${long ? ' (lot along y)' : ''}${ruin ? ' · abandoned' : ''}`;
+  card(g, { id, name: label, key: `${zone} ${size}${size === '2x2' ? ' ' + value : ''} · ${spec.kind} #${seed}${spec.theme ? ' · ' + spec.theme : ''}${ruin ? ' · abandoned' : ''}`, desc: ruin ? b.desc.replace(/ · abandoned$/, RUIN_TEXT) : b.desc, c: b.canvas, scale: 0.5, foot: b.foot, under: [a, bb, zone], bg: 'light', ruin });
+}
+function buildings() {
+  chapter('zoned');
+  const theme = $('theme').value, base = homeSpec(seedBase * 97 + 3, theme === 'mixed' ? 'meadow' : theme), id = { r: 0, c: 0, i: 0 }, next = (z) => `${z.toUpperCase()}${++id[z]}`;
+  let g = section('Town sample', 'A 12×12 patch zoned residential (back left), commercial (back right) and industrial (front), grouped into lots the way the game does it and drawn in game order. Reroll for another layout.');
+  townSample(g, theme);
+  g = section('Residential · 1×1 house shapes', 'One house in every shape, same colours, so you can compare shapes. "Turned" is the same house mirrored across the tile, so its ridge runs the other way.');
+  const v = (o) => ({ ...base, chimney: false, storeys: 1, drop: 0, ...o });
+  homeCard(g, next('r'), '1×1 house · gable', v({ shape: 'gable', pitch: 9, turn: false }));
+  homeCard(g, next('r'), '1×1 house · gable, turned', v({ shape: 'gable', pitch: 9, turn: true }));
+  homeCard(g, next('r'), '1×1 house · gable, chimney', v({ shape: 'gable', pitch: 9, chimney: true }));
+  homeCard(g, next('r'), '1×1 house · hip', v({ shape: 'hip', pitch: 9 }));
+  homeCard(g, next('r'), '1×1 house · hip, square (pyramid)', v({ shape: 'hip', pitch: 9, w: 0.58, d: 0.58 }));
+  homeCard(g, next('r'), '1×1 house · flat', v({ shape: 'flat', pitch: 0 }));
+  homeCard(g, next('r'), '1×1 house · two storeys', v({ shape: 'gable', pitch: 9, storeys: 2, chimney: true }));
+  homeCard(g, next('r'), '1×1 house · on a slope', v({ shape: 'gable', pitch: 9, drop: LH }), ` · the plinth reaches down one height level (${LH}px) where the ground falls away`);
+  g = section(`Residential · random 1×1 houses (${theme})`, 'What single residential tiles roll with the theme picked above, and the first three of them abandoned.');
+  const firstHome = id.r + 1;
+  for (let i = 0; i < 8; i++) homeCard(g, next('r'), `1×1 house · random ${i + 1}`, homeSpec(seedBase * 1000 + i, theme));
+  for (let i = 0; i < 3; i++) homeCard(g, `R${firstHome + i}A`, `1×1 house · abandoned ${i + 1}`, homeSpec(seedBase * 1000 + i, theme), '', true);
+  for (const z of ['r', 'c', 'i']) {
+    g = section(`${ZNAME[z]} · lots`, `Each size in turn: 1×1, 1×2 (the last one on a lot running the other way), 2×2 at low, medium and high land value, and the 3×3 heavy building. Two or three variants each. Beside every building is the same one abandoned: what it turns into when the people or the business leave.${z === 'r' ? ` Residential uses the theme picked above (${theme}).` : ' The theme only changes residential colours.'}`);
+    // each building's variants, then the same ones abandoned (their IDs end in A); n: how many, long: which one lies along y
+    const both = (size, val, n, mul, long = -1) => {
+      const ids = []; for (let i = 0; i < n; i++) { ids.push(next(z)); lotCard(g, ids[i], z, size, val, seedBase * mul + i, theme, i === long); }
+      for (let i = 0; i < n; i++) if (i !== long) lotCard(g, ids[i] + 'A', z, size, val, seedBase * mul + i, theme, false, '', true);
+    };
+    if (z !== 'r') both('1x1', undefined, 3, 31);
+    both('1x2', undefined, 3, 37, 2);
+    for (const val of ['low', 'medium', 'high']) both('2x2', val, 2, 41);
+    both('3x3', undefined, 2, 43);
+  }
+  g = section('Residential · every theme', 'A theme only changes colours. One of each residential building per theme.');
+  for (const t of Object.keys(THEMES)) {
+    homeCard(g, next('r'), `${THEMES[t].label} · 1×1 house`, homeSpec(seedBase * 5000 + t.length, t));
+    for (const [size, val] of [['1x2'], ['2x2', 'low'], ['2x2', 'medium'], ['2x2', 'high'], ['3x3']]) lotCard(g, next('r'), 'r', size, val, seedBase * 53 + t.length, t, false, `${THEMES[t].label} · `);
+  }
+  g = section('Rubble', 'An abandoned building that nobody moves back into falls down in the end. This is what is left: a cracked floor slab, heaps of brick and concrete, stumps of wall, bent steel and weeds. One for each lot size, two variants each.');
+  let rb = 0;
+  for (const [a, b] of [[1, 1], [2, 1], [1, 2], [2, 2], [3, 3]]) for (let i = 0; i < 2; i++) {
+    const d = drawRubble(a, b, seedBase * 47 + i);
+    card(g, { id: `RB${++rb}`, name: `${Math.min(a, b)}×${Math.max(a, b)} · rubble${b > a ? ' (lot along y)' : ''} · variant ${i + 1}`, key: `rubble ${a}x${b} #${seedBase * 47 + i}`, desc: `rubble · the remains of a fallen building on a ${Math.min(a, b)}×${Math.max(a, b)} lot`, c: d.canvas, scale: 0.5, foot: d.foot, under: [a, b], bg: 'light' });
+  }
+  g = section('Zone tints', 'The translucent wash on every zoned tile, under its building.');
+  ['r', 'c', 'i'].forEach((z, k) => card(g, { id: `Z${k + 1}`, name: `${ZNAME[z].toLowerCase()} tint`, key: `(drawn) zone ${z}`, desc: `${ZNAME[z]} colour at 35% over the ground.`, c: zoneBlock(z), scale: 0.5, bg: 'dark' }));
+}
+// --- civic buildings and networks -----------------------------------------------------------------------------------
+const SZ = (a, b) => `${a}×${b}`;
+function civicCard(g, id, kind, seed, i) {
+  const spec = civicSpec(kind, seed), b = drawCivic(spec), [a, bb] = CIVIC[kind].size, [x, y] = spec.turn ? [bb, a] : [a, bb];
+  card(g, { id, name: `${SZ(x, y)} · ${CIVIC[kind].name} · variant ${i + 1}`, key: `civic ${kind} #${seed}${spec.turn ? ' · turned' : ''}`, desc: b.desc, c: b.canvas, scale: 0.5, foot: b.foot, under: [x, y], bg: 'light' });
+}
+function civic() {
+  chapter('civic');
+  let g = section('Amenities', 'Standalone buildings, placed one at a time rather than grown on zones: a school, a police station, a hospital, a fire station. Three variants each (layout details and colours).');
+  let k = 0;
+  for (const kind of Object.keys(CIVIC).filter((c) => CIVIC[c].group === 'amenity')) for (let i = 0; i < 3; i++) civicCard(g, `A${++k}`, kind, seedBase * 61 + i * 3 + 1, i);
+  g = section('Decorative', 'Parks at 1×1 and 2×2 and a fountain plaza. Three variants each.');
+  k = 0;
+  for (const kind of ['park', 'bigpark', 'fountain']) for (let i = 0; i < 3; i++) civicCard(g, `D${++k}`, kind, seedBase * 73 + i * 3 + 1, i);
+  g = section('Power stations', 'A power station and a solar farm. Three variants each.');
+  k = 0;
+  for (const kind of ['powerstation', 'solar']) for (let i = 0; i < 3; i++) civicCard(g, `E${++k}`, kind, seedBase * 71 + i * 3 + 1, i);
+  g = section('Water buildings', 'The water pump and a water tower. Three variants each.');
+  k = 0;
+  for (const kind of ['pump', 'watertower']) for (let i = 0; i < 3; i++) civicCard(g, `W${++k}`, kind, seedBase * 67 + i * 3 + 1, i);
+}
+const tile = (g, id, name, key, b, frames) => card(g, { id, name, key, desc: b.desc, c: b.canvas, scale: 0.5, foot: b.foot, frames, bg: 'light' });
+const armsKey = (arms) => arms.join(' ') || 'none';
+// Every piece on every ground shape: rows are pieces, columns the 15 shapes, drawn at game size.
+function sheet(rows, draw) {
+  const cw = 76, ch = 92, lw = 150, top = 22, fx = 38, fy = 58, c = mk(lw + cw * SLOPES.length, top + ch * rows.length), x = c.getContext('2d');
+  x.font = '700 10px ui-monospace, monospace'; x.fillStyle = '#3b3f63'; x.textAlign = 'center';
+  SLOPES.forEach((h, j) => x.fillText(slopeCode(h), lw + cw * j + cw / 2, 14));
+  rows.forEach(([label, spec], i) => {
+    x.textAlign = 'left'; x.fillStyle = '#3b3f63'; x.fillText(`${i + 1} · ${label}`, 6, top + ch * i + fy);
+    SLOPES.forEach((h, j) => { const b = draw(spec, h); x.drawImage(b.canvas, lw + cw * j + fx - b.foot[0] * b.canvas.width / 2, top + ch * i + fy - b.foot[1] * b.canvas.height / 2, b.canvas.width / 2, b.canvas.height / 2); });
+  });
+  return c;
+}
+const SHEET = 'Rows are the pieces, columns the 15 shapes a tile\'s ground can take, by its raised corners (T top, R right, B bottom, L left). Refer to a cell by row number and column, e.g. row 3 / TR.';
+const PIPES = [
+  [], ['SE'], ['NW', 'SE'], ['NE', 'SW'], ['NW', 'NE'], ['NE', 'SE'], ['SE', 'SW'], ['NW', 'SW'],
+  ['NW', 'NE', 'SE'], ['NE', 'SE', 'SW'], ['NW', 'SE', 'SW'], ['NW', 'NE', 'SW'], ['NW', 'NE', 'SE', 'SW'],
+  ['S'], ['N', 'S'], ['E', 'W'], ['N', 'E'], ['S', 'W'], ['NW', 'S'], ['SE', 'N'], ['N', 'E', 'S', 'W'], ['NW', 'SE', 'N', 'S'], ['NW', 'NE', 'SE', 'SW', 'N', 'E', 'S', 'W'],
+];
+function networks() {
+  chapter('net');
+  let g = section('Roads · two-way (low)', 'Every piece of two-way street, on flat ground: a dashed yellow centre line, pavements, and where three or four meet, stop lines and a stop sign on each arm. Compass directions are on screen: NW is up-left. Shown on a small grass block; in game the road lies on the terrain.');
+  MASKS.forEach((arms, i) => tile(g, `RL${i + 1}`, `two-way · ${shape(arms)}`, `road low · ${armsKey(arms)}`, drawRoad({ arms, tier: 'low', ground: true })));
+  g = section('Roads · one-way (medium)', 'Every piece of one-way street, on flat ground: white lane dashes and arrows the way it flows (straights and bends, both ways), and crossings with zebra stripes, stop lines and traffic lights. Not laid in the game yet.');
+  let k = 0;
+  for (const arms of MASKS) for (const flow of arms.length === 2 ? arms : [undefined]) tile(g, `RM${++k}`, `one-way · ${shape(arms)}${flow ? ` → ${flow}` : ''}`, `road medium · ${armsKey(arms)}${flow ? ' · flow ' + flow : ''}`, drawRoad({ arms, tier: 'medium', flow, ground: true }));
+  g = section('Roads on slopes', 'Every road piece on every ground shape: the markings are painted flat and laid over the tile\'s two ground triangles, folded and lit like the terrain; signs and lights stand where the ground is. ' + SHEET);
+  card(g, { id: 'RS1', name: 'two-way roads × 15 slopes', key: 'drawRoad low · every mask × SLOPES', desc: `${MASKS.length} pieces × ${SLOPES.length} shapes.`, c: sheet(MASKS.map((a) => [shape(a), a]), (arms, h) => drawRoad({ arms, tier: 'low', h, ground: true })), scale: 1, bg: 'light' });
+  card(g, { id: 'RS2', name: 'one-way roads × 15 slopes', key: 'drawRoad medium · every mask × SLOPES', desc: `${MASKS.length} pieces × ${SLOPES.length} shapes (two-arm pieces flow toward their second arm).`, c: sheet(MASKS.map((a) => [shape(a), a]), (arms, h) => drawRoad({ arms, tier: 'medium', h, ground: true })), scale: 1, bg: 'light' });
+
+  g = section('Water pipes · dry', 'Pipes are underground: here each tile is its own block of earth seen cut away from above, with the pipe in a trench. Arms go to the tile sides (NW, NE, SE, SW) or, for diagonals, its corners (N, E, S, W). A valve marks where three or more meet, or a diagonal joins a straight.');
+  PIPES.forEach((arms, i) => tile(g, `P${i + 1}`, `dry pipe · ${armsKey(arms)}`, `pipe · ${armsKey(arms)}`, drawPipe({ arms })));
+  g = section('Water pipes · flowing (animated)', 'The same pieces with water in them, blue, the stripes moving along each line of pipe (4 frames, looping). They carry on from tile to tile.');
+  PIPES.forEach((arms, i) => { const fr = pipeFrames({ arms }); tile(g, `PW${i + 1}`, `flowing pipe · ${armsKey(arms)}`, `pipe wet · ${armsKey(arms)} · frames 0–3`, fr[0], fr); });
+  g = section('Water pipes on slopes', 'Every pipe piece on every ground shape, dry. ' + SHEET);
+  card(g, { id: 'PS1', name: 'pipes × 15 slopes', key: 'drawPipe · pieces × SLOPES', desc: `${PIPES.length} pieces × ${SLOPES.length} shapes.`, c: sheet(PIPES.map((a) => [armsKey(a), a]), (arms, h) => drawPipe({ arms, h })), scale: 1, bg: 'light' });
+
+  g = section('Power lines', 'One modern kind: a slim steel pole in each tile, a crossarm with two insulated cables for each way the line runs, cables sagging to the tile edge where the next tile carries on. Junction poles get a second arm and a transformer.');
+  MASKS.forEach((arms, i) => tile(g, `E${i + 1}`, `power · ${arms.length ? shape(arms) : 'lone pole'}`, `power · ${armsKey(arms)}`, drawPower({ arms, ground: true })));
+  g = section('Power lines on slopes', 'Every power piece on every ground shape. ' + SHEET);
+  card(g, { id: 'ES1', name: 'power lines × 15 slopes', key: 'drawPower · every mask × SLOPES', desc: `${MASKS.length} pieces × ${SLOPES.length} shapes.`, c: sheet(MASKS.map((a) => [a.length ? shape(a) : 'lone pole', a]), (arms, h) => drawPower({ arms, h, ground: true })), scale: 1, bg: 'light' });
+}
+
+// The town sample: lots packed on a flat 12x12 patch, every building drawn at its ground point, back to front.
+function townSample(g, theme) {
+  const n = 12, rows = Array.from({ length: n }, () => Array(n).fill('g0')); rows.h = new Int8Array((n + 1) * (n + 1));
+  const zones = new Map();
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) zones.set(`${x},${y}`, y >= 6 ? 'i' : x < 6 ? 'r' : 'c');
+  const top = 640, c = mk(n * 128 + 40, n * 64 + top + 20), x = c.getContext('2d'), O = [c.width / 2, top];
+  const at = (u, v) => [O[0] + (u - v) * 64, O[1] + (u + v) * 32];
+  for (let ty = 0; ty < n; ty++) for (let tx = 0; tx < n; tx++) {
+    const P = [at(tx, ty), at(tx + 1, ty), at(tx + 1, ty + 1), at(tx, ty + 1)], path = () => { x.beginPath(); P.forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](...p)); x.closePath(); };
+    x.fillStyle = (tx + ty) % 2 ? '#6ac469' : '#66bf65'; path(); x.fill();
+    x.globalAlpha = 0.35; x.fillStyle = hexCol(COLORS[zones.get(`${tx},${ty}`)]); path(); x.fill(); x.globalAlpha = 1;
+  }
+  const lots = packLots(zones, rows, seedBase * 7919).map((L) => ({ L, b: drawBuilding(lotSpec({ ...L, theme })), p: at(L.x + L.a / 2, L.y + L.b / 2) })).sort((a, b) => a.p[1] - b.p[1]);
+  for (const { b, p } of lots) x.drawImage(b.canvas, p[0] - b.foot[0] * b.canvas.width, p[1] - b.foot[1] * b.canvas.height);
+  const count = (s) => lots.filter((l) => l.L.size === s).length;
+  card(g, { id: 'TS1', name: 'town sample', key: `packLots · seed ${seedBase * 7919}`, desc: `${lots.length} lots: ${count('3x3')} heavy 3×3, ${count('2x2')} 2×2, ${count('1x2')} 1×2, ${count('1x1')} 1×1. Drawn at half the size scale of the cards below.`, c, scale: 0.25, bg: 'dark' });
+}
+
+function zoneBlock(z) { // the zone tint main.js draws on a zoned tile, at 2x
+  const c = mk(128, 96), x = c.getContext('2d'), cx = 64, cy = 64, s = 0.96;
+  x.globalAlpha = 0.35; x.fillStyle = hexCol(COLORS[z]); x.beginPath(); [[cx, cy - 32 * s], [cx + 64 * s, cy], [cx, cy + 32 * s], [cx - 64 * s, cy]].forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](...p)); x.closePath(); x.fill();
+  return c;
+}
+
+// --- a small patch of terrain: an island with a hill ----------------------------------------------------------------
+function sampleTerrain() {
+  const n = 12, rows = [];
+  for (let y = 0; y < n; y++) { const r = []; for (let x = 0; x < n; x++) { const d = Math.hypot(x - 5.5, y - 5.5); r.push(d > 5.4 ? 'w' : Math.hypot(x - 3, y - 7) < 1.6 ? 'd' : 'g' + ((x * 7 + y * 3) % 3)); } rows.push(r); }
+  const N = n + 1, h = new Int8Array(N * N), wet = (x, y) => rows[Math.max(0, Math.min(n - 1, y))][Math.max(0, Math.min(n - 1, x))] === 'w';
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let shore = false; for (let j = y - 2; j <= y + 1; j++) for (let i = x - 2; i <= x + 1; i++) if (wet(i, j)) shore = true;
+    h[y * N + x] = shore ? 0 : Math.max(0, Math.round(4.6 - Math.hypot(x - 6, y - 5.5) * 1.1));
+  }
+  rows.h = h; return rows;
+}
+function terrainCards() {
+  chapter('land');
+  const g = section('Ground and water', 'A 12×12 sample of the ground, plus the pieces it is made of.');
+  const t = sampleTerrain(), n = t.length, ox = -280, oy = n * 16 - 200, c = mk(560, 380), x = c.getContext('2d');
+  x.fillStyle = '#2f86d4'; x.fillRect(0, 0, c.width, c.height); paintSample(x, t, ox, oy, c.width, c.height);
+  card(g, { id: 'G1', name: 'terrain sample', key: 'terrain0..3 (baked)', desc: 'Water, shallows, foam, sand, grass, a dirt patch, and a hill four levels high, each tile two flat-lit triangles. Shores are always flat.', c, scale: 0.5, bg: 'dark' });
+  for (let i = 0; i < 3; i++) card(g, { id: `G${2 + i}`, name: `water tile ${i + 1}`, key: '(inside terrain)', desc: 'Plain water diamond with three faint ripple marks; the three alternate across the sea.', c: waterTile(i), scale: 1 });
+  for (let f = 0; f < 3; f++) {
+    const l = mk(c.width, c.height); lapSample(l.getContext('2d'), t, f, ox, oy);
+    card(g, { id: `G${5 + f}`, name: `surf frame ${f + 1}`, key: `lap*_${f}`, desc: ['Wave furthest out: wide foam line over the shallows.', 'Wave halfway up the beach.', 'Wave at its highest, thin, on the sand.'][f] + ' The three fade in turn every 5 s.', c: l, scale: 0.5, bg: 'dark' });
+  }
+  card(g, { id: 'G8', name: 'ripple', key: 'wave', desc: 'A light stripe on open water. In game it lies along the tile grid (rotated), swells, slides and fades.', c: tex.get('wave'), scale: 0.5 });
+}
+
+// --- everything else ----------------------------------------------------------------------------------------------
+function rest() {
+  let g;
+  g = section('Trees and plants', 'Drawn at 2× and shown at half size. Trees grow in stands (round trees and pines keep apart), bushes at the woods\' edges, tufts and flowers in the open. All sway a little.');
+  const plants = [
+    ['tree0', 'round tree, green', 'Broadleaf: trunk and two three-tone balls of leaves, lit from the upper left, with a shadow to the lower right.'],
+    ['tree1', 'round tree, teal', 'Same tree in the teal palette.'], ['tree2', 'round tree, lime', 'Same tree in the lime palette.'],
+    ['tree3', 'pine, deep', 'Three stacked cones, light left half and dark right half.'], ['tree4', 'pine, bright', 'Same pine in the brighter palette.'],
+    ['bush', 'bush', 'Two small leaf balls.'], ['tuft', 'grass tuft', 'Three pale blades; also the only decor near shores.'],
+    ['flower0', 'flowers, white', 'Three flowers on short stems.'], ['flower1', 'flowers, yellow', 'Yellow version.'], ['flower2', 'flowers, pink', 'Pink version.'],
+  ];
+  plants.forEach(([k, name, desc], i) => card(g, { id: `T${i + 1}`, name, key: k, desc, c: tex.get(k), scale: 0.5, foot: FOOT[k] }));
+
+  chapter('sky');
+  g = section('Birds', `Little 3D models in the iso view, like the aircraft, drawn in ${BIRD_DIRS} headings so they turn smoothly as they circle. Frame 0 is wings out, frame 1 wings raised; they alternate when flapping and hold frame 0 to glide. Each has a shadow (the model flattened), shown in game at 16% opacity on the ground below. Unlike the aircraft they stay solid when you zoom in.`);
+  const about = { swift: 'Slim dark swift with a forked tail; quick wingbeats. Pairs loop the map edge.', crow: 'Dark crow with a fanned tail. Pairs loop the map edge (instead of swifts).', gull: 'White gull with dark wingtips and a yellow beak; circles over the biggest water.', heron: 'Big grey heron, legs trailing; circles a pond.', hawk: 'Brown hawk with a pale head; soars slow circles over land.' };
+  let i = 0;
+  const lab = (k) => String(k);
+  for (const [k, o] of Object.entries(BIRDS)) {
+    const fr = [0, 1].map((f) => headRow(Array.from({ length: BIRD_DIRS }, (_, h) => drawBird(k, h, f)), lab));
+    card(g, { id: `B${++i}`, name: `${k} · ${BIRD_DIRS} headings, flapping`, key: `${k}<heading>f0–f1`, desc: `${about[k]} ${o.size * 2} tiles wingtip to wingtip. Heading 0 runs along the map's x axis (down-right), then every ${360 / BIRD_DIRS}° clockwise.`, c: fr[0].canvas, frames: fr, scale: 0.5, bg: 'light' });
+    card(g, { id: `B${++i}`, name: `${k} shadow`, key: `${k}S<heading>f0–f1`, desc: 'The model flattened onto the ground, in black, wings out.', c: headRow(Array.from({ length: BIRD_DIRS }, (_, h) => drawBird(k, h, 0, true)), lab).canvas, scale: 0.5, bg: 'light' });
+  }
+
+  g = section('Clouds', 'Seen from above: white top, pale shaded side and a lilac underside. Twelve drift across the map, scaled 1.1–2.2× and squashed to 60% height; they fade out as you zoom in, leaving their shadows. Shown here at 1× size, squashed as in game.');
+  for (let k = 0; k < 3; k++) card(g, { id: `CL${k + 1}`, name: `cloud ${k + 1}`, key: 'cloud' + k, desc: 'A cluster of round puffs.', c: tex.get('cloud' + k), scale: 0.5, sy: 0.6 });
+  for (let k = 0; k < 3; k++) card(g, { id: `CL${k + 4}`, name: `cloud shadow ${k + 1}`, key: 'shadow' + k, desc: 'Blurred cloud outline, tinted navy at 26% opacity on the ground (shown darker here so you can see it).', c: tinted(tex.get('shadow' + k), '#0a0c24', 0.6), scale: 0.5, sy: 0.6, bg: 'light' });
+
+  aircraft();
+  chapter('sea');
+  sea();
+
+  chapter('folk');
+  folk();
+
+  chapter('brand');
+  g = section('Logo', 'The splash screen logo.');
+  const img = new Image(); img.onload = () => { const c = mk(240, 240); c.getContext('2d').drawImage(img, 0, 0, 240, 240); card(g, { id: 'L1', name: 'logo', key: 'assets/logo.svg', desc: 'A plain floating island with three of the game\'s own buildings and a few trees. Shown at 176px on the splash card.', c, scale: 0.5, bg: 'dark' }); };
+  img.src = '../assets/logo.svg';
+}
+
+// One row of drawings, one per heading (n of them round the circle, 0 along the map's x axis), each labelled, with an
+// arrow on a small tile under it showing the way it flies.
+function headRow(bs, label) {
+  const n = bs.length, cw = Math.max(80, ...bs.map((b) => b.canvas.width)) + 20, ts = Math.min(1, cw / 90);
+  const up = Math.max(...bs.map((b) => b.foot[1] * b.canvas.height)), down = Math.max(...bs.map((b) => (1 - b.foot[1]) * b.canvas.height));
+  const c = mk(cw * n, Math.ceil(up + Math.max(down, 30 * ts) + 30 * ts + 36)), x = c.getContext('2d'), gy = up + Math.max(down, 30 * ts) + 10;
+  bs.forEach((b, k) => {
+    const cx = cw * k + cw / 2, a = k * Math.PI * 2 / n, [dx, dy] = [Math.cos(a), Math.sin(a)], P = (u, v) => [cx + (u - v) * 32 * ts, gy + (u + v) * 16 * ts];
+    x.fillStyle = 'rgba(59,63,99,.12)'; x.beginPath(); [P(-0.5, -0.5), P(0.5, -0.5), P(0.5, 0.5), P(-0.5, 0.5)].forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](...p)); x.fill();
+    x.strokeStyle = '#ff8a3d'; x.lineWidth = 3; x.lineCap = 'round'; const [ax, ay] = P(-dx * 0.4, -dy * 0.4), [bx, by] = P(dx * 0.4, dy * 0.4), t = Math.atan2(by - ay, bx - ax);
+    x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx, by); x.lineTo(bx - 9 * Math.cos(t - 0.5), by - 9 * Math.sin(t - 0.5)); x.moveTo(bx, by); x.lineTo(bx - 9 * Math.cos(t + 0.5), by - 9 * Math.sin(t + 0.5)); x.stroke();
+    x.drawImage(b.canvas, cx - b.foot[0] * b.canvas.width, up - b.foot[1] * b.canvas.height + 6);
+    x.font = '700 16px ui-monospace, monospace'; x.fillStyle = '#3b3f63'; x.textAlign = 'center'; x.fillText(label(k), cx, c.height - 8);
+  });
+  return { canvas: c };
+}
+
+// A row of people or cars, one per cell with a label under it; dirs adds a small arrow on the ground for the heading.
+function folkRow(bs, label, dirs) {
+  const n = bs.length, tw = mk(1, 1).getContext('2d'); tw.font = '700 15px ui-monospace, monospace';
+  const cw = Math.max(70, ...bs.map((b) => b.canvas.width + 20), ...bs.map((_, k) => Math.ceil(tw.measureText(label(k)).width) + 16)), up = Math.max(...bs.map((b) => b.foot[1] * b.canvas.height)), down = Math.max(...bs.map((b) => (1 - b.foot[1]) * b.canvas.height), 24);
+  const c = mk(cw * n, Math.ceil(up + down + 40)), x = c.getContext('2d'), gy = up + 8;
+  bs.forEach((b, k) => {
+    const cx = cw * k + cw / 2;
+    x.fillStyle = 'rgba(59,63,99,.12)'; x.beginPath(); x.ellipse(cx, gy, 40, 18, 0, 0, 7); x.fill();
+    if (dirs) {
+      const a = k * Math.PI / 4, P = (u, v) => [cx + (u - v) * 26, gy + (u + v) * 13], [ax, ay] = P(-Math.cos(a) * 0.9, -Math.sin(a) * 0.9), [bx, by] = P(Math.cos(a) * 0.9, Math.sin(a) * 0.9), t = Math.atan2(by - ay, bx - ax);
+      x.strokeStyle = '#ff8a3d'; x.lineWidth = 3; x.lineCap = 'round'; x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx, by); x.lineTo(bx - 9 * Math.cos(t - 0.5), by - 9 * Math.sin(t - 0.5)); x.moveTo(bx, by); x.lineTo(bx - 9 * Math.cos(t + 0.5), by - 9 * Math.sin(t + 0.5)); x.stroke();
+    }
+    x.drawImage(b.canvas, Math.round(cx - b.foot[0] * b.canvas.width), Math.round(gy - b.foot[1] * b.canvas.height));
+    x.font = '700 15px ui-monospace, monospace'; x.fillStyle = '#3b3f63'; x.textAlign = 'center'; x.fillText(label(k), cx, c.height - 8);
+  });
+  return { canvas: c };
+}
+
+// People and cars
+function folk() {
+  const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  const fixed = (sex, tier, seed) => makeLook(rng(seed), tier, sex);
+  const heads = (look, anim, f) => folkRow(Array.from({ length: 8 }, (_, k) => drawFolk(look, anim, f, k)), (k) => `${k}`, true);
+  const rg = (seed) => rng(seed);
+  let g = section('Scale', `Everything is to scale with the birds. A person is ${FOLK_SIZE} of a tile tall, a car ${CAR_SIZE} of a tile long, and a gull ${0.28} of a tile from wingtip to wingtip. Drawn at 2× like the rest of the art and shown at half size in game.`);
+  { const c = mk(760, 300), x = c.getContext('2d'), gy = 190;
+    x.fillStyle = 'rgba(59,63,99,.12)'; x.beginPath(); [[-1.6, -0.5], [1.6, -0.5], [1.6, 1.4], [-1.6, 1.4]].map(([u, v]) => [380 + (u - v) * 32 * 2 / 1.6 * 0.6, gy + (u + v) * 16 * 2 / 1.6 * 0.6]).forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](...p)); x.fill();
+    const put = (b, px, py) => x.drawImage(b.canvas, Math.round(px - b.foot[0] * b.canvas.width), Math.round(py - b.foot[1] * b.canvas.height));
+    put(drawCar(makeRide(rg(11), 1), 'idle', 0, 0), 330, gy + 20); put(drawFolk(fixed('m', 1, 5), 'idle', 0, 3), 520, gy + 36); put(drawFolk(fixed('f', 2, 9), 'idle', 0, 3), 570, gy + 46); put(drawBird('gull', 3, 0), 190, gy - 20);
+    x.font = '700 15px ui-monospace, monospace'; x.fillStyle = '#3b3f63'; x.textAlign = 'center'; x.fillText('gull · car · people', 380, 285);
+    card(g, { id: 'F1', name: 'scale', key: '(drawn)', desc: 'A gull (flying, hence drawn above the ground), a car and two people side by side on the same ground. A person is a little taller than a car\'s roof.', c, scale: 1, bg: 'light' }); }
+
+  g = section('People by income and sex', 'Six outfits, each walking in 8 headings (the arrow is the way they walk; 0 runs along the map\'s x axis, then every 45° clockwise). Low income wears faded tees and hoodies, caps and trainers; medium bright shirts, jackets and a bag; high suits, ties, blazers, skirts and dresses, polished shoes and a briefcase.');
+  let i = 0;
+  for (const tier of [0, 1, 2]) for (const sex of ['m', 'f']) {
+    const look = fixed(sex, tier, tier * 7 + (sex === 'm' ? 1 : 4)), fr = Array.from({ length: FOLK_ANIMS.walk }, (_, f) => heads(look, 'walk', f));
+    card(g, { id: `H${++i}`, name: `${TIERS[tier]} income · ${sex === 'm' ? 'male' : 'female'} · walking`, key: 'person.walk<heading>f0–f7', desc: `${FOLK_ANIMS.walk} frames; the legs, arms and body lean are posed each frame from a single skeleton.`, c: fr[0].canvas, frames: fr, scale: 1, bg: 'light' });
+  }
+
+  g = section('Animations', 'The same two people (medium income) in every animation, in 8 headings each. Idle breathes, walk and run swing the legs and arms (run leans in with bent elbows), coffee raises a cup to sip and tilts the head back, eat brings a burger to the mouth and chews.');
+  const A = { m: fixed('m', 1, 31), f: fixed('f', 1, 40) }; i = 0;
+  for (const anim of Object.keys(FOLK_ANIMS)) for (const sex of ['m', 'f']) {
+    const fr = Array.from({ length: FOLK_ANIMS[anim] }, (_, f) => heads(A[sex], anim, f));
+    card(g, { id: `AN${++i}`, name: `${anim} · ${sex === 'm' ? 'male' : 'female'} · ${FOLK_ANIMS[anim]} frames`, key: `person.${anim}<heading>f0–f${FOLK_ANIMS[anim] - 1}`, desc: ['Standing, breathing and shifting a little.', 'A steady walking stride.', 'A run: longer stride, leaning forward.', 'Holding a coffee, raising it to sip.', 'Eating a burger.'][Object.keys(FOLK_ANIMS).indexOf(anim)], c: fr[0].canvas, frames: fr, scale: 1, bg: 'light' });
+  }
+
+  g = section('Strata: body, clothes, hair', 'A person is three layers, each picked on its own and each drawn as its own set of parts on one shared skeleton: the BODY (sex, skin tone, height), the CLOTHES (top, bottoms, shoes, a cap or what is carried) and the HAIR (style and colour). Clothes stand a hair off the skin, so they can be left off, or swapped, without touching the body underneath. Held items (a coffee, a burger) belong to the animation.');
+  const base = fixed('f', 1, 12), base2 = fixed('m', 1, 13), ST = [['body'], ['clothes'], ['hair'], ['body', 'clothes'], ['body', 'hair'], ['body', 'clothes', 'hair']];
+  const stack = (id, name, desc, look, anim, f, k) => card(g, { id, name, key: '(layers)', desc, c: folkRow(ST.map((l) => drawFolk(look, anim, f, k, false, l)), (i) => ST[i].join(' + '), false).canvas, scale: 1, bg: 'light' });
+  stack('S1', 'the strata, woman', 'Body alone, clothes alone, hair alone, then stacked: body + clothes, body + hair, and all three.', base, 'idle', 0, 3);
+  stack('S2', 'the strata, man', 'The same for a man, whose body is broader through the shoulders.', base2, 'idle', 0, 3);
+  stack('S3', 'the strata in motion', 'Mid-stride, facing heading 0: every layer follows the same skeleton, so any mix walks the same way.', base2, 'walk', 1, 0);
+
+  g = section('Mix and match', 'Each layer is swapped on its own. Below, one layer varies and the other two stay put.');
+  const strip = (id, name, desc, looks, labels, k = 3) => card(g, { id, name, key: '(layer)', desc, c: folkRow(looks.map((l) => drawFolk(l, 'idle', 0, k)), (i) => labels[i], false).canvas, scale: 1, bg: 'light' });
+  strip('M1', 'bodies: skin tones', `${SKIN.length} tones, light to deep, wearing the same clothes and hair.`, SKIN.map((s) => wear(base, { body: { skin: s } })), SKIN.map((_, k) => `${k + 1}`));
+  strip('M2', 'bodies: build', 'A man and a woman at three heights each (a body\'s height varies by about ±7%).', [0.93, 1, 1.07].flatMap((h) => [wear(base2, { body: { h } }), wear(base, { body: { h } })]), ['m short', 'f short', 'm mid', 'f mid', 'm tall', 'f tall']);
+  strip('M3', 'hair: colours', 'Black, brown, chestnut, auburn, blond, grey and ginger.', Object.values(HAIR).map((c) => wear(base, { hair: { color: c } })), Object.keys(HAIR));
+  const hs = ['short', 'curly', 'bald'], hf = ['long', 'bob', 'bun', 'pony', 'curly'];
+  strip('M4', 'hair: styles', 'Men: short, curly or bald. Women: long, bob, bun, ponytail or curly.', [...hs.map((style) => wear(base2, { hair: { style } })), ...hf.map((style) => wear(base, { hair: { style } }))], [...hs, ...hf]);
+  const sty = [['tee', 'long'], ['tee', 'shorts'], ['hoodie', 'long'], ['shirt', 'long'], ['jacket', 'long'], ['suit', 'long']];
+  strip('M5', 'clothes: men\'s outfits', 'Tee with trousers or shorts, hoodie, shirt, jacket and a suit with tie.', sty.map(([style, legs]) => wear(base2, { clothes: { style, legs, bottom: style === 'suit' ? base2.clothes.top : '#3d4b7a', extra: 'none' } })), sty.map(([a, b]) => a + (b === 'shorts' ? ' + shorts' : '')));
+  const sf = [['tee', 'shorts'], ['tee', 'long'], ['shirt', 'skirt'], ['jacket', 'long'], ['suit', 'skirt'], ['dress', 'skirt']];
+  strip('M6', 'clothes: women\'s outfits', 'Tee with shorts or trousers, shirt with a skirt, jacket, a suit with a skirt and a dress.', sf.map(([style, legs]) => wear(base, { clothes: { style, legs, bottom: style === 'suit' ? base.clothes.top : '#7b5b88', extra: 'none' } })), sf.map(([a, b]) => a + (a === 'tee' || a === 'shirt' ? ' + ' + b : '')));
+  strip('M7', 'clothes: swapped across bodies', 'The woman\'s outfit on the man\'s body and the other way round: the body sets the shape, the clothes only set the styling.', [wear(base, { clothes: base2.clothes }), wear(base2, { clothes: base.clothes }), wear(base, { clothes: { extra: 'case' } }), wear(base2, { clothes: { extra: 'bag' } }), wear(base2, { clothes: { extra: 'cap' } })], ['her in his', 'him in hers', 'briefcase', 'bag', 'cap']);
+  { const r = rg(77); const looks = Array.from({ length: 14 }, () => makeLook(r)); strip('M8', 'a random crowd', 'Fourteen looks generated from one seed: body, clothes and hair each drawn separately.', looks, looks.map((l) => TIERS[l.clothes.tier][0] + l.body.sex)); }
+
+  g = section('Cars by value', 'Four body types driving in 8 headings: hatchback, sedan, SUV and sports coupe, picked by value. Low-value cars are faded, with steel wheels; medium ones are bright; high-value ones are deep and glossy with dark glass, big chrome rims, two-tone roofs and the odd racing stripe. Wheels turn as they roll. Lights are white at the front and red at the back.');
+  i = 0; const R = rg(5);
+  for (const [type, T] of Object.entries(CAR_TYPES)) for (const tier of T.tiers) {
+    const ride = { ...makeRide(R, tier), type }; if (tier !== 2) ride.stripe = null;
+    const fr = Array.from({ length: CAR_ANIMS.drive }, (_, f) => folkRow(Array.from({ length: 8 }, (_, k) => drawCar(ride, 'drive', f, k)), (k) => `${k}`, true));
+    card(g, { id: `V${++i}`, name: `${T.name} · ${TIERS[tier]} value`, key: 'car.drive<heading>f0–f3', desc: `${CAR_ANIMS.drive} frames, the wheels turning.`, c: fr[0].canvas, frames: fr, scale: 1, bg: 'light' });
+  }
+  g = section('Car idling and mix', 'Idling: the body shudders a little and the brake lights glow. Paint, roof, glass and rims are separate parts.');
+  const r1 = makeRide(rg(2), 1), idleFr = Array.from({ length: CAR_ANIMS.idle }, (_, f) => folkRow(Array.from({ length: 8 }, (_, k) => drawCar(r1, 'idle', f, k)), (k) => `${k}`, true));
+  card(g, { id: 'V9', name: 'idling · 2 frames', key: 'car.idle<heading>f0–f1', desc: 'Engine running, stopped: brake lights bright, body trembling.', c: idleFr[0].canvas, frames: idleFr, scale: 1, bg: 'light' });
+  { const fr = Array.from({ length: CAR_ANIMS.drive }, (_, f) => folkRow(Array.from({ length: 8 }, (_, k) => drawCar(ENGINE, 'drive', f, k)), (k) => `${k}`, true));
+    card(g, { id: 'V11', name: 'fire engine', key: 'fire-engine.drive<heading>f0–f3', desc: 'Not traffic: a fire station sends one to a fire. Longer than a car, red with a white band, a ladder on the pump body and a red and blue light bar on the cab, which flashes on the way out and at the fire.', c: fr[0].canvas, frames: fr, scale: 1, bg: 'light' }); }
+  { const r = rg(31); const rides = Array.from({ length: 12 }, () => makeRide(r)); card(g, { id: 'V10', name: 'a random traffic jam', key: '(layer)', desc: 'Twelve rides generated from one seed: any value, body type, paint, roof and rims.', c: folkRow(rides.map((q) => drawCar(q, 'drive', 0, 3)), (k) => TIERS[rides[k].tier][0] + ' ' + rides[k].type, false).canvas, scale: 1, bg: 'light' }); }
+}
+
+// Aircraft: little 3D models in the iso projection, one drawing per heading (and per frame), at 2x.
+function aircraft() {
+  const g = section('Aircraft', 'Now and then one aircraft flies straight across the map, along one of 8 headings (the tile axes and diagonals) and drawn facing it: a small plane, a helicopter or a large plane, about every 20–45 s, picked at random. Each is a small 3D model in the game\'s iso view, lit like the buildings. The small plane and helicopter fly low, under the clouds, with a shadow (16% opacity in game, like the birds\'). The large plane flies over the clouds, too high for a shadow, and leaves two contrails that widen and fade. Like the clouds, they fade out as you zoom in (the higher, the more: the helicopter least), leaving their shadows.');
+  const about = {
+    plane: 'Red single-engine plane with a straight white high wing (red tips), glazed cabin, tailplane and fin. Two frames: propeller blades, then blur.',
+    heli: 'Yellow helicopter with a glass nose, skids, a tail boom with fin and spinning tail rotor, and a four-blade main rotor over a faint disc. Four frames, the rotors turning.',
+    jet: 'White airliner with swept wings, orange winglets and tail fin, a blue cheat line, a dark windscreen and an engine under each wing. The contrails start behind the engines.',
+  };
+  const row = (kind, f, shadow) => headRow(Array.from({ length: DIRS }, (_, k) => drawAir(kind, k, f, shadow)), (k) => `${k} · ${DIRNAME[k]}`);
+  let i = 0;
+  for (const [k, o] of Object.entries(AIR)) {
+    const fr = Array.from({ length: o.frames }, (_, f) => row(k, f, false));
+    card(g, { id: `AC${++i}`, name: `${o.name} · 8 headings`, key: `${k}<heading>f0${o.frames > 1 ? `–f${o.frames - 1}` : ''}`, desc: `${about[k]} ${o.size} tiles per model unit, ${o.h} px up, ${o.speed} tiles a second. Columns are the headings 0–7 (on screen), the arrow the way it flies.`, c: fr[0].canvas, frames: o.frames > 1 ? fr : null, scale: 0.5, bg: 'light' });
+    if (k !== 'jet') card(g, { id: `AC${++i}`, name: `${o.name} shadow · 8 headings`, key: `${k}S<heading>`, desc: 'The model flattened onto the ground, in black; the rotor disc fainter.', c: row(k, 0, true).canvas, scale: 0.5, bg: 'light' });
+  }
+  // the contrails, drawn by the game's own code: the jet heading NW (4), the points it laid down behind it
+  const k = 4, J = AIR.jet, b = drawAir('jet', k), c = mk(900, 560), x = c.getContext('2d'), now = TRAIL.life, hx = 190, hy = 150, [dx, dy] = [Math.cos(k * Math.PI / 4), Math.sin(k * Math.PI / 4)], gx = {
+    lineStyle(w, col, a) { x.lineWidth = w * 2; x.strokeStyle = '#' + col.toString(16).padStart(6, '0'); x.globalAlpha = a; },
+    beginPath: () => x.beginPath(), moveTo: (a, b2) => x.moveTo(a, b2), lineTo: (a, b2) => x.lineTo(a, b2), strokePath: () => { x.stroke(); x.globalAlpha = 1; },
+  };
+  x.lineCap = 'butt'; // as Phaser strokes them: no caps, so the pieces don't overlap into beads
+  const trails = J.trail.map((q) => { const [ox, oy] = offset('jet', k, q), pts = []; for (let t = 0; t <= now; t += TRAIL.every) { const back = toScreen(-dx * (now - t) * J.speed * 0.2, -dy * (now - t) * J.speed * 0.2); pts.push({ x: hx + (ox + back.x) * 2, y: hy + (oy + back.y) * 2, t }); } return pts; });
+  drawTrails(gx, trails, now);
+  x.drawImage(b.canvas, hx - b.foot[0] * b.canvas.width, hy - b.foot[1] * b.canvas.height);
+  card(g, { id: `AC${++i}`, name: 'large plane with contrails', key: '(drawn) drawTrails', desc: `Heading 4 (NW). Two contrails, one per engine: thin and faint just behind it, then widening and fading out over ${TRAIL.life} s. Squeezed up here so the whole fade fits (in game the trail runs five times as far).`, c, scale: 0.5, bg: 'dark' });
+}
+
+// a row of sprites standing in a patch of sea each, with labels: frames of a leap or dive, or headings
+function waterRow(bs, label) {
+  const n = bs.length, cw = Math.max(90, ...bs.map((b) => b.canvas.width)) + 16;
+  const up = Math.max(30, ...bs.map((b) => b.foot[1] * b.canvas.height)), down = Math.max(cw / 4, ...bs.map((b) => (1 - b.foot[1]) * b.canvas.height));
+  const c = mk(cw * n, Math.ceil(up + down + 40)), x = c.getContext('2d'), gy = up + 8;
+  bs.forEach((b, k) => {
+    const cx = cw * k + cw / 2;
+    x.fillStyle = '#2f86d4'; x.beginPath(); x.ellipse(cx, gy, cw / 2 - 6, cw / 4 - 3, 0, 0, 7); x.fill();
+    x.drawImage(b.canvas, cx - b.foot[0] * b.canvas.width, gy - b.foot[1] * b.canvas.height);
+    x.font = '700 16px ui-monospace, monospace'; x.fillStyle = '#e9ebff'; x.textAlign = 'center'; x.fillText(label(k), cx, c.height - 8);
+  });
+  return { canvas: c };
+}
+
+// Sea: the ship, dolphins and whale, the same kind of little 3D models as the aircraft, cut off at the water line.
+function sea() {
+  const g = section('Ship, dolphins and whale', 'Out on the sea (big water running off the map\'s edge: island and coast maps, not lakes, ponds or rivers), about as often as an aircraft goes over: a cargo ship sails in at one edge, round the coast through open water (two tiles or more off the land) and out at another, leaving a wake; a pod of two or three dolphins leaps past; or a whale surfaces, blows and dives, tail up. Dolphins and whales come up where you are looking. Each frame of a leap or dive is the model tipped and raised, with everything under the water cut away.');
+  const S = SEA, strip = (kind, k, step = 1) => waterRow(Array.from({ length: Math.ceil(S[kind].frames / step) }, (_, i) => drawSea(kind, k, i * step)), (i) => `f${i * step}`);
+  card(g, { id: 'SE1', name: 'cargo ship · 16 headings', key: 'ship<heading>f0', desc: `Navy hull over a red waterline, a grey deck stacked with coloured containers, a white bridge with its windows and an orange funnel at the stern. ${S.ship.size} tiles per model unit (about 2.7 tiles long), ${S.ship.speed} tile a second. Turns smoothly along its route, so it is drawn in 16 headings.`, c: headRow(Array.from({ length: 16 }, (_, k) => drawSea('ship', k)), (k) => `${k}`).canvas, scale: 0.5, bg: 'light' });
+  // the wake, drawn by the game's own code: a ship that has sailed straight along heading 0 for 6 s
+  const c = mk(760, 420), x = c.getContext('2d'), now = 6, gx = {
+    lineStyle(w, col, a) { x.lineWidth = w * 2; x.strokeStyle = '#' + col.toString(16).padStart(6, '0'); x.globalAlpha = a; },
+    beginPath: () => x.beginPath(), moveTo: (a, b) => x.moveTo(a, b), lineTo: (a, b) => x.lineTo(a, b), strokePath: () => { x.stroke(); x.globalAlpha = 1; },
+    strokeEllipse: (cx, cy, w, h) => { x.beginPath(); x.ellipse(cx, cy, w / 2, h / 2, 0, 0, 7); x.stroke(); x.globalAlpha = 1; }, fillStyle() {}, fillCircle() {},
+  };
+  x.fillStyle = '#2f86d4'; x.fillRect(0, 0, c.width, c.height);
+  const wake = []; for (let t = 0; t <= now; t += 0.15) wake.push({ u: (t - now) * S.ship.speed - 1.05 * S.ship.size, v: 0, du: 1, dv: 0, t });
+  x.save(); x.translate(560, 150); x.scale(2, 2); x.lineCap = 'butt'; drawFoam(gx, { rings: [], wake, spray: [] }, now); x.restore();
+  const b = drawSea('ship', 0); x.drawImage(b.canvas, 560 - b.foot[0] * b.canvas.width, 150 - b.foot[1] * b.canvas.height);
+  card(g, { id: 'SE2', name: 'ship\'s wake', key: '(drawn) drawFoam', desc: 'Heading 0, on a sea-coloured backdrop. Two lines of foam from the stern that spread apart and fade over 6 s, so they open into a V behind it.', c, scale: 0.5, bg: 'dark' });
+  const d = S.dolphin, w = S.whale;
+  card(g, { id: 'SE3', name: 'dolphin leap · frames', key: `dolphin<heading>f0–f${d.frames - 1}`, desc: `Grey-blue with a pale belly, dorsal fin, flippers and flukes; ${d.size} tiles long. One leap is ${d.frames} frames over ${d.leap} s: nose up out of the water, over, and back in, with a splash ring at each end; ${d.leaps} leaps, ${d.gap} s under between. Heading 0, every other frame.`, c: strip('dolphin', 0, 2).canvas, scale: 0.5, bg: 'dark' });
+  card(g, { id: 'SE4', name: 'dolphin · 8 headings', key: 'dolphin<heading>f5', desc: 'Mid-leap, for each of the 8 headings the pod can swim along.', c: waterRow(Array.from({ length: 8 }, (_, k) => drawSea('dolphin', k, 5)), (k) => `${k} · ${DIRNAME[k]}`).canvas, scale: 0.5, bg: 'dark' });
+  card(g, { id: 'SE5', name: 'whale surfacing and diving · frames', key: `whale<heading>f0–f${w.frames - 1}`, desc: `Dark blue-grey with a pale belly, long flippers, a small fin and broad flukes; ${w.size} tiles long. ${w.frames} frames over ${w.time} s: the back rises and rolls along the surface while it blows (puffs of spray from the blowhole), then it arches and dives with its flukes up. A ring of foam where it comes up and where it goes down. Heading 3 (side on), every other frame.`, c: strip('whale', 3, 2).canvas, scale: 0.5, bg: 'dark' });
+  card(g, { id: 'SE6', name: 'whale · 8 headings', key: 'whale<heading>f17', desc: 'Flukes up, as it dives, for each of the 8 headings.', c: waterRow(Array.from({ length: 8 }, (_, k) => drawSea('whale', k, 17)), (k) => `${k} · ${DIRNAME[k]}`).canvas, scale: 0.5, bg: 'dark' });
+}
+
+if (new URLSearchParams(location.search).has('embed')) document.body.classList.add('embed');
+function build() { $('out').replaceChildren(); cards.length = 0; sections.length = 0; chapters.length = 0; buildings(); civic(); networks(); terrainCards(); rest(); toc(); spy(); headerH(); }
+$('theme').innerHTML = ['mixed', ...Object.keys(THEMES)].map((t) => `<option value="${t}">${t === 'mixed' ? 'Mixed (each home random)' : THEMES[t].label}</option>`).join('');
+$('theme').value = 'meadow';
+for (const id of ['zoom', 'bg', 'feet']) $(id).addEventListener('change', () => { if (id === 'bg') for (const o of cards) o.pick = null; cards.forEach(paint); });
+$('theme').addEventListener('change', build);
+$('q').value = new URLSearchParams(location.search).get('q') || '';
+$('q').addEventListener('input', () => { filter(); spy(); });
+addEventListener('keydown', (e) => {
+  if (e.key === '/' && document.activeElement !== $('q')) { e.preventDefault(); $('q').focus(); $('q').select(); }
+  else if (e.key === 'Escape' && document.activeElement === $('q') && $('q').value) { $('q').value = ''; filter(); spy(); }
+  else if (e.key === 'Escape' && parent !== window) parent.postMessage('catalog-close', location.origin);
+});
+// the two tabs: Gameplay (the player guide) and Content (the sprites); kept in the URL as ?tab=
+function tab(name, push = true) {
+  for (const t of document.querySelectorAll('.tab')) t.setAttribute('aria-selected', String(t.dataset.tab === name));
+  $('content').hidden = name !== 'content'; $('gameplay').hidden = name !== 'gameplay'; document.body.classList.toggle('on-gameplay', name === 'gameplay');
+  if (push) { const u = new URL(location.href); if (name === 'content') u.searchParams.delete('tab'); else u.searchParams.set('tab', name); history.replaceState(null, '', u); }
+  scrollTo(0, 0); headerH(); spy();
+}
+for (const t of document.querySelectorAll('.tab')) t.addEventListener('click', () => tab(t.dataset.tab));
+build();
+tab(new URLSearchParams(location.search).get('tab') === 'content' ? 'content' : 'gameplay', false);
+if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
+// the game can ask for a section of the guide while it is already open
+addEventListener('hashchange', () => { const el = location.hash && document.querySelector(location.hash); if (el?.closest('#gameplay')) { tab('gameplay', false); el.scrollIntoView(); } });
+
+// gameplay tab: the HUD mock (speed pill, demand bars, money chips)
+{
+  const fmt = (n) => { const a = Math.abs(n); return a > 99999 ? (n / 1e6).toFixed(1) + 'M' : n.toLocaleString('en-US'); };
+  const sp = $('gp-speed'); let speed = 1;
+  // the compound pill: pause, play, FF, FFF (up to 3x)
+  for (const [t, v, name] of [['⏸', 0, 'Pause'], ['▶', 1, 'Play'], ['▶▶', 2, 'FF'], ['▶▶▶', 3, 'FFF']]) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.title = name; b.setAttribute('aria-label', name); b.dataset.v = v; sp.append(b);
+  }
+  const setSpeed = (v) => { speed = v; sp.classList.toggle('paused', v === 0); for (const b of sp.children) b.setAttribute('aria-pressed', String(+b.dataset.v === v)); };
+  sp.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setSpeed(+b.dataset.v); });
+  setSpeed(1);
+  const NAMES = { r: 'Residential', c: 'Commercial', i: 'Industrial' }, want = { r: 60, c: -30, i: 20 };
+  const dem = (z, v) => { const i = document.querySelector(`.gp-bar[data-z="${z}"] i`); const tr = i.parentNode; i.classList.toggle('neg', v < 0); i.style.height = (Math.abs(v) / 100 * tr.clientHeight / 2) + 'px'; tr.parentNode.title = `${NAMES[z]}: ${v > 15 ? 'wants more' : v < -15 ? 'has too much' : 'balanced'}`; };
+  const setup = () => { for (const z in want) dem(z, want[z]); };
+  let coins = 1250, shown = coins, net = 120, year = 1, month = 1, res = 240;
+  const showNet = () => { $('gp-net').textContent = (net >= 0 ? '+' : '−') + fmt(Math.abs(net) / 10); $('gp-arrow').textContent = net >= 0 ? '▲' : '▼'; $('gp-netchip').classList.toggle('neg', net < 0); $('gp-year').textContent = `Year ${year} · Month ${month} · Wk 1`; $('gp-res').textContent = fmt(res); };
+  showNet();
+  // a tiny clock: a month is a second at Play, and its coins are banked then; the demo's demands wander so the bars visibly ease
+  let t = 0, last = performance.now();
+  setInterval(() => {
+    const now = performance.now(), dt = (now - last) / 1000; last = now;
+    if (!speed || $('gameplay').hidden) return;
+    t += dt * speed;
+    while (t >= 1) { t -= 1; month++; if (month > 10) { month = 1; year++; } coins += net / 10; res = Math.max(40, res + Math.round(net / 3 + Math.random() * 60)); if (month === 1) net = Math.max(-300, Math.min(400, net + Math.round((Math.random() - 0.45) * 160))); showNet(); }
+    if (Math.random() < dt * speed * 0.35) { const z = 'rci'[Math.floor(Math.random() * 3)]; want[z] = Math.round((Math.random() * 2 - 1) * 100); dem(z, want[z]); }
+  }, 100);
+  setInterval(() => { shown += (coins - shown) * 0.25; if (Math.abs(coins - shown) < 1) shown = coins; const v = Math.round(shown); $('gp-coins').textContent = fmt(v); $('gp-coins').closest('.gp-chip').classList.toggle('neg', v < 0); }, 50);
+  addEventListener('keydown', (e) => { if ($('gameplay').hidden || e.target.closest('input, textarea')) return; if (e.key === ' ') { e.preventDefault(); setSpeed(speed ? 0 : 1); } else if (e.key === '+' || e.key === '=') setSpeed(Math.min(4, Math.max(1, speed + 1))); else if (e.key === '-') setSpeed(Math.max(1, speed - 1)); });
+  new MutationObserver(setup).observe($('gameplay'), { attributes: true, attributeFilter: ['hidden'] });
+  setup();
+}
+
+// gameplay tab: the bottom toolbar (zones + networks) and a map to try the networks on
+{
+  const ZONE_TOOLS = [['r', 'Residential'], ['c', 'Commercial'], ['i', 'Industrial']];
+  const W = 8, H = 6;
+  const water = new Set(); // river col 4, lake cols 0-2 rows 2-4
+  for (let y = 0; y < H; y++) water.add(y * W + 4);
+  for (let y = 2; y <= 4; y++) for (let x = 0; x <= 2; x++) water.add(y * W + x);
+  const placed = { road: new Set(), power: new Set(), pipe: new Set() };
+  let tool = null, drawing = false;
+  const bar = $('gp-tools'), map = $('gp-map'), hint = $('gp-hint');
+  if (bar && map) {
+    const isW = (x, y) => water.has(y * W + x), inb = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
+    const line = (k, i) => {
+      const x = i % W, y = (i / W) | 0, s = placed[k];
+      const n = [[0, -1, 12, 0], [1, 0, 24, 12], [0, 1, 12, 24], [-1, 0, 0, 12]].filter(([dx, dy]) => inb(x + dx, y + dy) && s.has((y + dy) * W + x + dx));
+      const d = (n.length ? n : [[0, 0, 12, 12]]).map(([, , ex, ey]) => `M12 12L${ex} ${ey}`).join('');
+      if (k === 'road') return `<svg class="s" viewBox="0 0 24 24"><path d="${d}" stroke="#cfd3dc" stroke-width="12" stroke-linecap="square"/><path d="${d}" stroke="#555a66" stroke-width="2" stroke-dasharray="3 3"/></svg>`;
+      if (k === 'power') return `<svg class="p" viewBox="0 0 24 24"><path d="${d}" stroke="#ffd84a" stroke-width="2"/><circle cx="12" cy="12" r="3.4" fill="#ffd84a" stroke="#6b5200"/></svg>`;
+      return `<svg class="u" viewBox="0 0 24 24"><path d="${d}" stroke="#3fb6ff" stroke-width="6" stroke-linecap="round"/><path d="${d}" stroke="#d7f0ff" stroke-width="1.5" stroke-dasharray="2 3"/></svg>`;
+    };
+    const render = () => {
+      map.classList.toggle('ug', tool === 'pipe');
+      map.innerHTML = Array.from({ length: W * H }, (_, i) =>
+        `<div class="t${water.has(i) ? ' w' : ''}" data-i="${i}">${['road', 'power', 'pipe'].filter((k) => placed[k].has(i)).map((k) => line(k, i)).join('')}</div>`).join('');
+      bar.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === tool));
+      hint.textContent = tool === 'pipe' ? 'Underground view' : tool === 'demolish' ? 'Demolish: drag over what you laid' : tool && !placed[tool] ? (isCivic(tool) ? `${toolName(tool)}: placed one at a time on the town map` : 'Zones are painted on the town map') : tool ? 'Surface view' : 'Pick a tool';
+    };
+    const paint = (i) => {
+      if (tool === 'demolish') { for (const k in placed) placed[k].delete(i); render(); return; }
+      if (!placed[tool]) return;
+      const m = netProblem(tool, isW, inb, i % W, (i / W) | 0), el = map.children[i];
+      if (m) { hint.textContent = m + '.'; el.classList.remove('bad'); void el.offsetWidth; el.classList.add('bad'); return; }
+      const s = placed[tool];
+      s.has(i) ? s.delete(i) : s.add(i);
+      render();
+    };
+    const zbtn = ([k, n], j) => `<button data-k="${k}" aria-pressed="false" title="${n}" style="--k:var(--${k})"><i class="sw"></i><span>${n}</span><kbd>${j + 1}</kbd></button>`;
+    const gbtn = (g, j) => `<button data-g="${g.g}" aria-pressed="false" title="${g.name}"><img class="ico" alt="" src=""><span>${g.name}</span><kbd>${j + 4}</kbd></button>`;
+    const lastKind = Object.fromEntries(GROUPS.map((g) => [g.g, g.kinds[0]]));
+    bar.innerHTML = ZONE_TOOLS.map(zbtn).join('') + '<i class="sep"></i><div class="nets">' + GROUPS.slice(0, 3).map(gbtn).join('') + '</div><i class="sep"></i><div class="nets">' + GROUPS.slice(3).map((g, j) => gbtn(g, j + 3)).join('') + '</div><i class="sep"></i><button data-k="demolish" aria-pressed="false" title="Demolish" style="--k:#ff5d6e"><i class="dz">' + BULLDOZER + '</i><span>Demolish</span><kbd>0</kbd></button><div class="gp-fly" hidden></div>';
+    const fly = bar.querySelector('.gp-fly'), grpOf = (k) => GROUPS.find((g) => g.kinds.includes(k));
+    const syncGroups = () => {
+      const on = grpOf(tool);
+      bar.querySelectorAll('[data-g]').forEach((b) => { b.querySelector('img').src = toolIcon(lastKind[b.dataset.g]); b.setAttribute('aria-pressed', b.dataset.g === on?.g); });
+      fly.hidden = !(on && on.kinds.length > 1);
+      if (!fly.hidden) { fly.innerHTML = on.kinds.map((k) => `<button data-k="${k}" aria-pressed="${k === tool}"><img class="ico" alt="" src="${toolIcon(k)}"><span>${toolName(k)}</span></button>`).join(''); fly.style.top = `${bar.querySelector(`[data-g="${on.g}"]`).offsetTop - 6}px`; }
+    };
+    const pick = (k) => { tool = tool === k ? null : k; if (grpOf(tool)) lastKind[grpOf(tool).g] = tool; render(); syncGroups(); };
+    const pickGroup = (g, cycle) => { const gr = GROUPS.find((x) => x.g === g), at = gr.kinds.indexOf(tool); if (at < 0) pick(lastKind[g]); else if (cycle && gr.kinds.length > 1) { tool = null; pick(gr.kinds[(at + 1) % gr.kinds.length]); } else pick(tool); };
+    bar.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.g) pickGroup(b.dataset.g); else pick(b.dataset.k); });
+    let last = -1;
+    map.addEventListener('pointerdown', (e) => { const t = e.target.closest('.t'); if (!t) return; drawing = true; last = +t.dataset.i; map.setPointerCapture(e.pointerId); paint(last); });
+    map.addEventListener('pointermove', (e) => { if (!drawing) return; const t = document.elementFromPoint(e.clientX, e.clientY)?.closest('.t'); if (t && +t.dataset.i !== last) { last = +t.dataset.i; paint(last); } });
+    addEventListener('pointerup', () => { drawing = false; });
+    addEventListener('keydown', (e) => {
+      if ($('gameplay').hidden || e.target.closest('input, textarea')) return;
+      if (e.key === 'Escape' && tool) { tool = null; render(); syncGroups(); }
+      else if (/^[1-3]$/.test(e.key)) pick(ZONE_TOOLS[+e.key - 1][0]);
+      else if (e.key === '0' || e.key === 'b' || e.key === 'B') pick('demolish');
+      else if (+e.key >= 4 && +e.key <= 3 + GROUPS.length) pickGroup(GROUPS[+e.key - 4].g, true);
+    });
+    render(); syncGroups();
+  }
+}
+
+// gameplay tab: the guide's tables, read from the economy model, and its contents list lit for the section in view
+{
+  const nav = document.querySelector('nav.gp-toc'), secs = [...document.querySelectorAll('#gameplay .gp-sec')];
+  nav.addEventListener('click', (e) => { const a = e.target.closest('a'); if (!a) return; e.preventDefault(); $(a.hash.slice(1)).scrollIntoView({ behavior: 'smooth', block: 'start' }); history.replaceState(null, '', a.hash + location.search); });
+  const lit = () => { if ($('gameplay').hidden) return; const top = $('top').offsetHeight + 40; let cur = secs[0]; for (const s of secs) if (s.getBoundingClientRect().top <= top) cur = s; for (const a of nav.querySelectorAll('a')) a.classList.toggle('here', a.hash === '#' + cur.id); };
+  addEventListener('scroll', () => requestAnimationFrame(lit), { passive: true }); lit();
+
+  const cap = (t) => t[0].toUpperCase() + t.slice(1), num = (n) => n.toLocaleString('en-US');
+  const ZN = { r: 'Residential', c: 'Commercial', i: 'Industrial' }, NEED = { power: 'power', water: 'water', school: 'school', police: 'police', fire: 'fire station', hospital: 'hospital' };
+  const table = (id, head, rows) => {
+    const t = $(id); if (!t) return;
+    t.innerHTML = `<thead><tr>${head.map((h) => `<th${h.startsWith('#') ? ' class="n"' : ''}>${h.replace(/^#/, '')}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => typeof r === 'string' ? `<tr class="sub"><td colspan="${head.length}">${r}</td></tr>` : `<tr>${r.map((c, i) => `<td${head[i].startsWith('#') ? ' class="n"' : ''}>${c}</td>`).join('')}</tr>`).join('')}</tbody>`;
+  };
+  // the map views: the same colour scales and advice the game shows
+  table('gp-t-views', ['View', 'Colours', 'What it tells you'], VIEWS.filter((v) => v.stops).map((v) => [`<b>${v.name}</b>`, `<span class="gp-ramp" style="background:${rampCss(v)}"></span><span class="gp-ends"><i>${v.lo}</i><i>${v.hi}</i></span>`, v.note]));
+  loadJSON('economy.json').then((E) => {
+    const B = Object.entries(E.buildings).filter(([k]) => !k.startsWith('$'));
+    const rows = [];
+    for (const z of ['r', 'c', 'i']) {
+      rows.push(ZN[z]);
+      for (const [k, b] of B.filter(([, b]) => b.zone === z)) rows.push([cap(NAMES[k]), b.size === '2x2' ? `2×2, ${b.value} value` : b.size.replace('x', '×'), num(b.pop), b.wealth, `road, ${b.needs.map((n) => NEED[n]).join(', ')}${b.min_land_value ? `; land value ${b.min_land_value}+` : ''}`, b.power, b.water, b.pollution || '–', b.build_weeks]);
+    }
+    table('gp-t-buildings', ['Building', 'Lot', '#People / jobs', 'Wealth', 'Needs', '#Power', '#Water', '#Pollution', '#Weeks to build'], rows);
+    const S = E.services, D = E.decor, U = E.utilities, N = E.networks;
+    const DOES = { school: 'Unlocks villas, glass offices and clean-tech plants; cuts crime a little', police: 'Cuts crime; unlocks skyscrapers', fire: `Puts fires out; further off, out to ${S.fire.contain_radius} tiles, stops them spreading; unlocks heavy plants`, hospital: 'Unlocks apartment towers' };
+    const WHERE = { powerstation: 'pollutes widely; keep it away from homes', solar: 'clean', pump: 'must stand beside water; needs power', watertower: 'anywhere on land' };
+    const foot = (k) => CIVIC[k].size.join('×');
+    table('gp-t-services', ['Service', '#Size', '#Build', '#Upkeep / yr', '#Reach (tiles)', '#Land value', 'Does'], [
+      ...['school', 'police', 'fire', 'hospital'].map((k) => [cap(CIVIC[k].name), foot(k), num(S[k].build), num(S[k].upkeep), S[k].radius, '+' + S[k].land_value, DOES[k]]),
+      ...['park', 'bigpark', 'fountain'].map((k) => [cap(CIVIC[k].name), foot(k), num(D[k].build), num(D[k].upkeep), D[k].radius, '+' + D[k].land_value, 'Raises land value nearby; draws residents']),
+    ]);
+    table('gp-t-prices', ['Item', '#Build', '#Upkeep / yr', 'Notes'], [
+      'Zone permits, per tile',
+      ...['r', 'c', 'i'].map((z) => [ZN[z], E.zoning.permit_per_tile[z], '–', `+${E.zoning.slope_extra_per_level} per level of slope`]),
+      'Networks, per tile',
+      ['Road', N.road.build, N.road.upkeep, `+${N.road.slope_extra_per_level} per level of slope; land only; ${N.road.remove} to remove`],
+      ['Power line', N.power.build, N.power.upkeep, `${N.power.over_water} over water (at most ${N.power.max_water_tiles} tiles wide); free across a standing building; refunded if a building goes up over it; ${N.power.remove} to remove`],
+      ['Water pipe', N.pipe.build, N.pipe.upkeep, `waters everything up to ${N.pipe.reach_tiles} tiles away; ${N.pipe.remove} to remove`],
+      'Power and water',
+      ...['powerstation', 'solar', 'pump', 'watertower'].map((k) => [cap(CIVIC[k].name), num(U[k].build), num(U[k].upkeep), `makes ${U[k].units} ${U[k].makes}; ${WHERE[k]}`]),
+      'Services and decor',
+      ...['school', 'police', 'fire', 'hospital'].map((k) => [cap(CIVIC[k].name), num(S[k].build), num(S[k].upkeep), k === 'fire' ? `saves buildings within ${S[k].radius} tiles, holds fires within ${S[k].contain_radius}` : `covers ${S[k].radius} tiles`]),
+      ...['park', 'bigpark', 'fountain'].map((k) => [cap(CIVIC[k].name), num(D[k].build), num(D[k].upkeep), `+${D[k].land_value} land value, fading out over ${D[k].radius} tiles`]),
+      'Demolishing',
+      ['A building, per tile', E.bulldoze.building_per_tile, '–', 'nothing is refunded'], ['An abandoned building, per tile', E.bulldoze.abandoned_per_tile, '–', ''], ['Rubble, per tile', E.bulldoze.rubble_per_tile, '–', ''], ['A plant, service or park', E.bulldoze.civic, '–', 'each'],
+    ]);
+    const T = E.tax;
+    table('gp-t-tax', ['Tax', '#Yearly, per person or job at 100%', `#At ${T.rate.default}%`, 'Minds the tax'], ['r', 'c', 'i'].map((z) => [ZN[z], T.per_capita[z], (T.per_capita[z] * T.rate.default / 100).toFixed(2), `${T.zone_sensitivity[z]}×`]));
+    $('gp-t-tax').insertAdjacentHTML('afterbegin', `<caption>Tax: wealth multiplies what a building pays (low ${E.wealth.low}×, medium ${E.wealth.medium}×, high ${E.wealth.high}×)</caption>`);
+    const eco = {
+      start: `${num(E.start.coins.normal)} Slop Coins on Normal (${num(E.start.coins.easy)} on Plenty, ${num(E.start.coins.hard)} on Tight)`,
+      zoning: `${E.zoning.permit_per_tile.r} residential, ${E.zoning.permit_per_tile.c} commercial, ${E.zoning.permit_per_tile.i} industrial`,
+      school: num(S.school.capacity_residents), hospital: num(S.hospital.capacity_residents), 'fire-radius': S.fire.radius, 'fire-contain': S.fire.contain_radius,
+    };
+    for (const el of document.querySelectorAll('[data-eco]')) el.textContent = eco[el.dataset.eco] ?? '';
+  }).catch(() => { for (const id of ['gp-t-buildings', 'gp-t-services', 'gp-t-prices', 'gp-t-tax']) if ($(id)) $(id).outerHTML = '<p class="small">The price list could not be loaded. Try reloading the page.</p>'; });
+}
+//# sourceURL=slop-town/src/catalog.js
+// Civic buildings: placed one at a time rather than grown on zones. Amenities (a school, a police station, a hospital,
+// a fire station and two sizes of park) water buildings (a pump and a water tower) and power buildings (a power station and a solar farm). Same kit, same light and the
+// same rule as the zone buildings: whatever yard or car park a building has opens to the lot's front, and lots are empty.
+import { rng } from 'slop/iso.js';
+import { kit, C, LEAVES, tone } from 'slop/kit.js';
+
+export const CIVIC = {
+  school: { name: 'school', size: [2, 2], group: 'amenity' },
+  police: { name: 'police station', size: [1, 1], group: 'amenity' },
+  hospital: { name: 'hospital', size: [2, 2], group: 'amenity' },
+  fire: { name: 'fire station', size: [2, 1], group: 'amenity' },
+  park: { name: 'small park', size: [1, 1], group: 'decor' },
+  bigpark: { name: 'park', size: [2, 2], group: 'decor' },
+  fountain: { name: 'fountain', size: [1, 1], group: 'decor' },
+  powerstation: { name: 'power station', size: [2, 2], group: 'power' },
+  solar: { name: 'solar farm', size: [2, 2], group: 'power' },
+  pump: { name: 'water pump', size: [1, 1], group: 'water' },
+  watertower: { name: 'water tower', size: [1, 1], group: 'water' },
+};
+export const civicSpec = (kind, seed, o = {}) => ({ kind, seed, turn: o.turn ?? rng(seed * 13 + 5)() < 0.5, drop: o.drop ?? 0 });
+export function drawCivic(spec) {
+  const r = rng(spec.seed * 7 + 3), pick = (a) => a[Math.floor(r() * a.length)], [fu, fv] = CIVIC[spec.kind].size;
+  const out = GEN[spec.kind]({ r, pick, spec, fu, fv });
+  return { ...out.K.done(), desc: out.desc + (spec.drop ? ` · on a ${spec.drop}px slope` : '') };
+}
+
+const disc = (K, u, v, z, ru, rv, col, n = 20) => K.poly(Array.from({ length: n }, (_, i) => [u + Math.cos((i / n) * Math.PI * 2) * ru, v + Math.sin((i / n) * Math.PI * 2) * rv, z]), col);
+const bench = (K, u, v, alongV = false) => {
+  const [a, b] = alongV ? [0.025, 0.07] : [0.07, 0.025];
+  K.box(u - a, u + a, v - b, v + b, 1, 3.2, '#b07a52', '#c8925f');
+};
+const lamp = (K, u, v, z = 1) => {
+  K.box(u - 0.009, u + 0.009, v - 0.009, v + 0.009, z, z + 12, '#3b3f63');
+  const [x, y] = K.xy([u, v, z + 13]); K.ctx.fillStyle = 'rgba(255,230,150,.35)'; K.ctx.beginPath(); K.ctx.arc(x, y, 6, 0, 7); K.ctx.fill();
+  K.ctx.fillStyle = '#fff3c4'; K.ctx.beginPath(); K.ctx.arc(x, y, 2.6, 0, 7); K.ctx.fill();
+};
+const flowers = (K, r, u, v, w, d, cols) => {
+  K.rect(u - w, u + w, v - d, v + d, 1.03, '#4fa857');
+  for (let i = 0; i < 14; i++) {
+    const [x, y] = K.xy([u - w + 0.02 + r() * (2 * w - 0.04), v - d + 0.02 + r() * (2 * d - 0.04), 2]);
+    K.ctx.fillStyle = cols[i % cols.length]; K.ctx.beginPath(); K.ctx.arc(x, y, 1.9, 0, 7); K.ctx.fill();
+  }
+};
+const flag = (K, u, v, z, h, col) => {
+  K.box(u - 0.008, u + 0.008, v - 0.008, v + 0.008, z, z + h, '#e9ebf6');
+  K.poly([[u, v, z + h], [u + 0.15, v, z + h - 1.5], [u + 0.15, v, z + h - 7.5], [u, v, z + h - 6]], tone(col, 1));
+};
+// things on the ground, drawn back to front: [u, v, draw]
+const scatter = (items) => items.sort((a, b) => a[0] + a[1] - (b[0] + b[1])).forEach(([u, v, f]) => f(u, v));
+
+const GEN = {
+  school({ r, pick, spec }) {
+    const K = kit(2, 2, spec.turn, 90), wall = pick(['#ffd98a', '#ffc9a3', '#f7e2b5']), roofCol = pick(['#e85d5d', '#3e6fd8', '#2fa39b']), acc = pick(['#ff5d73', '#3fb6ff', '#7a5cff']), court = pick(['#e2775a', '#3f9ad0', '#2fa36b']);
+    K.pad(spec.drop, C.lawn);
+    K.rect(0.05, 0.92, -0.25, 0.92, 1.02, C.paving);                       // the schoolyard
+    K.rect(0.16, 0.84, 0.0, 0.56, 1.03, court);                            // a court, lined
+    for (const [a, b, c, d] of [[0.19, 0.81, 0.03, 0.045], [0.19, 0.81, 0.515, 0.53], [0.19, 0.205, 0.03, 0.53], [0.795, 0.81, 0.03, 0.53], [0.19, 0.81, 0.27, 0.285]]) K.rect(a, b, c, d, 1.04, C.white);
+    K.rect(-0.72, -0.52, 0.3, 0.965, 1.02, C.paving);                       // the path to the door
+    K.rect(0.62, 0.86, 0.66, 0.88, 1.03, '#f1dca4');                       // sandpit
+    const A = K.box(-0.9, 0.45, -0.9, -0.35, 1, 26, wall);
+    K.wins(A, 'v', 6, 20, 0.05, 3.2, { margin: 0.05 }); K.wins(A, 'v', 6, 8, 0.05, 3.2, { margin: 0.05 });
+    K.wins(A, 'u', 3, 20, 0.05, 3.2, { margin: 0.06 }); K.wins(A, 'u', 3, 8, 0.05, 3.2, { margin: 0.06 });
+    K.panel(A, 'v', -0.9, 0.45, 24, 26, acc); K.panel(A, 'u', -0.9, -0.35, 24, 26, acc);
+    K.flatRoof(A, '#ffffff', '#c9cde0');
+    const cu = K.box(-0.3, -0.1, -0.75, -0.55, 28.5, 36, '#ffffff'); K.panel(cu, 'v', -0.24, -0.16, 30, 34, '#ffd23f'); K.panel(cu, 'u', -0.71, -0.59, 30, 34, '#ffd23f');
+    K.roof(cu, 8, true, roofCol, roofCol);                                  // the bell cupola
+    const B = K.box(-0.9, -0.35, -0.35, 0.3, 1, 14, wall);
+    K.wins(B, 'u', 3, 8, 0.05, 3.2, { margin: 0.05 });
+    K.panel(B, 'v', -0.72, -0.52, 1, 11.5, '#ffffff'); K.panel(B, 'v', -0.7, -0.54, 1, 10.5, acc); K.win(B, 'v', -0.8, 7.5, 0.04, 3); K.win(B, 'v', -0.43, 7.5, 0.04, 3);
+    K.box(-0.76, -0.48, 0.3, 0.42, 12, 13.5, '#ffffff');                    // a canopy over the door
+    K.flatRoof(B, '#ffffff', '#c9cde0');
+    scatter([
+      [-0.15, -0.1, (u, v) => flag(K, u, v, 1, 30, acc)],
+      [0.72, -0.62, (u, v) => K.tree(u, v, 1, 0.9, pick(LEAVES))],
+      [-0.18, 0.62, (u, v) => K.tree(u, v, 1, 0.85, pick(LEAVES))],
+      [0.5, 0.02, (u, v) => { K.box(u - 0.012, u + 0.012, v - 0.06, v - 0.035, 1, 15, '#9aa0bd'); K.box(u - 0.06, u + 0.06, v - 0.035, v - 0.02, 11, 17, '#ffffff'); }],
+      [0.4, 0.76, (u, v) => { for (const [a, b] of [[-0.07, -0.07], [0.07, -0.07], [-0.07, 0.07], [0.07, 0.07]]) K.box(u + a - 0.01, u + a + 0.01, v + b - 0.01, v + b + 0.01, 1, 10, '#ff8a3d'); K.box(u - 0.09, u + 0.09, v - 0.09, v + 0.09, 10, 11.5, '#ffd23f'); K.poly([[u + 0.09, v - 0.05, 10], [u + 0.26, v - 0.05, 1], [u + 0.26, v + 0.05, 1], [u + 0.09, v + 0.05, 10]], tone('#3fb6ff', 1)); }],
+    ]);
+    for (const [a, b] of [[-0.96, -0.76], [-0.48, 0.0]]) K.box(a, b, 0.92, 0.96, 1, 4, C.hedge);
+    K.box(0.0, 0.96, 0.93, 0.95, 1, 6, C.white); K.box(0.93, 0.95, -0.96, 0.95, 1, 6, C.white); // the yard's fence
+    return { K, desc: 'school · two storeys and a wing, a bell cupola, flag, a lined court, a climbing frame with a slide and a sandpit' };
+  },
+  police({ r, pick, spec }) {
+    const K = kit(1, 1, spec.turn, 80), blue = pick(['#2b4c9b', '#24408a', '#2f5fb8']);
+    K.pad(spec.drop, C.lawn);
+    K.rect(-0.465, 0.465, 0.24, 0.465, 1.02, C.paving);                     // the forecourt
+    const b = K.box(-0.4, 0.3, -0.4, 0.2, 1, 24, '#eef2ff');
+    for (const side of ['u', 'v']) { const [a0, a1] = side === 'u' ? [-0.4, 0.2] : [-0.4, 0.3]; K.panel(b, side, a0, a1, 14, 18, blue); for (let s = a0; s < a1 - 0.03; s += 0.1) K.panel(b, side, s, s + 0.05, 15.3, 16.7, '#ffffff'); }
+    K.panel(b, 'v', -0.13, 0.05, 1, 11.5, '#ffffff'); K.panel(b, 'v', -0.11, 0.03, 1, 10.5, blue); K.box(-0.06, -0.02, 0.2, 0.23, 12, 13.5, '#7fd3ff');
+    K.win(b, 'v', -0.28, 7, 0.06, 3); K.win(b, 'v', 0.18, 7, 0.06, 3); K.wins(b, 'u', 2, 7, 0.06, 3); K.wins(b, 'v', 3, 21, 0.06, 1.6); K.wins(b, 'u', 2, 21, 0.06, 1.6);
+    const z = K.flatRoof(b, '#ffffff', '#c9cde0');
+    K.box(-0.14, -0.04, -0.16, -0.06, z, z + 2.6, '#ff4d5e'); K.box(-0.04, 0.06, -0.16, -0.06, z, z + 2.6, '#3fb6ff');
+    K.box(0.16, 0.18, -0.32, -0.3, z, z + 20, '#9aa0bd'); K.box(0.12, 0.22, -0.32, -0.3, z + 16, z + 17, '#9aa0bd');
+    K.box(0.33, 0.37, 0.28, 0.32, 1, 13, '#3b3f63'); K.box(0.32, 0.38, 0.27, 0.33, 13, 17, '#7fd3ff', '#bfe9ff'); // the blue lamp
+    K.box(0.34, 0.45, -0.45, 0.16, 1, 4, C.hedge);
+    return { K, desc: 'police station · white with a chequered blue band, a light bar and an aerial on the roof, a blue lamp out front' };
+  },
+  hospital({ r, pick, spec }) {
+    const K = kit(2, 2, spec.turn, 140), glass = pick(['#6fa8ff', '#5bb6e8', '#7f9cff']), red = '#ff4d5e';
+    K.pad(spec.drop, C.lawn);
+    K.rect(-0.82, -0.2, 0.05, 0.965, 1.02, C.paving);                       // the drop-off, open to the front
+    K.park(0.04, 0.9, 0.34, 0.86, { out: 'v', at: 0.5, w: 0.28, bays: 6, row: 1 });
+    const m = K.box(-0.88, 0.25, -0.88, 0.05, 1, 50, '#f6f7ff');
+    for (let k = 0; k < 3; k++) { K.ribbon(m, 'v', 6 + k * 11, 11 + k * 11, glass, '#f6f7ff', 0.05, 0.12); K.ribbon(m, 'u', 6 + k * 11, 11 + k * 11, glass, '#f6f7ff', 0.05, 0.12); }
+    K.panel(m, 'v', -0.36, -0.26, 39, 49, red); K.panel(m, 'v', -0.42, -0.2, 42, 46, red);   // the red cross
+    K.panel(m, 'u', -0.46, -0.36, 39, 49, red); K.panel(m, 'u', -0.52, -0.3, 42, 46, red);
+    const z = K.flatRoof(m, '#ffffff', '#c9cde0');
+    disc(K, -0.32, -0.42, z + 0.05, 0.27, 0.27, tone('#5f6486', 1)); disc(K, -0.32, -0.42, z + 0.06, 0.22, 0.22, tone('#ffd23f', 1)); disc(K, -0.32, -0.42, z + 0.07, 0.2, 0.2, tone('#5f6486', 1));
+    for (const [a, b, c, d] of [[-0.42, -0.38, -0.52, -0.32], [-0.26, -0.22, -0.52, -0.32], [-0.38, -0.26, -0.44, -0.4]]) K.rect(a, b, c, d, z + 0.08, C.white);  // the H
+    const w = K.box(0.25, 0.85, -0.78, 0.02, 1, 19, '#eef2ff');
+    K.ribbon(w, 'u', 6, 13, glass, '#eef2ff', 0.05, 0.12); K.ribbon(w, 'v', 6, 13, glass, '#eef2ff', 0.05, 0.12);
+    const wz = K.flatRoof(w, '#ffffff', '#c9cde0'); K.box(0.4, 0.6, -0.6, -0.4, wz, wz + 5, '#c9cde0'); K.box(0.65, 0.75, -0.3, -0.2, wz, wz + 4, '#c9cde0');
+    K.panel(m, 'v', -0.66, -0.36, 1, 11, '#bfe9ff'); K.panel(m, 'v', -0.52, -0.5, 1, 11, '#f6f7ff'); // glass doors
+    for (const u of [-0.78, -0.24]) K.box(u - 0.015, u + 0.015, 0.36, 0.39, 1, 13, '#e9ebf6');
+    K.box(-0.82, -0.2, 0.05, 0.4, 13, 15.5, red, '#ffffff');                 // the canopy over the doors
+    K.tree(-0.06, 0.6, 1, 0.7, pick(LEAVES));
+    return { K, desc: 'hospital · white block with glass bands and a red cross, a helipad on the roof, a lower wing, a covered drop-off and an empty car park' };
+  },
+  fire({ r, pick, spec }) {
+    const K = kit(2, 1, spec.turn, 110), wall = pick(['#d9533f', '#c94a3a', '#e0644c']), door = '#f2f2f8';
+    K.pad(spec.drop, C.lawn);
+    K.rect(-0.88, 0.38, 0.12, 0.465, 1.02, C.concrete);                     // the apron, out to the front
+    for (const u of [-0.68, -0.25, 0.18]) K.rect(u - 0.006, u + 0.006, 0.18, 0.44, 1.03, C.yellow);
+    const b = K.box(-0.9, 0.4, -0.4, 0.12, 1, 28, wall);
+    for (const u of [-0.68, -0.25, 0.18]) {
+      K.panel(b, 'v', u - 0.19, u + 0.19, 1, 17.5, '#ffffff'); K.panel(b, 'v', u - 0.17, u + 0.17, 1, 16.5, door);
+      for (let zz = 3; zz < 16; zz += 2.6) K.panel(b, 'v', u - 0.17, u + 0.17, zz, zz + 0.5, '#c9cde0', 1, 0.004);
+      K.panel(b, 'v', u - 0.13, u + 0.13, 11, 13.5, '#6f8fd8', 1, 0.005);
+    }
+    K.panel(b, 'v', -0.9, 0.4, 19, 20, '#ffffff'); K.wins(b, 'v', 6, 23.5, 0.045, 2.4, { margin: 0.04 }); K.wins(b, 'u', 2, 23.5, 0.05, 2.4); K.win(b, 'u', -0.14, 9, 0.05, 3);
+    const z = K.flatRoof(b, '#f6f7ff', '#a9acc9');
+    K.cyl(-0.2, -0.15, 0.04, z, z + 4, '#ff4d5e', '#ffb3bb', 12);
+    const t = K.box(0.46, 0.82, -0.4, -0.05, 1, 50, wall);                   // the hose tower
+    for (const zz of [12, 22, 32, 42]) K.win(t, 'v', 0.64, zz, 0.04, 3); K.win(t, 'u', -0.22, 42, 0.04, 3);
+    K.roof(t, 7, true, '#3b3f63', wall);
+    K.cyl(0.62, 0.3, 0.028, 1, 6, '#ff4d5e', '#ff4d5e', 10, 2);              // a hydrant
+    K.tree(0.75, 0.25, 1, 0.75, pick(LEAVES));
+    return { K, desc: 'fire station · red brick, three white engine doors onto an apron that opens to the front, a hose tower, a siren and a hydrant' };
+  },
+  park({ r, pick, spec }) {
+    const K = kit(1, 1, spec.turn, 60), cols = [['#ff5d73', '#ffd23f', '#ffffff'], ['#7a5cff', '#ff8fb3', '#ffffff'], ['#ff8a3d', '#ffd23f', '#ff5d73']][Math.floor(r() * 3)];
+    K.pad(spec.drop, C.lawnRich);
+    K.rect(-0.465, 0.465, -0.07, 0.07, 1.02, C.paving); K.rect(-0.07, 0.07, -0.465, 0.465, 1.02, C.paving); // paths in from every side
+    const mid = r() < 0.6 ? 'fountain' : 'statue';
+    disc(K, 0, 0, 1.025, 0.2, 0.2, tone(C.paving, 1));
+    const spots = [[-0.27, -0.27], [0.27, -0.27], [-0.27, 0.27], [0.27, 0.27]], items = [];
+    spots.forEach(([u, v], i) => {
+      const what = i === 0 ? 'tree' : pick(['tree', 'flowers', 'bench', 'tree']);
+      if (what === 'tree') items.push([u, v, () => K.tree(u, v, 1, 0.65 + r() * 0.2, pick(LEAVES))]);
+      else if (what === 'flowers') items.push([u, v, () => flowers(K, r, u, v, 0.12, 0.12, cols)]);
+      else items.push([u, v, () => { bench(K, u, v + 0.1, false); lamp(K, u + 0.12, v - 0.08); }]);
+    });
+    items.push([0, 0, () => {
+      if (mid === 'fountain') { K.cyl(0, 0, 0.15, 1, 3.5, '#c9cde0', '#57cdf7', 20); K.cyl(0, 0, 0.035, 3.5, 7, '#bfe9ff', '#e9fbff', 10); K.cyl(0, 0, 0.012, 7, 11, '#e9fbff', '#ffffff', 8); }
+      else { K.box(-0.06, 0.06, -0.06, 0.06, 1, 6, C.stone, '#c9cde0'); K.cyl(0, 0, 0.03, 6, 16, '#d8b56a', '#e9cd85', 10, 3); }
+    }]);
+    scatter(items);
+    return { K, desc: `small park · paths in from every side, a ${mid}, trees, ${spots.length - 1} spots of flowers, benches or trees` };
+  },
+  bigpark({ r, pick, spec }) {
+    const K = kit(2, 2, spec.turn, 80), roofCol = pick(['#e85d5d', '#3e6fd8', '#2fa39b', '#8d5bd6']), cols = ['#ff5d73', '#ffd23f', '#ffffff', '#7a5cff'];
+    K.pad(spec.drop, C.lawnRich);
+    K.rect(-0.5, -0.3, -0.4, 0.965, 1.02, C.paving); K.rect(-0.4, 0.965, -0.5, -0.3, 1.02, C.paving); // paths in from the front sides
+    disc(K, -0.4, -0.4, 1.025, 0.3, 0.3, tone(C.paving, 1));
+    const pond = Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * Math.PI * 2, k = 1 + (r() - 0.5) * 0.22; return [0.38 + Math.cos(a) * 0.42 * k, 0.4 + Math.sin(a) * 0.36 * k]; });
+    K.poly(pond.map(([u, v]) => [0.38 + (u - 0.38) * 1.12, 0.4 + (v - 0.4) * 1.14, 1.02]), tone('#e6d6a8', 1));
+    K.poly(pond.map(([u, v]) => [u, v, 1.03]), tone('#3fa8e8', 1));
+    K.poly(pond.map(([u, v]) => [0.33 + (u - 0.38) * 0.6, 0.35 + (v - 0.4) * 0.5, 1.04]), tone('#6fd0ff', 1));
+    const play = r() < 0.5, items = [];
+    if (play) {
+      K.rect(0.3, 0.88, -0.88, -0.4, 1.03, '#f1dca4');
+      items.push([0.45, -0.65, (u, v) => { for (const uu of [u - 0.12, u + 0.12]) for (const vv of [v - 0.08, v + 0.08]) K.box(uu - 0.01, uu + 0.01, vv - 0.01, vv + 0.01, 1, 14, '#ff8a3d'); K.box(u - 0.13, u + 0.13, v - 0.01, v + 0.01, 13, 15, '#ff8a3d'); for (const uu of [u - 0.06, u + 0.06]) { K.box(uu - 0.004, uu + 0.004, v - 0.004, v + 0.004, 5, 13, '#3b3f63'); K.box(uu - 0.03, uu + 0.03, v - 0.02, v + 0.02, 4, 5, '#3fb6ff'); } }]);
+      items.push([0.74, -0.55, (u, v) => { K.box(u - 0.05, u + 0.05, v - 0.05, v + 0.05, 1, 10, '#ffd23f'); K.poly([[u + 0.05, v - 0.04, 10], [u + 0.05, v + 0.04, 10], [u + 0.05, v + 0.32, 1], [u + 0.05, v + 0.22, 1]], tone('#ff5d73', 1)); }]);
+    } else {
+      flowers(K, r, 0.58, -0.62, 0.24, 0.18, cols);
+      items.push([0.25, -0.75, (u, v) => bench(K, u, v, true)], [0.9, -0.62, (u, v) => lamp(K, u, v)]);
+    }
+    items.push([-0.4, -0.4, (u, v) => { // the bandstand
+      K.cyl(u, v, 0.2, 1, 3, '#f6f7ff', '#e6e8f5', 16);
+      for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2 + 0.3, pu = u + Math.cos(a) * 0.16, pv = v + Math.sin(a) * 0.16; K.box(pu - 0.008, pu + 0.008, pv - 0.008, pv + 0.008, 3, 14, '#ffffff'); }
+      K.cyl(u, v, 0.23, 14, 15.5, '#ffffff', '#ffffff', 16, 0); K.cyl(u, v, 0.23, 15.5, 15.6, roofCol, roofCol, 16, 8);
+    }]);
+    const trees = [[-0.85, -0.85], [-0.85, 0.1], [-0.82, 0.55], [-0.6, 0.85], [0.1, -0.85], [0.82, 0.88], [0.05, 0.85], [-0.15, 0.3]];
+    for (const [u, v] of trees) if (r() < 0.85) items.push([u + (r() - 0.5) * 0.08, v + (r() - 0.5) * 0.08, (a, b) => (r() < 0.25 ? K.cypress(a, b, 1, 0.8) : K.tree(a, b, 1, 0.7 + r() * 0.3, pick(LEAVES)))]);
+    items.push([-0.18, 0.0, (u, v) => bench(K, u, v, true)], [0.02, -0.2, (u, v) => lamp(K, u, v)], [-0.62, 0.4, (u, v) => lamp(K, u, v)]);
+    items.push([0.28, 0.3, (u, v) => { const [x, y] = K.xy([u, v, 1.5]); K.ctx.fillStyle = '#ffffff'; K.ctx.beginPath(); K.ctx.ellipse(x, y, 4, 2.4, 0, 0, 7); K.ctx.fill(); K.ctx.beginPath(); K.ctx.arc(x - 3, y - 2.5, 1.8, 0, 7); K.ctx.fill(); K.ctx.fillStyle = '#ffb238'; K.ctx.fillRect(x - 5.8, y - 2.8, 1.6, 1); }]); // a duck
+    scatter(items);
+    return { K, desc: `park · a pond with a duck, a bandstand, paths in from two sides, ${play ? 'a playground with swings and a slide' : 'a flower garden'}, trees, benches and lamps` };
+  },
+  fountain({ r, pick, spec }) {
+    const K = kit(1, 1, spec.turn, 70), stone = pick(['#d9dcec', '#e8d9cc', '#cfe0ea']);
+    K.pad(spec.drop, C.paving);
+    disc(K, 0, 0, 1.02, 0.46, 0.46, tone('#b9bdd3', 1)); // a round plaza
+    disc(K, 0, 0, 1.03, 0.36, 0.36, tone(stone, 1));
+    K.cyl(0, 0, 0.27, 1, 4, stone, '#f3f4fb', 22); // the basin wall
+    disc(K, 0, 0, 4.1, 0.235, 0.235, tone('#4fb8f0', 1));
+    K.cyl(0, 0, 0.1, 4, 8, stone, '#f3f4fb', 14); K.cyl(0, 0, 0.17, 8, 9.5, stone, '#f3f4fb', 16); // a tiered column and bowl
+    disc(K, 0, 0, 9.6, 0.145, 0.145, tone('#6fd0ff', 1));
+    K.cyl(0, 0, 0.035, 9.5, 17, '#bfe9ff', '#e9fbff', 10); K.cyl(0, 0, 0.012, 17, 22, '#e9fbff', '#ffffff', 8); // the jet
+    const items = [];
+    for (const [u, v] of [[-0.7, -0.7], [0.7, -0.7], [-0.7, 0.7], [0.7, 0.7]]) items.push([u, v, () => (r() < 0.5 ? K.tree(u, v, 1, 0.6 + r() * 0.2, pick(LEAVES)) : lamp(K, u, v))]);
+    items.push([0, -0.68, () => bench(K, 0, -0.68, false)], [0, 0.68, () => bench(K, 0, 0.68, false)]);
+    scatter(items);
+    return { K, desc: 'fountain · a round paved plaza around a stone basin, a tiered bowl and a jet of water, with benches, lamps and trees at the corners' };
+  },
+  powerstation({ r, pick, spec }) {
+    const K = kit(2, 2, spec.turn, 130), wall = pick(['#d9dcec', '#e8d9cc', '#cfe0ea']), band = pick(['#ff4d5e', '#ff8a3d']);
+    K.pad(spec.drop, C.concrete);
+    K.rect(-0.2, 0.9, 0.2, 0.965, 1.02, C.paving);                          // the yard, open to the front
+    const h = K.box(-0.9, -0.05, -0.9, -0.12, 1, 30, wall);                  // the turbine hall
+    K.wins(h, 'v', 4, 18, 0.06, 4); K.wins(h, 'u', 3, 18, 0.06, 4); K.panel(h, 'v', -0.5, -0.3, 1, 14, '#5f6786');
+    const z = K.flatRoof(h, '#9aa0bd', '#7b81a0');
+    for (const [u, v] of [[-0.62, -0.62], [-0.3, -0.5]]) {                   // two striped chimneys on the roof
+      K.cyl(u, v, 0.075, z, z + 16, '#f6f7ff', '#e3e6f5', 14); K.cyl(u, v, 0.078, z + 16, z + 24, band, null, 14); K.cyl(u, v, 0.072, z + 24, z + 32, '#f6f7ff', '#e3e6f5', 14); K.cyl(u, v, 0.075, z + 32, z + 38, band, '#3b3f63', 14);
+    }
+    const t = [0.5, -0.5];                                                   // the cooling tower, waisted
+    K.cyl(t[0], t[1], 0.33, 1, 22, '#eceefa', '#d6daec', 22, 4); K.cyl(t[0], t[1], 0.27, 22, 42, '#eceefa', '#d6daec', 22, 4); K.cyl(t[0], t[1], 0.31, 42, 58, '#eceefa', '#3b3f63', 22, 4);
+    K.cyl(t[0], t[1], 0.24, 58, 58.6, '#5f6786', '#5f6786', 22);
+    for (const [dx, dy, rr] of [[0, 0, 7], [6, -7, 5.5], [-4, -13, 4.5]]) { const [x, y] = K.xy([t[0], t[1], 62]); K.ctx.fillStyle = 'rgba(246,247,255,.85)'; K.ctx.beginPath(); K.ctx.arc(x + dx, y + dy, rr, 0, 7); K.ctx.fill(); }
+    const cp = K.xy([-0.5, 0.45, 1]); K.ctx.fillStyle = '#3b3f63'; K.ctx.beginPath(); K.ctx.ellipse(cp[0], cp[1] - 4, 22, 11, 0, Math.PI, 0); K.ctx.fill();   // a heap of coal
+    K.box(0.15, 0.4, 0.45, 0.7, 1, 7, '#9aa0bd');                            // the transformer yard
+    K.box(0.5, 0.52, 0.5, 0.52, 1, 30, '#b4bbd4'); K.box(0.6, 0.62, 0.7, 0.72, 1, 30, '#b4bbd4'); K.box(0.46, 0.66, 0.58, 0.64, 26, 28, '#b4bbd4');
+    K.box(0.9, 0.93, -0.45, 0.9, 1, 5, C.metal);
+    return { K, desc: 'power station · a turbine hall with two striped chimneys, a steaming cooling tower, a coal heap and a transformer yard with a pylon' };
+  },
+  solar({ r, pick, spec }) {
+    const K = kit(2, 2, spec.turn, 60), cell = pick(['#2b5fd1', '#2748a8', '#3569c9']);
+    K.pad(spec.drop, C.lawnDry);
+    for (const v0 of [-0.8, -0.4, 0.0]) {                                    // rows of tilted panels, high edge at the back
+      for (let u = -0.84; u < 0.7; u += 0.4) {
+        K.box(u + 0.17, u + 0.19, v0 + 0.05, v0 + 0.07, 1, 4, '#9aa0bd'); K.box(u + 0.17, u + 0.19, v0 + 0.27, v0 + 0.29, 1, 8, '#9aa0bd');
+        K.poly([[u, v0, 11], [u + 0.36, v0, 11], [u + 0.36, v0 + 0.34, 5], [u, v0 + 0.34, 5]], '#e9ebf6');
+        K.poly([[u + 0.015, v0 + 0.02, 10.4], [u + 0.345, v0 + 0.02, 10.4], [u + 0.345, v0 + 0.32, 5.4], [u + 0.015, v0 + 0.32, 5.4]], tone(cell, 1));
+        K.poly([[u + 0.18, v0 + 0.02, 10.4], [u + 0.19, v0 + 0.02, 10.4], [u + 0.19, v0 + 0.32, 5.4], [u + 0.18, v0 + 0.32, 5.4]], '#e9ebf6');
+      }
+    }
+    K.rect(-0.2, 0.9, 0.62, 0.965, 1.02, C.paving);
+    const hut = K.box(0.55, 0.85, 0.42, 0.75, 1, 12, '#eef2ff'); K.flatRoof(hut, '#c9cde0', '#9aa0bd'); K.panel(hut, 'v', 0.62, 0.78, 1, 8, '#5f6786');
+    K.box(0.9, 0.93, -0.9, 0.9, 1, 5, C.metal); K.box(-0.93, -0.9, -0.9, 0.9, 1, 5, C.metal);
+    return { K, desc: 'solar farm · three rows of tilted blue panels on posts, an inverter hut and a fence, open at the front' };
+  },
+  pump({ r, pick, spec }) {
+    const K = kit(1, 1, spec.turn, 70), roofCol = pick(['#3e6fd8', '#2fa39b', '#2c4f9e']), pipe = '#3fb6ff', dark = '#2b5fa8';
+    K.pad(spec.drop, C.concrete);
+    K.rect(-0.3, -0.14, 0.0, 0.465, 1.02, C.paving);
+    const b = K.box(-0.42, 0.04, -0.42, 0.0, 1, 15, '#e3ecff');
+    K.panel(b, 'v', -0.3, -0.14, 1, 10, '#ffffff'); K.panel(b, 'v', -0.28, -0.16, 1, 9.2, roofCol); K.win(b, 'u', -0.2, 8, 0.07, 2.6);
+    K.roof(b, 6, false, roofCol, '#e3ecff');
+    K.cyl(0.26, -0.24, 0.13, 1, 22, '#f6f7ff', '#e3ecff', 18, 3); K.cyl(0.26, -0.24, 0.132, 14, 17, pipe, null, 18);   // the tank
+    K.box(0.23, 0.29, -0.11, 0.2, 3, 6.5, pipe);                            // tank to pump
+    K.box(-0.12, 0.2, 0.17, 0.23, 3, 6.5, pipe);                            // pump to the main
+    K.box(-0.16, -0.08, 0.16, 0.24, 1, 6.5, dark); K.box(-0.18, -0.06, 0.14, 0.26, 1, 2, dark);
+    const [x, y] = K.xy([-0.12, 0.2, 9]); K.ctx.strokeStyle = '#ff5d73'; K.ctx.lineWidth = 2.2; K.box(-0.125, -0.115, 0.195, 0.205, 6.5, 9, '#5f6786'); K.ctx.beginPath(); K.ctx.ellipse(x, y, 6, 3, 0, 0, 7); K.ctx.stroke();
+    K.cyl(0.26, 0.2, 0.09, 1, 9, pipe, '#8fdcff', 14); K.box(0.2, 0.32, 0.14, 0.26, 9, 11, '#5f6786');        // the pump
+    K.box(0.43, 0.45, -0.45, 0.45, 1, 6, C.metal); K.box(0.05, 0.45, 0.43, 0.45, 1, 6, C.metal); // fence, gate open at the front
+    return { K, desc: 'water pump · a pump house, a tank, the pump and a valve on the pipe down to the main, behind a fence open at the front' };
+  },
+  watertower({ r, pick, spec }) {
+    const K = kit(1, 1, spec.turn, 120), tank = pick(['#7fc8ff', '#f6f7ff', '#ff9b9b', '#9be3c2']), leg = '#9aa0bd', top = 40;
+    K.pad(spec.drop, C.lawn);
+    const legs = [[-0.17, -0.17], [0.17, -0.17], [-0.17, 0.17], [0.17, 0.17]], L = (u, v) => K.box(u - 0.016, u + 0.016, v - 0.016, v + 0.016, 1, top + 2, leg);
+    L(...legs[0]);
+    for (const z of [14, 28]) { K.box(-0.17, 0.17, -0.18, -0.16, z, z + 1.4, leg); K.box(-0.18, -0.16, -0.17, 0.17, z, z + 1.4, leg); }
+    L(...legs[1]); L(...legs[2]);
+    K.cyl(0, 0, 0.035, 1, top, '#c9cde0', '#c9cde0', 10);
+    L(...legs[3]);
+    for (const z of [14, 28]) { K.box(-0.17, 0.17, 0.16, 0.18, z, z + 1.4, leg); K.box(0.16, 0.18, -0.17, 0.17, z, z + 1.4, leg); }
+    for (let z = 4; z < top; z += 3.5) K.box(0.185, 0.2, 0.13, 0.21, z, z + 0.7, '#5f6786');   // a ladder
+    K.box(-0.28, 0.28, -0.28, 0.28, top, top + 0.9, '#5f6786');
+    K.cyl(0, 0, 0.27, top + 0.9, top + 22, tank, tone(tank, 1), 20, 9); K.cyl(0, 0, 0.272, top + 13, top + 16, '#ffffff', null, 20);
+    K.box(0.3, 0.46, -0.45, -0.4, 1, 4, C.hedge); K.box(-0.45, -0.3, 0.3, 0.46, 1, 4, C.hedge);
+    return { K, desc: 'water tower · a round tank with a white band on four braced legs, a ladder and the riser pipe' };
+  },
+};
+//# sourceURL=slop-town/src/civic.js
+// Colours mirror the CSS variables in style.css.
+export const COLORS = { bg: 0x151837, r: 0x46d39a, c: 0x3fb6ff, i: 0xff8a3d, bad: 0xff4d5e };
+export const ZONES = ['r', 'c', 'i']; // residential, commercial, industrial. Nothing else, for now.
+// 72x72 map, all of it can be zoned.
+export const MAP = { n: 72, lo: 0, hi: 72 };
+export const TW = 64, TH = 32; // iso tile width/height
+export const LH = 10, MAXL = 6; // elevation: pixels per height level, and the highest level
+//# sourceURL=slop-town/src/config.js
+// Data files that sit beside the modules (economy.json and the like). A built copy carries them inside its packs
+// (boot.js cuts them out and lists them in __slopPack); from the source tree each is fetched by its own address.
+export const loadJSON = (name) => fetch(globalThis.__slopPack?.files?.[name] ?? new URL('./' + name, import.meta.url))
+  .then((r) => { if (!r.ok) throw new Error(`${r.status} for ${name}`); return r.json(); });
+//# sourceURL=slop-town/src/data.js
+{
+  "$about": "Slop Town's economy, as numbers to tune: the game reads every price, upkeep, building stat and coefficient from this file. Money is in Slop Coins. Every flow (taxes, upkeep) is per game year and is paid a little at a time. Demand runs from -1 to 1 (the bars show it as -100 to 100). Cover, pollution, crime and land value are per tile: cover 0 to 1, the rest 0 to 100.",
+  "version": 2,
+  "time": {
+    "week_seconds_at_play": 60,
+    "weeks_per_year": 40,
+    "weeks_per_month": 4,
+    "ticks_per_week": 4,
+    "$note": "The town moves on ticks_per_week times a week; every weekly chance below is shared out over those ticks. Money is banked once a month (weeks_per_month, so ten a year): taxes in and upkeep out through the month, settled when it ends."
+  },
+  "trends": {"keep_months": 360, "$note": "Each month the town's numbers are written down for the graphs (see sample() in the sim): the latest keep_months months are kept, thirty-six years."},
+  "start": {
+    "coins": {"easy": 30000, "normal": 15000, "hard": 8000},
+    "debt": {"build_below": 0, "interest_per_year": 0.1, "bankrupt_after_weeks_below": 20, "bankrupt_at": -10000, "$note": "Below 0 nothing can be built or zoned, upkeep goes on and interest is charged. Below bankrupt_at for that many weeks in a row, the town is lost."}
+  },
+  "zoning": {
+    "$note": "A permit per zoned tile, paid when it is painted. Demolish clears a tile back to bare land.",
+    "permit_per_tile": {"r": 5, "c": 8, "i": 10},
+    "slope_extra_per_level": 2,
+    "max_rectangle_tiles": 400,
+    "road_reach_tiles": 3,
+    "$road_reach": "a lot grows only if one of its tiles is within this many steps (over land) of a road"
+  },
+  "lot_mix": {
+    "$note": "Share of zoned tiles that end up in each lot size on flat rectangles of 24 to 240 tiles. For reference only: the game packs real lots.",
+    "1x1": 0.13,
+    "1x2": 0.18,
+    "2x2": 0.55,
+    "3x3": 0.14
+  },
+  "wealth": {"low": 0.7, "medium": 1.0, "high": 2.0, "$note": "How much each resident or job pays, against the per_capita rate."},
+  "buildings": {
+    "$note": "pop: residents (r) or jobs (c, i). power and water: units used. needs: what must reach the lot for it to grow; any lot also needs a road within road_reach_tiles. pollution: points spread around it (see land_value).",
+    "home": {"zone": "r", "size": "1x1", "tiles": 1, "wealth": "low", "pop": 4, "power": 1, "water": 2, "needs": ["power"], "build_weeks": 2},
+    "duplex": {"zone": "r", "size": "1x2", "tiles": 2, "wealth": "low", "pop": 10, "power": 2, "water": 4, "needs": ["power"], "build_weeks": 3},
+    "flats": {"zone": "r", "size": "2x2", "tiles": 4, "wealth": "low", "pop": 40, "power": 5, "water": 9, "needs": ["power", "water"], "build_weeks": 4, "value": "low"},
+    "family": {"zone": "r", "size": "2x2", "tiles": 4, "wealth": "medium", "pop": 28, "power": 4, "water": 8, "needs": ["power", "water"], "build_weeks": 4, "value": "medium"},
+    "villa": {"zone": "r", "size": "2x2", "tiles": 4, "wealth": "high", "pop": 16, "power": 5, "water": 10, "needs": ["power", "water", "school"], "build_weeks": 5, "value": "high"},
+    "tower": {"zone": "r", "size": "3x3", "tiles": 9, "wealth": "medium", "pop": 200, "power": 18, "water": 30, "needs": ["power", "water", "school", "hospital"], "build_weeks": 8, "min_land_value": 55},
+    "shop": {"zone": "c", "size": "1x1", "tiles": 1, "wealth": "low", "pop": 3, "power": 2, "water": 1, "needs": ["power"], "build_weeks": 2},
+    "shoprow": {"zone": "c", "size": "1x2", "tiles": 2, "wealth": "low", "pop": 6, "power": 4, "water": 2, "needs": ["power"], "build_weeks": 3},
+    "gas": {"zone": "c", "size": "2x2", "tiles": 4, "wealth": "low", "pop": 12, "power": 4, "water": 2, "needs": ["power"], "build_weeks": 3, "value": "low", "pollution": 4, "share": 0.3},
+    "office": {"zone": "c", "size": "2x2", "tiles": 4, "wealth": "medium", "pop": 28, "power": 9, "water": 4, "needs": ["power", "water"], "build_weeks": 5, "value": "medium"},
+    "glass": {"zone": "c", "size": "2x2", "tiles": 4, "wealth": "high", "pop": 40, "power": 12, "water": 5, "needs": ["power", "water", "school"], "build_weeks": 6, "value": "high"},
+    "skyscraper": {"zone": "c", "size": "3x3", "tiles": 9, "wealth": "high", "pop": 160, "power": 36, "water": 14, "needs": ["power", "water", "school", "police"], "build_weeks": 10, "min_land_value": 60},
+    "workshop": {"zone": "i", "size": "1x1", "tiles": 1, "wealth": "low", "pop": 4, "power": 3, "water": 2, "needs": ["power"], "build_weeks": 2, "pollution": 3},
+    "warehouse": {"zone": "i", "size": "1x2", "tiles": 2, "wealth": "low", "pop": 6, "power": 4, "water": 2, "needs": ["power"], "build_weeks": 3, "pollution": 2},
+    "oldworks": {"zone": "i", "size": "2x2", "tiles": 4, "wealth": "low", "pop": 22, "power": 12, "water": 8, "needs": ["power"], "build_weeks": 4, "value": "low", "pollution": 14},
+    "factory": {"zone": "i", "size": "2x2", "tiles": 4, "wealth": "medium", "pop": 30, "power": 14, "water": 10, "needs": ["power", "water"], "build_weeks": 5, "value": "medium", "pollution": 10},
+    "cleantech": {"zone": "i", "size": "2x2", "tiles": 4, "wealth": "high", "pop": 26, "power": 12, "water": 8, "needs": ["power", "water", "school"], "build_weeks": 6, "value": "high", "pollution": 2},
+    "plant": {"zone": "i", "size": "3x3", "tiles": 9, "wealth": "medium", "pop": 150, "power": 40, "water": 30, "needs": ["power", "water", "fire"], "build_weeks": 9, "pollution": 30}
+  },
+  "growth": {
+    "$note": "Each week an empty lot with a road and power in reach may start building: chance = per_week * demand * (0.5 + land_value / 100). Nothing starts while its zone's demand is at or below 0. A lot whose building cannot be built here (no water, no school, land too cheap for a tower) is cut into smaller lots. When demand is above upgrade_min_demand, small buildings may be replaced by one bigger one and a 2x2 on dearer land rebuilt as the better building.",
+    "per_week": 0.25,
+    "upgrade_per_week": 0.02,
+    "upgrade_min_demand": 0.15,
+    "occupancy_fill_weeks": 6,
+    "$occupancy": "A new building fills up over occupancy_fill_weeks, so taxes and jobs ramp in rather than jump.",
+    "occupancy_start": 0.2,
+    "rubble_factor": 0.5
+  },
+  "decay": {
+    "$note": "Each week every building adds up its stress; chance to be abandoned = base_per_week + stress * per_stress. An abandoned building pays nothing, holds no one, drags its neighbours' land value down and breeds crime.",
+    "base_per_week": 0.0005,
+    "per_stress": 0.025,
+    "stress": {"no_road": 1.0, "no_power_after_weeks": {"weeks": 4, "stress": 0.6}, "no_water_after_weeks": {"weeks": 6, "stress": 0.4, "$applies": "buildings that need water"}, "lost_a_need": 0.3, "negative_demand": {"per_point_below": -0.2, "stress_per_point": 1.0, "$note": "stress = (threshold - demand) * 1.0 when demand < -0.2"}, "tax_above": {"rate": 14, "stress_per_point": 0.06}, "pollution_on_homes_above": {"level": 30, "stress": 0.3}, "crime_above": {"level": 40, "stress": 0.25}, "no_jobs": {"unemployment_above": 0.15, "stress": 0.3, "$applies": "residential", "min_people": 120}, "no_workers": {"vacancy_above": 0.4, "stress": 0.3, "$applies": "commercial and industrial"}},
+    "abandoned": {"land_value_hit": -8, "radius": 2, "crime": 6, "recover_per_week": 0.04, "recover_min_demand": 0.05, "rubble_after_weeks": 80, "$note": "Recovering is free to the player: once nothing stresses it and demand is up, the building is done up and moved into. After rubble_after_weeks it falls down; rubble is built over at half the usual rate, or can be cleared."}
+  },
+  "demand": {
+    "$note": "Recomputed every week, then eased toward over ease_half_life_weeks so the bars (and growth) never jump. jobs = c jobs + i jobs. workers = residents * participation.",
+    "participation": 0.42,
+    "ease_half_life_weeks": 4,
+    "r": {"base": 0.35, "base_fades_by_residents": 400, "floor": 0.08, "jobs_weight": 1.2, "$formula": "max(floor, base * fade) + jobs_weight * (jobs - workers) / max(workers, 40) + tax + services + parks + pollution and crime where people live", "pollution_per_point": -0.004, "crime_per_point": -0.004},
+    "c": {"per_resident": 0.2, "crime_per_point": -0.003, "$formula": "(per_resident * residents - c_jobs) / max(per_resident * residents, 10) + tax + crime"},
+    "i": {"per_resident": 0.25, "export_jobs": 40, "export_growth_per_year": 30, "$formula": "(per_resident * residents + export - i_jobs) / max(per_resident * residents + export, 20) + tax, where export = export_jobs + export_growth_per_year * years. Export is the outside world buying: it lets factories start before anyone lives here, and keeps a finished town growing slowly"},
+    "services": {"per_covered_share": 0.15, "$note": "r demand + per_covered_share * how well the average home is covered by school, police, fire and hospital"},
+    "parks": {"per_park_per_100_residents": 0.02, "max": 0.1}
+  },
+  "tax": {
+    "$note": "One rate per zone, set by the player. Revenue a year = sum over buildings of people * per_capita[zone] * wealth * rate / 100 * how full it is. A rate away from neutral moves that zone's demand; above the decay threshold it also stresses every building of the zone, the rich most.",
+    "rate": {"min": 0, "max": 20, "default": 9, "step": 1, "neutral": 9},
+    "per_capita": {"r": 50, "c": 60, "i": 50},
+    "demand_per_point": -0.014,
+    "zone_sensitivity": {"r": 1.0, "c": 1.2, "i": 0.9},
+    "wealth_sensitivity": {"low": 0.7, "medium": 1.0, "high": 1.4}
+  },
+  "networks": {
+    "$note": "Paid per tile when built; upkeep per tile per year. Removing a piece costs remove and refunds nothing.",
+    "road": {"build": 10, "slope_extra_per_level": 5, "upkeep": 1.0, "remove": 2, "where": "ground only, no bridges"},
+    "power": {"build": 4, "over_water": 20, "upkeep": 0.25, "remove": 1, "max_water_tiles": 2, "reach_tiles": 3, "refund_when_built_over": 1, "where": "ground, and water at most max_water_tiles wide; may cross a road but not run along one, may be laid over zoned land or zoned over, and costs nothing across a standing building (which carries the power itself); a line under a lot that is being built on is taken away and its cost refunded", "$reach": "power runs along lines tile to tile, hops up to reach_tiles between zoned land and civic buildings, and serves everything within reach_tiles of a live tile"},
+    "pipe": {"build": 6, "slope_extra_per_level": 2, "upkeep": 0.3, "remove": 1, "reach_tiles": 3, "where": "ground only (underground, so under roads and buildings too)", "$reach": "a pipe joined to a working pump or tower waters everything within reach_tiles"}
+  },
+  "utilities": {
+    "$note": "Each plant makes units; buildings use them (see buildings). All plants feed one pool. If the town wants more than they make, the shortfall is shared out: each building has the chance supply / demand of being served that week.",
+    "powerstation": {"size": [2, 2], "build": 3000, "upkeep": 400, "makes": "power", "units": 400, "pollution": 40, "pollution_radius": 8, "where": "ground"},
+    "solar": {"size": [2, 2], "build": 2500, "upkeep": 60, "makes": "power", "units": 140, "pollution": 0, "where": "ground"},
+    "pump": {"size": [1, 1], "build": 600, "upkeep": 120, "makes": "water", "units": 300, "where": "shore", "needs_power": true},
+    "watertower": {"size": [1, 1], "build": 400, "upkeep": 50, "makes": "water", "units": 100, "where": "ground"}
+  },
+  "services": {
+    "$note": "Each covers a disc of radius tiles: full strength at its door, half at the rim. It works only with a road in reach and power. A lot is covered when cover is at least cover_min. funding (50-120%) scales upkeep and strength: strength = funding ^ strength_exponent. A school or hospital with more residents than capacity covers proportionally less well.",
+    "school": {"size": [2, 2], "build": 1500, "upkeep": 300, "radius": 14, "land_value": 8, "capacity_residents": 1200, "effect": "unlocks villas, glass offices, clean-tech; +services demand"},
+    "police": {"size": [1, 1], "build": 1000, "upkeep": 220, "radius": 10, "land_value": 6, "crime_cut": 0.7, "effect": "cuts crime; unlocks skyscrapers"},
+    "fire": {"size": [2, 1], "build": 1000, "upkeep": 200, "radius": 10, "contain_radius": 17, "land_value": 4, "effect": "puts fires out; unlocks heavy plants", "$contain_radius": "The second, wider ring: an engine gets there too late to save the building, but in time to stop the fire going further (see fire)."},
+    "hospital": {"size": [2, 2], "build": 2500, "upkeep": 450, "radius": 16, "land_value": 6, "capacity_residents": 2000, "effect": "unlocks apartment towers"},
+    "cover_min": 0.25,
+    "funding": {"min": 0.5, "max": 1.2, "default": 1.0, "strength_exponent": 0.7}
+  },
+  "decor": {
+    "$note": "Lift land value around them, most at the park itself, fading to nothing at radius. Parks also draw residents (see demand).",
+    "park": {"size": [1, 1], "build": 120, "upkeep": 8, "radius": 3, "land_value": 10},
+    "bigpark": {"size": [2, 2], "build": 450, "upkeep": 25, "radius": 5, "land_value": 18},
+    "fountain": {"size": [1, 1], "build": 300, "upkeep": 15, "radius": 4, "land_value": 12}
+  },
+  "pollution": {
+    "$note": "Each polluting building spreads its points around it, thinning to nothing at the radius; points from several add up (to 100 at most).",
+    "building_radius": 4,
+    "big_extra_radius": 2
+  },
+  "crime": {
+    "$note": "Points spread around each building for the people in it, more around derelict ones; then scaled up by joblessness and down by schooling and police cover.",
+    "per_resident": 0.15,
+    "per_job": 0.08,
+    "radius": 4,
+    "unemployment_weight": 1.5,
+    "education_cut": 0.3
+  },
+  "fire": {
+    "$note": "Chance a week that a building catches fire. What happens next depends on the fire service. Inside a station's radius the fire is put out after put_out_weeks and the building is saved, with saved_occupancy of its people left. Inside its wider contain_radius the building burns down after burn_weeks but the fire goes no further. Beyond both it burns down, and each week it burns it may jump to each building on a lot touching its own (never across a road). The chance of being saved, or contained, is the cover there divided by full_at_cover (at most 1), so a station on full funding always manages it and an underfunded one sometimes fails toward the edge of its ring.",
+    "per_week": 0.0004,
+    "industry_factor": 3,
+    "put_out_weeks": 0.5,
+    "burn_weeks": 1,
+    "spread_per_week": 0.3,
+    "full_at_cover": 0.5,
+    "saved_occupancy": 0.5
+  },
+  "land_value": {
+    "$note": "0 to 100 per tile. Picks a 2x2 lot's building (low / medium / high), gates the 3x3 buildings and speeds growth.",
+    "base": 36,
+    "bands": {"low": [0, 40], "medium": [40, 65], "high": [65, 100]},
+    "waterfront": {"within_tiles": 2, "value": 15},
+    "height_per_level": 2,
+    "road_within_1": 4,
+    "parks_max": 25,
+    "industry_next_to_homes": {"radius": 3, "value": -10},
+    "pollution_per_point": -0.6,
+    "crime_per_point": -0.3,
+    "abandoned_max": -24,
+    "$services": "plus each service's land_value times its cover, and each park's (see services and decor)"
+  },
+  "bulldoze": {"building_per_tile": 6, "abandoned_per_tile": 3, "rubble_per_tile": 1, "civic": 20},
+  "targets": {
+    "$note": "What the reference town (a scripted player on a flat map) is checked against: the numbers are tuned until these pass.",
+    "never_below_zero_on_normal": true,
+    "first_net_positive_year": 2,
+    "residents_after_year_1": [250, 900],
+    "residents_after_year_5": [1200, 5000],
+    "payback_years": [1.5, 4],
+    "$payback": "years until the net income since the start covers what the first week cost (power, water, the first zones and their roads)",
+    "tax_15_vs_9_residents_after_5_years": [0.5, 0.9],
+    "abandoned_share_at_default_tax_max": 0.05,
+    "abandoned_share_at_20_tax_min": 0.15
+  }
+}
+// Fires, as they are seen. The town's rules (sim.js) say which buildings are burning and what will become of each;
+// this draws it: flames that take hold and lick up the building, smoke, a glow that lights the street, the walls
+// going dark with soot, and the fire engine. An engine leaves the station that answers, drives the roads to the
+// street nearest the fire with its red and blue lights going, plays water on the building until the fire is out (or
+// the building is lost), and drives home. Everything runs on the world's clock, so Pause stops it.
+import Phaser from 'phaser';
+import { toScreen, lift } from 'slop/iso.js';
+import { LH } from 'slop/config.js';
+import { ENGINE, ensureCar, folkFeet, CAR_ANIMS, CAR_FPS } from 'slop/folk.js';
+
+const K = (x, y) => `${x},${y}`, D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+const SPEED = 2.7, SIDE = 0.11, SCALE = 0.3;       // an engine: tiles a second, how far right of the middle of the road it keeps, its size
+const RED = 0xff3040, BLUE = 0x3f8cff, EMBER = 0xff8a30, SMOKE = 0x1c1922, STEAM = 0xeef4ff, WATER = 0xbfe6ff;
+const MAX_PUFFS = 140, NEAR = 4;                   // puffs of smoke at once; how far from a building or station its street may be (tiles)
+
+// two flames (a teardrop of red, orange and yellow, leaning a little each way)
+export function makeFireArt(scene) {
+  for (const [i, lean] of [[0, -5], [1, 6]]) {
+    if (scene.textures.exists('flame' + i)) continue;
+    const c = document.createElement('canvas'); c.width = 64; c.height = 96; const x = c.getContext('2d');
+    const tongue = (w, h, col, dx) => { x.fillStyle = col; x.beginPath(); x.moveTo(32 + dx, 92 - h); x.bezierCurveTo(32 + w * 0.9 + dx * 0.4, 92 - h * 0.45, 32 + w, 92 - h * 0.1, 32, 92); x.bezierCurveTo(32 - w, 92 - h * 0.1, 32 - w * 0.9 + dx * 0.4, 92 - h * 0.45, 32 + dx, 92 - h); x.fill(); };
+    x.shadowColor = '#ff5a1f'; x.shadowBlur = 6; tongue(24, 84, '#ff4a1c', lean);
+    x.shadowBlur = 0; tongue(17, 62, '#ff9a26', lean * 0.6); tongue(10, 40, '#ffe680', lean * 0.3);
+    scene.textures.addCanvas('flame' + i, c);
+  }
+}
+// how tall a building's picture really is, from its foot to its highest painted row (shown size), found once per texture
+const tops = new Map();
+function heightOf(img) {
+  const key = img.texture.key; if (tops.has(key)) return tops.get(key) * img.scaleY;
+  let h = 40;
+  try {
+    const src = img.texture.getSourceImage(), f = img.frame, w = f.width, foot = Math.round(f.height * img.originY), d = src.getContext('2d').getImageData(0, 0, w, foot).data;
+    let top = foot; scan: for (let y = 0; y < foot; y++) for (let x = 0; x < w; x += 2) if (d[(y * w + x) * 4 + 3] > 60) { top = y; break scan; }
+    h = foot - top;
+  } catch { /* a texture that can't be read: a guess will do */ }
+  tops.set(key, h); return h * img.scaleY;
+}
+
+export class Fires {
+  constructor(scene) {
+    this.sc = scene; this.fires = new Map(); this.trucks = []; this.puffs = []; this.spare = []; this.rand = Math.random;
+    this.water = scene.add.graphics().setDepth(5.45);
+  }
+  get size() { return this.fires.size; }
+  // the fires there should be: one for every burning lot (called after the buildings were synced)
+  sync(city, builds) {
+    this.city = city; this.builds = builds;
+    for (const L of city.lots.values()) {
+      if (!L.fire) continue;
+      let f = this.fires.get(L.key);
+      if (!f || f.done) { if (f) this.drop(f); f = this.light(L); this.fires.set(L.key, f); if (L.fire.by != null) this.send(L, f); }
+      f.fate = L.fire.fate;
+    }
+    for (const [key, f] of this.fires) {
+      const L = city.lots.get(key); if (f.done || L?.fire) continue;
+      f.done = true; f.saved = !!L && (L.state === 'built' || L.state === 'abandoned');
+      if (!f.saved) for (let i = 0; i < 10; i++) this.puff(f.x + (this.rand() - 0.5) * f.w, f.y - this.rand() * f.h * 0.5, { tint: SMOKE, s0: 0.4, s1: 1.3 + 0.3 * f.size, rise: 40 + this.rand() * 60, drift: 20 + this.rand() * 30, dur: 2.2 + this.rand(), a: 0.6 }); // it falls in
+    }
+  }
+  // a new fire on a lot: where its flames sit and what glows
+  light(L) {
+    const sc = this.sc, img = this.builds.get(L.key)?.img, p = toScreen(L.x + L.a / 2, L.y + L.b / 2); p.y -= L.hi * LH;
+    const size = Math.max(L.a, L.b), h = Math.max(18, img ? heightOf(img) - (L.a + L.b) * 8 : 30), depth = (img?.depth ?? 3.5 + p.y / 1e5) + 2e-6;
+    const f = { key: L.key, x: p.x, y: p.y, w: (L.a + L.b) * 22, h, size, k: 0, age: (L.fire.t || 0) * 60, done: false, saved: false, wet: false, flames: [], next: 0 };
+    for (let i = 0, n = 4 + L.a * L.b + Math.round(h / 28); i < n; i++) {
+      const u = (this.rand() - 0.5) * 0.7 * L.a, v = (this.rand() - 0.5) * 0.7 * L.b, up = i === 0 ? 0.98 : 0.12 + this.rand() * 0.86, q = toScreen(L.x + L.a / 2 + u, L.y + L.b / 2 + v);
+      const s = sc.add.image(q.x, q.y - L.hi * LH - up * h + 3, 'flame' + (i % 2)).setOrigin(0.5, 0.96).setDepth(depth + i * 1e-8).setVisible(false); s.setLighting?.(false);
+      f.flames.push({ s, sz: (0.2 + this.rand() * 0.16) * (0.85 + 0.2 * size) * (up > 0.8 ? 1.35 : 1), ph: this.rand() * 9, sp: 7 + this.rand() * 6, at: up });
+    }
+    f.glow = sc.add.image(p.x, p.y - h * 0.45, 'glow').setTint(EMBER).setBlendMode(Phaser.BlendModes.ADD).setDepth(depth + 1e-6).setAlpha(0); f.glow.setLighting?.(false);
+    f.src = sc.night.add({ x: p.x, y: p.y - h * 0.4, r: 190 + 40 * size, color: EMBER, i: 0.9, z: 40, on: 0, night: false });
+    return f;
+  }
+  drop(f) { for (const q of f.flames) q.s.destroy(); f.glow.destroy(); this.sc.night.remove(f.src); const img = this.builds?.get(f.key)?.img; if (img?.active && !f.gone) img.clearTint(); }
+
+  // --- the engine ---
+  // the road tile nearest a building or a lot (within NEAR tiles of its edge), or null
+  roadBy(o) {
+    const c = this.city, cx = o.x + o.a / 2 - 0.5, cy = o.y + o.b / 2 - 0.5; let best = null, at = Infinity;
+    for (let y = o.y - NEAR; y < o.y + o.b + NEAR; y++) for (let x = o.x - NEAR; x < o.x + o.a + NEAR; x++) if (c.roads.has(K(x, y))) { const d = Math.hypot(x - cx, y - cy); if (d < at) { at = d; best = [x, y]; } }
+    return best;
+  }
+  // the way along the roads from one tile to another: [[x, y], ...]. If the streets do not join up, as near as they get.
+  route(from, to) {
+    const roads = this.city.roads, prev = new Map([[K(...from), null]]), q = [from]; let best = from, at = Infinity;
+    for (let h = 0; h < q.length; h++) {
+      const [x, y] = q[h], d = Math.hypot(x - to[0], y - to[1]); if (d < at) { at = d; best = q[h]; if (!d) break; }
+      for (const [dx, dy] of D4) { const k = K(x + dx, y + dy); if (roads.has(k) && !prev.has(k)) { prev.set(k, q[h]); q.push([x + dx, y + dy]); } }
+    }
+    const path = []; for (let p = best; p; p = prev.get(K(...p))) path.unshift(p);
+    return path;
+  }
+  // an engine leaves the station that answers this fire
+  send(L, f) {
+    const sc = this.sc, st = this.city.civics.get(L.fire.by), from = st && this.roadBy(st), to = from && this.roadBy(L); if (!to) return;
+    const glow = (tex, tint, depth) => { const g = sc.add.image(0, 0, tex).setTint(tint).setBlendMode(Phaser.BlendModes.ADD).setDepth(depth).setAlpha(0).setVisible(false); g.setLighting?.(false); return g; };
+    const m = { path: this.route(from, to), i: 0, t: 0, sp: 0, state: 'out', f, kk: null, kt: 0, o: null, a: 0, hold: 0, keys: {}, u: 0, w: 0 };
+    m.s = sc.add.image(0, 0, 'glow').setScale(SCALE).setVisible(false);
+    m.bar = [glow('glow', RED, 3.7), glow('glow', BLUE, 3.7)]; m.beam = glow('beam', 0xfff1cf, 3.2).setOrigin(0, 0.5);
+    m.src = sc.night.add({ x: 0, y: 0, r: 170, color: RED, i: 0, z: 34, on: 1, night: false }); // the flashing bar, on the street and the walls
+    m.head = sc.night.add({ x: 0, y: 0, r: 70, color: 0xfff1cf, i: 0.6, z: 10, on: 1, cone: 0, glow: m.beam, glowAlpha: 0.26 });
+    f.truck = m; this.trucks.push(m);
+  }
+  park(m) { m.s.destroy(); for (const g of m.bar) g.destroy(); this.sc.night.remove(m.src); this.sc.night.remove(m.head); if (m.f.truck === m) m.f.truck = null; }
+  drive(m, dt, t, town) {
+    const sc = this.sc, path = m.path, last = path.length - 1, f = m.f;
+    if (m.state === 'out' && f.done) { m.path = path.slice(0, Math.min(last, m.i + 1) + 1).reverse(); m.t = m.i < last ? 1 - m.t : 0; m.i = 0; m.state = 'back'; return this.drive(m, 0, t, town); } // the fire is over before it got there: home again
+    if (m.state === 'spray') { m.sp = 0; if (f.done && (m.hold += dt) > 1.6) { m.path = [...path].reverse(); m.i = 0; m.t = 0; m.state = 'back'; return this.drive(m, 0, t, town); } }
+    else if (m.i >= last) { m.sp = 0; if (m.state === 'out') m.state = 'spray'; else { m.a -= dt * 2.5; if (m.a <= 0) return false; } }
+    else {
+      const left = last - m.i - m.t; m.sp += Phaser.Math.Clamp(Math.min(SPEED, 0.5 + left * 2.2) - m.sp, -8 * dt, 3.2 * dt);
+      m.t += m.sp * dt; while (m.t >= 1 && m.i < last) { m.i++; m.t -= 1; } if (m.i >= last) m.t = 0;
+    }
+    if (m.state !== 'back' || m.i < last) m.a = Math.min(1, m.a + dt * 3);
+    const a = path[m.i], b = path[Math.min(last, m.i + 1)], d = m.i < last ? [b[0] - a[0], b[1] - a[1]] : m.d || [1, 0]; m.d = d;
+    const goal = [-d[1] * SIDE, d[0] * SIDE]; m.o ||= goal.slice(); m.o[0] += (goal[0] - m.o[0]) * Math.min(1, dt * 6); m.o[1] += (goal[1] - m.o[1]) * Math.min(1, dt * 6);
+    m.u = a[0] + 0.5 + d[0] * m.t + m.o[0]; m.w = a[1] + 0.5 + d[1] * m.t + m.o[1];
+    const want = d[0] === 1 ? 0 : d[1] === 1 ? 2 : d[0] === -1 ? 4 : 6; m.kk ??= want; m.kt -= dt;
+    if (m.kk !== want && m.kt <= 0) { const turn = ((want - m.kk + 12) % 8) - 4; m.kk = (m.kk + (turn < 0 ? 7 : 1)) % 8; m.kt = 0.06; }
+    const p = toScreen(m.u, m.w); p.y -= lift(sc.terrain, m.u, m.w); m.x = p.x; m.y = p.y;
+    const anim = m.sp > 0.05 ? 'drive' : 'idle', list = (m.keys[anim + m.kk] ||= ensureCar(sc, 'fire-engine', ENGINE, anim, m.kk)), key = list[Math.floor(t * CAR_FPS[anim]) % CAR_ANIMS[anim]];
+    const depth = 3.5 + p.y / 1e5 + 1e-5; m.s.setTexture(key).setOrigin(...folkFeet(key)).setPosition(p.x, p.y).setDepth(depth).setAlpha(m.a).setVisible(town);
+    // lights: the bar flashes red, then blue, on the way out and at the fire; headlights at night
+    const ang = m.kk * Math.PI / 4, fu = Math.cos(ang), fv = Math.sin(ang), fx = (fu - fv) * 32, fy = (fu + fv) * 16, rot = Math.atan2(fy, fx), busy = m.state !== 'back', flash = Math.floor(t * 5.5) % 2;
+    const dark = sc.night.dark, bx = p.x + fx * 0.17, by = p.y + fy * 0.17 - 13, side = [-Math.sin(rot) * 3, Math.cos(rot) * 1.5];
+    m.bar.forEach((g, i) => { const on = busy && flash === i; g.setPosition(bx + side[0] * (i ? -1 : 1), by + side[1] * (i ? -1 : 1)).setDepth(depth + 1e-5).setScale(on ? 0.3 + 0.12 * dark : 0.1).setAlpha(m.a * (on ? 0.95 : busy ? 0.2 : 0)).setVisible(town && busy); });
+    Object.assign(m.src, { x: bx, y: by + 10, color: flash ? BLUE : RED, i: busy ? m.a * (0.12 + 0.8 * dark) : 0 });
+    const hx = p.x + fx * 0.3, hy = p.y + fy * 0.3 - 2; Object.assign(m.head, { x: hx, y: hy, cone: rot, on: m.a }); m.beam.setPosition(hx, hy + 2).setRotation(rot).setScale(0.6, 0.32); if (!town) m.beam.setVisible(false);
+    // water on the fire: beads running along an arc from the engine to the building
+    if (m.state === 'spray' && !f.done && town) {
+      const x0 = p.x, y0 = p.y - 15, x1 = f.x, y1 = f.y - f.h * 0.55, mx = (x0 + x1) / 2, my = Math.min(y0, y1) - 26 - Math.hypot(x1 - x0, y1 - y0) * 0.22, g = this.water;
+      const at = (s) => [(1 - s) * (1 - s) * x0 + 2 * s * (1 - s) * mx + s * s * x1, (1 - s) * (1 - s) * y0 + 2 * s * (1 - s) * my + s * s * y1];
+      g.lineStyle(2.2, WATER, 0.4).beginPath().moveTo(x0, y0); for (let s = 0.05; s <= 1.001; s += 0.05) g.lineTo(...at(s)); g.strokePath();
+      for (let i = 0; i < 16; i++) { const s = ((i + t * 9) % 16) / 16, [x, y] = at(s); g.fillStyle(i % 3 ? WATER : 0xffffff, 0.95).fillCircle(x, y, 1.3 + s * 1.5); }
+      f.wet = true;
+      if ((m.hold2 = (m.hold2 || 0) + dt) > 0.16) { m.hold2 = 0; this.puff(x1 + (this.rand() - 0.5) * f.w * 0.4, y1 + (this.rand() - 0.5) * 10, { tint: STEAM, s0: 0.2, s1: 0.7, rise: 26 + this.rand() * 30, drift: 8, dur: 1.2, a: 0.6 }); }
+    }
+    return true;
+  }
+
+  // a puff of smoke or steam, as on a building site (see site.js)
+  puff(x, y, { s0 = 0.3, s1 = 1, rise = 60, drift = 20, dur = 2.4, a = 0.55, tint = SMOKE } = {}) {
+    if (this.puffs.length >= MAX_PUFFS) return;
+    const img = this.spare.pop() ?? this.sc.add.image(0, 0, 'puff').setDepth(5.7);
+    img.setTint(tint).setPosition(x, y).setScale(s0).setAlpha(0).setVisible(true);
+    this.puffs.push({ img, x, y, s0, s1, rise, drift, dur, a, t: 0 });
+  }
+  near(x, y, m = 260) { const v = this.sc.cameras.main.worldView; return x > v.x - m && x < v.right + m && y > v.y - m && y < v.bottom + m; }
+
+  // every frame: `t` the world's clock, `dt` the seconds it moved on, `town` false while a map view covers the town
+  update(t, dt, town = true) {
+    this.water.clear(); if (!this.fires.size && !this.trucks.length && !this.puffs.length) return;
+    const dark = this.sc.night.dark;
+    for (let i = this.trucks.length - 1; i >= 0; i--) { const m = this.trucks[i]; if (!this.drive(m, dt, t, town)) { this.park(m); this.trucks.splice(i, 1); } }
+    for (const [key, f] of this.fires) {
+      f.age += dt;
+      // how fierce it is: it takes hold over a few seconds, sinks under the hose, and dies when it is out
+      const goal = f.done ? 0 : f.wet && f.fate === 'saved' ? 0.4 : Math.min(1, 0.3 + f.age * 0.14);
+      f.k += Phaser.Math.Clamp(goal - f.k, -dt * (f.done ? (f.saved ? 0.7 : 1.6) : 0.25), dt * 0.5);
+      if (f.done && f.k <= 0.01) { this.drop(f); this.fires.delete(key); continue; }
+      const on = town && this.near(f.x, f.y), flick = 0.8 + 0.2 * Math.sin(t * 11 + f.x) * Math.sin(t * 7.3);
+      for (const q of f.flames) {
+        const wave = 0.82 + 0.22 * Math.sin(t * q.sp + q.ph) + 0.1 * Math.sin(t * q.sp * 2.7 + q.ph * 3), grown = Phaser.Math.Clamp(f.k * 1.6 - (1 - q.at) * 0.35 * (f.done ? 0 : 1), 0, 1); // the low flames come first, the roof last
+        q.s.setVisible(on && grown > 0.03).setScale(q.sz * grown * (0.92 + 0.1 * Math.sin(t * q.sp * 1.3 + q.ph)), q.sz * grown * wave * 1.25).setFlipX(Math.sin(t * 3.1 + q.ph) > 0).setAlpha(0.94);
+      }
+      f.glow.setVisible(on).setScale((1.5 + 0.7 * f.size) * (0.6 + 0.4 * f.k)).setAlpha(f.k * flick * (0.3 + 0.4 * dark));
+      f.src.on = f.k * flick; f.src.i = 0.2 + 0.75 * dark;
+      const img = this.builds?.get(key)?.img;
+      if (img?.active && !f.done) { const v = Math.round(255 - 120 * Math.min(1, f.age / 45)); img.setTint((v << 16) | (Math.round(v * 0.93) << 8) | Math.round(v * 0.9)); f.gone = false; } // soot
+      if (on && f.k > 0.1 && t >= f.next) {
+        f.next = t + 0.09 + 0.14 * (1 - f.k);
+        const steam = f.wet && !f.done && this.rand() < 0.35;
+        this.puff(f.x + (this.rand() - 0.5) * f.w * 0.5, f.y - f.h * (0.6 + this.rand() * 0.4), { tint: steam ? STEAM : SMOKE, s0: 0.25 + 0.1 * f.size, s1: 0.9 + 0.35 * f.size + this.rand() * 0.4, rise: 70 + this.rand() * 70, drift: 26 + this.rand() * 30, dur: 2.4 + this.rand() * 1.4, a: (steam ? 0.5 : 0.7) * f.k });
+      }
+    }
+    for (let i = this.puffs.length - 1; i >= 0; i--) {
+      const p = this.puffs[i]; p.t += dt / p.dur;
+      if (p.t >= 1) { p.img.setVisible(false); this.spare.push(p.img); this.puffs.splice(i, 1); continue; }
+      const k = 1 - (1 - p.t) * (1 - p.t);
+      p.img.setPosition(p.x + p.drift * k, p.y - p.rise * k).setScale(p.s0 + (p.s1 - p.s0) * k).setAlpha(p.a * (1 - p.t) * Math.min(1, p.t * 6)).setVisible(town);
+    }
+  }
+  clear() {
+    for (const m of this.trucks) this.park(m); this.trucks = [];
+    for (const f of this.fires.values()) { f.gone = true; this.drop(f); } this.fires.clear();
+    for (const p of this.puffs) { p.img.setVisible(false); this.spare.push(p.img); } this.puffs = []; this.water.clear();
+  }
+}
+//# sourceURL=slop-town/src/fire.js
+// People and cars: little 3D models in the iso view, like the birds and aircraft (see air.js), drawn in 8 headings.
+// Nothing here is a fixed drawing. A person is a LOOK (sex, income, skin, hair, clothes) and a car is a RIDE (body type,
+// paint, roof, glass, wheels): every part is chosen on its own, so any mix can be generated from a seed. Each model is
+// then posed for one frame of an animation (walk, run, idle, coffee, eat; drive, idle) and drawn at one heading.
+// Scale: one model unit is a person's height (FOLK_SIZE tiles) or a car's length (CAR_SIZE tiles); a gull is 0.28 tiles
+// across the wings, so a person is a bit taller than a gull is wide and a car about two and a half people long.
+import { loft, plate, part, shift, drawModel } from 'slop/air.js';
+import { tone } from 'slop/kit.js';
+
+export const FOLK_SIZE = 0.32, CAR_SIZE = 0.8;
+
+// --- little vector kit -------------------------------------------------------------------------------------------
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const nrm = (a) => mul(a, 1 / (Math.hypot(...a) || 1));
+const lerp = (a, b, t) => add(a, mul(sub(b, a), t));
+const lit = (h, f) => '#' + [1, 3, 5].map((i) => Math.min(255, Math.round(parseInt(h.slice(i, i + 2), 16) * f)).toString(16).padStart(2, '0')).join('');
+const pick = (r, a) => a[Math.floor(r() * a.length) % a.length];
+const map = (p, f) => part(p.faces.map((q) => ({ ...q, P: q.P.map(f) })), p);
+
+// a part built along +x from the origin, re-aimed to run from a to b
+function aim(p, a, b) {
+  const u = nrm(sub(b, a));
+  let e1 = sub([0, 1, 0], mul(u, u[1])); if (Math.hypot(...e1) < 0.2) e1 = sub([1, 0, 0], mul(u, u[0]));
+  e1 = nrm(e1); const e2 = cross(u, e1);
+  return map(p, ([x, y, z]) => add(a, add(mul(u, x), add(mul(e1, y), mul(e2, z)))));
+}
+// a round limb from a to b, radius r0 to r1
+const tube = (a, b, r0, r1, col, n = 8) => aim(loft([[0, r0, r0, 0], [Math.hypot(...sub(b, a)), r1, r1, 0]], col, n), a, b);
+// an ellipsoid at c with half sizes rx, ry, rz
+function ball(c, rx, ry, rz, col, n = 8) {
+  const secs = [];
+  for (let k = 0; k <= 6; k++) { const t = Math.PI * (1 - k / 6); secs.push([rx * Math.cos(t), ry * Math.sin(t), rz * Math.sin(t), 0]); }
+  return shift(loft(secs, col, n), ...c);
+}
+// a box-ish body swept through sections [x, half width low, half width high, z low, z high]; col(segment, side): side 0
+// is the right (+y) side, 1 the top, 2 the left, 3 the underside; side -1 an end
+function hull(secs, col) {
+  const ring = ([x, a, b, z0, z1]) => [[x, a, z0], [x, b, z1], [x, -b, z1], [x, -a, z0]];
+  const R = secs.map(ring), faces = [], cf = typeof col === 'function' ? col : () => col;
+  const push = (P, c) => { const Q = P.filter((p, i) => { const q = P[(i + 1) % P.length]; return p[0] !== q[0] || p[1] !== q[1] || p[2] !== q[2]; }); if (Q.length > 2) faces.push({ P: Q, col: c }); };
+  for (let i = 0; i + 1 < R.length; i++) for (let j = 0; j < 4; j++) push([R[i][j], R[i][(j + 1) % 4], R[i + 1][(j + 1) % 4], R[i + 1][j]], cf(i, j));
+  for (const i of [0, R.length - 1]) if (secs[i][4] - secs[i][3] > 0.01) push(R[i], cf(i, -1));
+  return part(faces);
+}
+
+// --- people ------------------------------------------------------------------------------------------------------
+export const SKIN = ['#ffdfc4', '#f3c9a5', '#e0a97d', '#c68642', '#a0673a', '#6f4430', '#4a2c20'];
+export const HAIR = { black: '#1c1a2e', brown: '#3b2a22', chestnut: '#6b4430', auburn: '#8a3f2a', blond: '#d9b36a', grey: '#c8c8d8', ginger: '#c4562b' };
+export const HAIRSTYLES = { m: ['short', 'short', 'curly', 'bald'], f: ['long', 'bob', 'bun', 'pony', 'curly'] };
+export const TIERS = ['low', 'medium', 'high'];
+// What each income wears: tops, bottoms, shoes and styles, from faded to bright to sharp.
+const WARDROBE = [
+  { tops: ['#8a8fa3', '#a0795f', '#6e8b74', '#b5a47a', '#7d7fa8', '#a35d5d', '#c9c3b0'], bottoms: ['#4a5878', '#5b5e6e', '#6f6a58', '#3f4a63'], shoes: ['#6b6f85', '#8c8a86', '#55526b'], styles: ['tee', 'tee', 'hoodie'], extra: ['cap', 'none', 'none'] },
+  { tops: ['#3fb6ff', '#ff8a3d', '#2fbf8f', '#ffd23f', '#7a5cff', '#ff5d73', '#f6f7ff', '#46d39a'], bottoms: ['#3d4b7a', '#c9b79c', '#4d5663', '#7b5b88', '#2f6f8f'], shoes: ['#f6f7ff', '#3b3f63', '#a0522d', '#ff5d73'], styles: ['tee', 'shirt', 'shirt', 'jacket'], extra: ['none', 'none', 'bag'] },
+  { tops: ['#232744', '#2f3a55', '#3b2f3f', '#5a5f78', '#1b1b2e', '#b3202f', '#1f6f6f', '#d8c3a5'], bottoms: null, shoes: ['#171829', '#3a2418'], styles: ['suit'], extra: ['case', 'case', 'bag', 'none'] },
+];
+// A person is three strata, each picked on its own and swappable: the BODY (sex, skin, height), the CLOTHES (top, bottoms,
+// shoes, what is carried or worn on the head) and the HAIR (style, colour). A look is {body, clothes, hair}.
+export const LAYERS = ['body', 'clothes', 'hair'];
+export const makeBody = (r, sex = r() < 0.5 ? 'm' : 'f') => ({ sex, skin: pick(r, SKIN), h: 0.93 + r() * 0.14 });
+export function makeClothes(r, tier = Math.floor(r() * 3), sex = 'm') {
+  const w = WARDROBE[tier], top = pick(r, w.tops);
+  let style = pick(r, w.styles);
+  if (sex === 'f' && (tier === 2 ? r() < 0.35 : tier === 1 ? r() < 0.3 : r() < 0.15)) style = 'dress';
+  const legs = style === 'suit' || style === 'dress' ? (sex === 'f' ? 'skirt' : 'long') : sex === 'f' ? pick(r, ['long', 'skirt', 'shorts']) : pick(r, ['long', 'long', 'shorts']);
+  let extra = pick(r, w.extra); if (extra === 'cap' && sex === 'f') extra = 'none';
+  return { tier, style, top, bottom: w.bottoms ? pick(r, w.bottoms) : lit(top, 0.97), legs, shoe: pick(r, w.shoes), extra, tie: pick(r, ['#ff5d73', '#3fb6ff', '#ffd23f', '#7a5cff', '#2fbf8f']) };
+}
+export const makeHair = (r, sex = 'm') => ({ style: pick(r, HAIRSTYLES[sex]), color: pick(r, Object.values(HAIR)) });
+export function makeLook(r, tier = Math.floor(r() * 3), sex = r() < 0.5 ? 'm' : 'f') {
+  const body = makeBody(r, sex);
+  return { body, clothes: makeClothes(r, tier, sex), hair: makeHair(r, sex) };
+}
+// the same person with one stratum (or more) swapped, e.g. wear(look, { hair: { style: 'bun', color: '#1c1a2e' } }); a
+// partial stratum is merged into the old one
+export const wear = (look, over) => Object.fromEntries(LAYERS.map((k) => [k, { ...look[k], ...(over[k] || {}) }]));
+
+// frames in each animation
+export const FOLK_ANIMS = { idle: 4, walk: 8, run: 8, coffee: 4, eat: 4 };
+export const FOLK_FPS = { idle: 3, walk: 9, run: 14, coffee: 3, eat: 3 };
+const TAU = Math.PI * 2;
+// A pose, in the person's frame (x forward, y right, z up), all legs and arms as angles in the x-z plane: a thigh or upper
+// arm hangs straight down at 0 and swings forward when positive; the shin or forearm bends further on top of that.
+function pose(anim, f) {
+  const n = FOLK_ANIMS[anim], t = f / n * TAU, o = { th: [0, 0], kn: [0, 0], ar: [[0, 0.1], [0, 0.1]], lean: 0, nod: 0, hold: null }; // index 0 = right, 1 = left
+  if (anim === 'walk' || anim === 'run') {
+    const run = anim === 'run', A = run ? 0.72 : 0.5, K = run ? 1.1 : 0.8, S = run ? 0.85 : 0.45;
+    for (const s of [0, 1]) { const p = t + s * Math.PI; o.th[s] = A * Math.sin(p); o.kn[s] = (run ? 0.2 : 0.1) + K * Math.max(0, Math.cos(p)) ** 1.4; o.ar[s] = [-S * Math.sin(p), run ? 1.4 : 0.35]; }
+    o.lean = run ? 0.2 : 0.04;
+  } else if (anim === 'idle') {
+    o.th = [0.03, -0.03]; o.ar = [[0.04 * Math.sin(t), 0.12], [-0.04 * Math.sin(t), 0.12]]; o.lean = 0.012 * Math.sin(t); o.nod = 0.04 * Math.sin(t + 1);
+  } else {
+    const [a, e, nod] = [[0.25, 1.7, 0], [0.5, 2.1, 0], [0.65, anim === 'coffee' ? 2.35 : 2.4, anim === 'coffee' ? -0.16 : 0.1], [0.45, 1.9, 0]][f];
+    o.th = [0.03, -0.03]; o.ar = [[a, e], [0.04, 0.15]]; o.nod = nod; o.hold = anim;
+  }
+  return o;
+}
+const L1 = 0.25, L2 = 0.25, A1 = 0.2, A2 = 0.19;
+const dir = (a) => [Math.sin(a), 0, -Math.cos(a)];
+
+// Bring a layer's parts a hair toward the viewer, so each is drawn just after the body part it wraps (same middle).
+const bias = (parts, k) => parts.map((p) => ({ ...p, c: add(p.c, mul([1, 1, 32 / 26], k)) }));
+// The model for one frame, as strata: { body, clothes, hair, held }, each a list of parts, all fitted to the same skeleton
+// (x forward, y right, z up; a standing person is about 1 unit tall, feet at z = 0, hips over the origin). held is what is
+// in the hands (a coffee, a burger), which belongs to the animation rather than to any of the three.
+export function folkLayers(look, anim = 'idle', f = 0) {
+  const { body: B, clothes: C, hair: H } = look, P = pose(anim, f), fem = B.sex === 'f', skin = B.skin, st = C.style;
+  const body = [], clothes = [], hair = [], held = [];
+  const sw = fem ? 0.098 : 0.115, hy = fem ? 0.055 : 0.05, lr = fem ? 0.9 : 1, E = 0.007; // E: how far clothes stand off the skin
+  const legs = [0, 1].map((s) => {
+    const y = (s ? -1 : 1) * hy, hip = [0, y, 0], knee = add(hip, mul(dir(P.th[s]), L1)), ank = add(knee, mul(dir(P.th[s] - P.kn[s]), L2));
+    return { hip, knee, ank };
+  });
+  const lift = 0.035 - Math.min(legs[0].ank[2], legs[1].ank[2]), up = (p) => add(p, [0, 0, lift]);
+  const cover = C.legs === 'long' ? 2 : C.legs === 'shorts' ? 0.6 : 0.3, bot = C.bottom;
+  // a tube from a to b over the first part (0..1) of the way only
+  const part1 = (a, b, r0, r1, col, frac) => { if (frac <= 0) return []; if (frac >= 1) return [tube(a, b, r0, r1, col)]; const m = lerp(a, b, frac); return [tube(a, m, r0, r0 + (r1 - r0) * frac, col)]; };
+  for (const s of [0, 1]) {
+    const { hip, knee, ank } = legs[s], Hp = up(hip), K = up(knee), N = up(ank);
+    body.push(tube(Hp, K, 0.052 * lr, 0.041 * lr, skin), tube(K, N, 0.041 * lr, 0.03 * lr, skin), shift(loft([[-0.04, 0.026, 0.022, 0], [0, 0.034, 0.026, 0], [0.1, 0.03, 0.018, -0.005], [0.14, 0.016, 0.01, -0.012]], skin, 8), N[0], N[1], N[2] - 0.022));
+    clothes.push(...part1(Hp, K, (0.052 * lr) + E, (0.041 * lr) + E, bot, Math.min(1, cover)), ...part1(K, N, (0.041 * lr) + E, (0.03 * lr) + E, bot, Math.max(0, Math.min(1, cover - 1))));
+    clothes.push(shift(loft([[-0.04, 0.03, 0.026, 0], [0, 0.04, 0.03, 0], [0.1, 0.036, 0.022, -0.005], [0.14, 0.02, 0.014, -0.012]], C.shoe, 8), N[0], N[1], N[2] - 0.022));
+  }
+  // spine, tipped forward by the lean
+  const base = up([0, 0, 0]), LT = 0.33, u = [Math.sin(P.lean), 0, Math.cos(P.lean)], top = add(base, mul(u, LT)), at = (d, y = 0) => add(add(base, mul(u, d)), [0, y, 0]);
+  const dress = st === 'dress', cloth = C.top, long = st !== 'tee', pale = lit(cloth, 1.12);
+  const secs = fem ? [[0, 0.1, 0.065, 0], [0.1, 0.075, 0.055, 0], [0.22, 0.088, 0.06, 0], [LT, sw, 0.058, 0]] : [[0, 0.095, 0.065, 0], [0.12, 0.088, 0.06, 0], [0.22, 0.105, 0.07, 0], [LT, sw, 0.065, 0]];
+  body.push(aim(loft(secs, skin, 12), base, top));
+  const front = (i, j) => (j === 9 || j === 10) && i === 2 ? (st === 'suit' ? '#f6f7ff' : st === 'shirt' ? pale : null) : null;
+  clothes.push(aim(loft(secs.map(([x, r, h, z]) => [x, r + E * 0.6, h + E * 0.6, z]), (i, j) => front(i, j) || (i === 0 && !dress ? bot : cloth), 12), base, top));
+  if (st === 'suit' && !fem) clothes.push(shift(tube(at(0.28), at(0.1), 0.012, 0.016, C.tie, 6), 0.065, 0, 0));
+  if (dress || C.legs === 'skirt') { const w = at(0.12), hem = dress ? 0.3 : 0.22; clothes.push(tube(w, add(w, [0, 0, -hem]), (fem ? 0.088 : 0.1) + E, (fem ? 0.135 : 0.14) + E, dress ? cloth : bot, 10)); }
+  // arms
+  const shoulder = (s) => add(at(LT - 0.03), [0, (s ? -1 : 1) * (sw + 0.012), 0]), hands = [];
+  for (const s of [0, 1]) {
+    const [a, e] = P.ar[s], sh = shoulder(s), el = add(sh, mul(dir(a), A1)), wr = add(el, mul(dir(a + e), A2));
+    body.push(ball(sh, 0.044, 0.044, 0.044, skin), tube(sh, el, 0.034, 0.027, skin), tube(el, wr, 0.027, 0.021, skin), ball(wr, 0.028, 0.026, 0.028, skin));
+    clothes.push(ball(sh, 0.05, 0.05, 0.05, cloth), tube(sh, el, 0.037, 0.03, cloth));
+    if (long) clothes.push(tube(el, wr, 0.03, 0.024, cloth));
+    hands[s] = wr;
+  }
+  // neck and head
+  const neck = at(LT + 0.01), hd = add(base, mul([Math.sin(P.lean + P.nod), 0, Math.cos(P.lean + P.nod)], LT + 0.115)), hr = 0.087;
+  body.push(tube(neck, add(neck, mul(u, 0.05)), 0.036, 0.034, skin), ball(hd, hr, hr * 0.9, hr * 1.05, skin, 10));
+  for (const sd of [1, -1]) body.push(ball(add(hd, [hr * 0.92, sd * 0.032, 0.012]), 0.007, 0.007, 0.009, '#2b2f63', 5));
+  if (st === 'shirt' || st === 'suit' || st === 'jacket') clothes.push(tube(add(neck, [0, 0, -0.012]), add(neck, [0, 0, 0.022]), 0.05, 0.045, st === 'suit' ? '#f6f7ff' : pale, 8));
+  if (C.extra === 'cap') {
+    const cc = C.tier === 0 ? '#ff5d73' : '#3fb6ff';
+    clothes.push(ball(add(hd, [-0.006, 0, 0.02]), hr * 1.08, hr * 0.98, hr * 0.95, cc, 10), shift(plate([[0.06, 0.05], [0.16, 0.035], [0.16, -0.035], [0.06, -0.05]], 'xy', 0, 0.01, lit(cc, 0.8)), hd[0], hd[1], hd[2] + 0.028));
+  }
+  if (H.style !== 'bald') hair.push(...hairParts(H, hd, hr, C.extra === 'cap'));
+  // what is carried
+  const R = hands[0], Lh = hands[1], v = (p, x, z) => add(p, [x, 0, z]);
+  if (P.hold === 'coffee') held.push(tube(v(R, 0.012, -0.03), v(R, 0.012, 0.045), 0.026, 0.032, '#f6f7ff', 8), tube(v(R, 0.012, -0.005), v(R, 0.012, 0.025), 0.0275, 0.0305, '#b8845a', 8), tube(v(R, 0.012, 0.045), v(R, 0.012, 0.056), 0.034, 0.034, '#3b3f63', 8));
+  if (P.hold === 'eat') held.push(tube(v(R, 0.03, -0.012), v(R, 0.03, -0.003), 0.04, 0.04, '#d9a05b', 8), tube(v(R, 0.03, -0.003), v(R, 0.03, 0.008), 0.042, 0.042, '#7a3b2a', 8), tube(v(R, 0.03, 0.008), v(R, 0.03, 0.014), 0.044, 0.044, '#5fcf6a', 8), tube(v(R, 0.03, 0.014), v(R, 0.03, 0.03), 0.04, 0.036, '#e0a85f', 8));
+  if (!P.hold && (C.extra === 'case' || C.extra === 'bag')) {
+    const col = C.extra === 'case' ? '#3a2418' : lit(cloth === '#f6f7ff' ? '#b3202f' : C.shoe, 1.1);
+    clothes.push(shift(hull(C.extra === 'case' ? [[-0.06, 0.022, 0.022, -0.14, 0], [0.06, 0.022, 0.022, -0.14, 0]] : [[-0.04, 0.02, 0.02, -0.14, -0.02], [0.04, 0.02, 0.02, -0.14, -0.02]], col), Lh[0], Lh[1] - 0.035, Lh[2]));
+  }
+  return { body, clothes: bias(clothes, 0.003), hair: bias(hair, 0.006), held: bias(held, 0.009) };
+}
+function hairParts(H, hd, hr, capped) {
+  const c = H.color, out = [], s = H.style;
+  const cap = (k = 1.07, back = 0.016, z = 0.018) => ball(add(hd, [-back, 0, z]), hr * k, hr * 0.96 * k, hr * 0.98 * k, c, 10);
+  if (s === 'short') out.push(cap(1.04, 0.012, capped ? 0.0 : 0.02));
+  if (s === 'curly') out.push(cap(capped ? 1.05 : 1.2, 0.01, 0.025), ball(add(hd, [-0.03, 0.06, 0.0]), 0.05, 0.05, 0.05, c), ball(add(hd, [-0.03, -0.06, 0.0]), 0.05, 0.05, 0.05, c));
+  if (s === 'long') out.push(cap(1.08, 0.02, 0.018), tube(add(hd, [-0.055, 0, 0.0]), add(hd, [-0.075, 0, -0.2]), 0.075, 0.06, c, 8));
+  if (s === 'bob') out.push(cap(1.1, 0.018, 0.016), tube(add(hd, [-0.04, 0, -0.01]), add(hd, [-0.05, 0, -0.09]), 0.095, 0.085, c, 10));
+  if (s === 'bun') out.push(cap(1.06, 0.016, 0.016), ball(add(hd, [-0.06, 0, 0.085]), 0.04, 0.04, 0.04, c));
+  if (s === 'pony') out.push(cap(1.06, 0.016, 0.016), tube(add(hd, [-0.08, 0, 0.03]), add(hd, [-0.14, 0, -0.1]), 0.03, 0.018, c, 6));
+  return out;
+}
+// the whole person, or only some strata (e.g. ['body'] or ['clothes', 'hair'])
+export const folkModel = (look, anim = 'idle', f = 0, layers = [...LAYERS, 'held']) => { const L = folkLayers(look, anim, f); return layers.flatMap((k) => L[k] || []); };
+export const folkHeading = (k) => k * Math.PI / 4;
+// the picture of a person (or their shadow) doing frame f of an animation, walking or facing along heading k (0..7)
+export const drawFolk = (look, anim, f, k, shadow = false, layers) => drawModel(folkModel(look, anim, f, layers), folkHeading(k), FOLK_SIZE * look.body.h, shadow);
+
+// --- cars --------------------------------------------------------------------------------------------------------
+// Body types: lower hull sections [x, half width low, high, z low, z high], then a cabin the same way. Half width 0.22,
+// length 1. Wheels sit at x = ±wb with radius wr.
+export const CAR_TYPES = {
+  hatch: { name: 'hatchback', body: [[-0.47, 0.19, 0.18, 0.07, 0.17], [-0.4, 0.22, 0.2, 0.06, 0.2], [0.28, 0.22, 0.2, 0.06, 0.2], [0.47, 0.19, 0.17, 0.07, 0.15]], cabin: [[-0.4, 0.2, 0.2, 0.2, 0.2], [-0.32, 0.2, 0.16, 0.2, 0.34], [0.04, 0.2, 0.16, 0.2, 0.35], [0.22, 0.2, 0.2, 0.2, 0.2]], wb: 0.3, wr: 0.08, tiers: [0, 1] },
+  sedan: { name: 'sedan', body: [[-0.5, 0.2, 0.19, 0.07, 0.17], [-0.43, 0.22, 0.2, 0.06, 0.2], [0.34, 0.22, 0.2, 0.06, 0.19], [0.5, 0.19, 0.17, 0.07, 0.15]], cabin: [[-0.36, 0.2, 0.2, 0.2, 0.2], [-0.2, 0.2, 0.16, 0.2, 0.34], [0.06, 0.2, 0.16, 0.2, 0.34], [0.26, 0.2, 0.2, 0.19, 0.19]], wb: 0.31, wr: 0.082, tiers: [0, 1, 2] },
+  suv: { name: 'SUV', body: [[-0.48, 0.2, 0.2, 0.09, 0.22], [-0.44, 0.23, 0.22, 0.08, 0.25], [0.32, 0.23, 0.22, 0.08, 0.25], [0.48, 0.2, 0.19, 0.09, 0.2]], cabin: [[-0.44, 0.22, 0.2, 0.25, 0.25], [-0.4, 0.22, 0.18, 0.25, 0.4], [0.1, 0.22, 0.18, 0.25, 0.4], [0.28, 0.22, 0.22, 0.2, 0.2]], wb: 0.3, wr: 0.095, tiers: [1, 2] },
+  coupe: { name: 'sports coupe', body: [[-0.5, 0.19, 0.18, 0.05, 0.14], [-0.44, 0.22, 0.2, 0.05, 0.16], [0.36, 0.22, 0.19, 0.05, 0.14], [0.5, 0.19, 0.15, 0.05, 0.1]], cabin: [[-0.3, 0.2, 0.2, 0.15, 0.15], [-0.12, 0.2, 0.14, 0.15, 0.27], [0.04, 0.2, 0.14, 0.15, 0.27], [0.26, 0.2, 0.2, 0.13, 0.13]], wb: 0.3, wr: 0.088, tiers: [2] },
+  // not traffic: sent out by a fire station (see fire.js). Longer than a car: a cab, a pump body and a ladder.
+  engine: { name: 'fire engine', body: [[-0.62, 0.22, 0.22, 0.1, 0.22], [-0.6, 0.235, 0.235, 0.08, 0.25], [0.57, 0.235, 0.235, 0.08, 0.25], [0.62, 0.22, 0.21, 0.1, 0.22]], cabin: [[0.2, 0.228, 0.228, 0.25, 0.25], [0.21, 0.228, 0.215, 0.25, 0.47], [0.47, 0.228, 0.215, 0.25, 0.47], [0.58, 0.228, 0.228, 0.25, 0.27]], wb: 0.4, wr: 0.092, tiers: [] },
+};
+export const PAINT = [
+  ['#a9a38c', '#7d8aa0', '#b86a5a', '#cfd3d8', '#6f8f6a', '#8c8fa3', '#b59b6a'], // low: faded
+  ['#ff5d73', '#3fb6ff', '#ffd23f', '#f6f7ff', '#7a5cff', '#2fbf8f', '#ff8a3d', '#8c9bb5'], // medium: bright
+  ['#1d2040', '#b3202f', '#f6f7ff', '#1c3a73', '#2a2a2a', '#c9a24a', '#5b2a86', '#0e6e5d'], // high: deep and glossy
+];
+export function makeRide(r, tier = Math.floor(r() * 3)) {
+  const types = Object.keys(CAR_TYPES).filter((k) => CAR_TYPES[k].tiers.includes(tier)), type = pick(r, types), body = pick(r, PAINT[tier]);
+  const two = tier === 2 ? r() < 0.4 : tier === 1 ? r() < 0.2 : false;
+  return { tier, type, body, roof: two ? pick(r, ['#1d2040', '#f6f7ff', '#2a2a2a']) : body, glass: tier === 2 ? '#1e2340' : tier === 1 ? '#3a4f8f' : '#55649a', rim: tier === 2 ? '#e8ebfa' : tier === 1 ? '#c9cde8' : '#8d93b5', big: tier === 2, stripe: tier === 2 && type_is(type, 'coupe') && r() < 0.6 ? pick(r, ['#f6f7ff', '#ffd23f']) : null, rack: tier === 1 && type_is(type, 'suv') && r() < 0.5, wear: tier === 0 ? 1 : 0 };
+}
+const type_is = (a, b) => a === b;
+// the fire service's ride: red, with a white band, a ladder on the pump body and a light bar on the cab
+export const ENGINE = { tier: 1, type: 'engine', body: '#d9202e', roof: '#d9202e', glass: '#243056', rim: '#e8ebfa', big: false, stripe: null, rack: false, wear: 0, fire: true };
+export const CAR_ANIMS = { drive: 4, idle: 2 };
+export const CAR_FPS = { drive: 12, idle: 2 };
+
+export function carModel(ride, anim = 'drive', f = 0, k = 1) {
+  const T = CAR_TYPES[ride.type], idle = anim === 'idle', bob = idle ? (f ? 0.004 : 0) : (f % 2 ? 0.003 : 0), parts = [];
+  const paint = ride.body, roof = ride.roof, glass = ride.glass, wr = T.wr * (ride.big ? 1.12 : 1);
+  parts.push(hull(T.body, (i, j) => (j === 3 ? '#2a2d4a' : paint)));
+  parts.push(hull(T.cabin, (i, j) => (j === 1 ? (i === 1 ? roof : glass) : j === 0 || j === 2 ? (i === 1 ? glass : paint) : j === -1 ? glass : paint)));
+  if (ride.stripe) { const b = T.body, h = (z) => z + 0.004; parts.push(hull(b.map(([x, , , , z1], i) => [x, 0.035, 0.035, h(z1) - 0.002, h(z1) + 0.004]).slice(1, 4), ride.stripe)); }
+  if (ride.fire) {
+    const on = (p, o) => part(p.faces, o); // drawn over the body: the band just after it, what stands on the roof last
+    parts.push(hull([[-0.6, 0.228, 0.228, 0.25, 0.43], [0.2, 0.228, 0.228, 0.25, 0.43]], paint)); // pump body
+    const side = Math.cos(k * Math.PI / 4) - Math.sin(k * Math.PI / 4); // which side the viewer sees, as for the wheels
+    for (const sd of [1, -1]) parts.push(on(map(hull([[-0.6, 0.004, 0.004, 0.19, 0.25], [0.57, 0.004, 0.004, 0.19, 0.25]], '#f6f7ff'), ([x, y, z]) => [x, y + sd * 0.233, z]), { layer: Math.abs(side) < 0.1 ? 0 : (side > 0) === (sd > 0) ? 0.005 : -0.5 })); // a white band along each side
+    for (const sd of [1, -1]) parts.push(on(map(hull([[-0.64, 0.012, 0.012, 0.445, 0.475], [0.16, 0.012, 0.012, 0.445, 0.475]], '#e6e9fb'), ([x, y, z]) => [x, y + sd * 0.09, z]), { top: true })); // ladder rails
+    for (let q = 0; q < 7; q++) parts.push(on(hull([[-0.6 + q * 0.12, 0.09, 0.09, 0.45, 0.468], [-0.585 + q * 0.12, 0.09, 0.09, 0.45, 0.468]], '#c3c8e0'), { top: true })); // rungs
+    for (const sd of [1, -1]) parts.push(on(map(hull([[0.3, 0.07, 0.07, 0.47, 0.515], [0.38, 0.07, 0.07, 0.47, 0.515]], sd > 0 ? '#ff3b4a' : '#3f8cff'), ([x, y, z]) => [x, y + sd * 0.08, z]), { top: true })); // light bar: red and blue
+  }
+  if (ride.rack) parts.push(hull([[-0.3, 0.17, 0.17, 0.4, 0.42], [0.06, 0.17, 0.17, 0.4, 0.42]], '#3b3f63'));
+  if (ride.tier === 2 && ride.type === 'coupe') parts.push(plate([[-0.4, 0.2], [-0.52, 0.2], [-0.52, -0.2], [-0.4, -0.2]], 'xy', 0.17, 0.01, ride.body));
+  // lamps: white at the front, red at the back (bright when idling, with the brakes on)
+  const hx = T.body[T.body.length - 1][0], tx = T.body[0][0], hz = T.body[T.body.length - 1][4], tz = T.body[0][4];
+  for (const sd of [1, -1]) {
+    parts.push(hull([[hx - 0.01, 0.03, 0.03, hz - 0.045, hz - 0.01], [hx + 0.012, 0.025, 0.025, hz - 0.04, hz - 0.015]].map(([x, a, b, z0, z1]) => [x, a, b, z0, z1]), '#fff6c8'));
+    parts[parts.length - 1] = map(parts[parts.length - 1], ([x, y, z]) => [x, y * 1 + sd * 0.14, z]);
+    const lamp = hull([[tx + 0.012, 0.035, 0.035, tz - 0.05, tz - 0.012], [tx - 0.012, 0.03, 0.03, tz - 0.045, tz - 0.015]], idle ? '#ff9aa4' : '#c0283a');
+    parts.push(map(lamp, ([x, y, z]) => [x, y + sd * 0.15, z]));
+  }
+  // wheels: a tyre, a rim and five spokes that turn as it rolls
+  const ang = (anim === 'drive' ? f : 0) * (TAU / 5 / 4) * 1;
+  const oct = (r, rot = 0, n = 10) => Array.from({ length: n }, (_, i) => [Math.cos(i / n * TAU + rot) * r, Math.sin(i / n * TAU + rot) * r]);
+  for (const x of [T.wb, -T.wb]) for (const sd of [1, -1]) {
+    const cz = wr, at = (pts) => pts.map(([a, b]) => [x + a, cz + b]), d = sd * 0.19, near = Math.cos(k * Math.PI / 4) - Math.sin(k * Math.PI / 4), layer = Math.abs(near) < 0.1 ? 0 : (near > 0) === (sd > 0) ? 1 : -1;
+    const wheel = [];
+    wheel.push(plate(at(oct(wr)), 'xz', d, 0.06, '#2a2d4a'));
+    wheel.push(plate(at(oct(wr * 0.62, 0.3, 12)), 'xz', d + sd * 0.032, 0.006, ride.rim));
+    for (let q = 0; q < 5; q++) { const a = ang + q * TAU / 5, s = wr * 0.58, w = 0.012; wheel.push(plate(at([[-Math.sin(a) * w, Math.cos(a) * w], [Math.sin(a) * w, -Math.cos(a) * w], [Math.cos(a) * s + Math.sin(a) * w, Math.sin(a) * s - Math.cos(a) * w], [Math.cos(a) * s - Math.sin(a) * w, Math.sin(a) * s + Math.cos(a) * w]]), 'xz', d + sd * 0.037, 0.005, lit(ride.rim, 0.55))); }
+    parts.push(...wheel.map((p, q) => part(p.faces, { layer: layer + (q ? (q === 1 ? 0.01 : 0.02) : 0) })));
+  }
+  return parts.map((p) => shift(p, 0, 0, bob));
+}
+export const drawCar = (ride, anim, f, k, shadow = false) => drawModel(carModel(ride, anim, f, k), folkHeading(k), CAR_SIZE, shadow);
+
+// textures are made on demand: person/<id>/<anim>/<heading>/<frame>; returns the keys of a whole animation at a heading
+const FEET = {};
+export const folkFeet = (key) => FEET[key];
+export function ensureFolk(scene, id, look, anim, k) {
+  return Array.from({ length: FOLK_ANIMS[anim] }, (_, f) => {
+    const key = `${id}.${anim}${k}f${f}`;
+    if (!scene.textures.exists(key)) { const b = drawFolk(look, anim, f, k); FEET[key] = b.foot; scene.textures.addCanvas(key, b.canvas); }
+    return key;
+  });
+}
+export function ensureCar(scene, id, ride, anim, k) {
+  return Array.from({ length: CAR_ANIMS[anim] }, (_, f) => {
+    const key = `${id}.${anim}${k}f${f}`;
+    if (!scene.textures.exists(key)) { const b = drawCar(ride, anim, f, k); FEET[key] = b.foot; scene.textures.addCanvas(key, b.canvas); }
+    return key;
+  });
+}
+//# sourceURL=slop-town/src/folk.js
+// Homes: a barebones 1x1 house built from a stone plinth, a box of walls and a roof, drawn in the game's iso projection
+// and lit from the upper left like everything else. Everything about a home comes from a small spec (shape plus
+// colours): a theme recolours every home, and each tile rolls its own shape and picks from the theme's palette.
+import { rng } from 'slop/iso.js';
+import { kit } from 'slop/kit.js';
+
+export const THEMES = {
+  meadow: { label: 'Meadow', walls: ['#fff1d6', '#ffd9bd', '#d9f3e4', '#d4e8ff', '#fff7e8'], roofs: ['#e85d5d', '#3e6fd8', '#2fa39b', '#8d5bd6', '#f08a3c'], doors: ['#6b3fa0', '#2b4c9b', '#c2410c', '#1f7a6a'], trim: '#ffffff', glass: '#4a6fd1', base: '#a9acc9', chimney: '#c8644f' },
+  seaside: { label: 'Seaside', walls: ['#f6f9ff', '#dff1ff', '#fff3e8', '#e3fbf6'], roofs: ['#2c4f9e', '#1c8a9e', '#e2574c', '#3a3f7a'], doors: ['#ffb238', '#e2574c', '#2c4f9e'], trim: '#ffffff', glass: '#2f6fb8', base: '#c9cfe6', chimney: '#8a93b8' },
+  autumn: { label: 'Autumn', walls: ['#e9a57f', '#f3c99b', '#d98a6c', '#f6dfb8'], roofs: ['#7a3b2e', '#5b4a8a', '#3d5a3a', '#9c5a2b'], doors: ['#3d5a3a', '#7a3b2e', '#2b3566'], trim: '#fff3dc', glass: '#3b4f8f', base: '#9b8e8a', chimney: '#8f4a3a' },
+  candy: { label: 'Candy', walls: ['#ffd1e8', '#d8c9ff', '#c9f3ff', '#fff1a8', '#c8f7d4'], roofs: ['#ff5fa2', '#7a5cff', '#28b6d6', '#ff8a3d'], doors: ['#7a5cff', '#ff5fa2', '#28b6d6'], trim: '#ffffff', glass: '#5a4fcf', base: '#c3b8e0', chimney: '#ff8fb3' },
+};
+export const SHAPES = ['gable', 'hip', 'flat'];
+
+// A random home from a seed. theme: a THEMES key, or 'mixed' for a random theme per home.
+export function homeSpec(seed, theme = 'meadow') {
+  const r = rng(seed), pick = (a) => a[Math.floor(r() * a.length)];
+  const t = theme === 'mixed' || !THEMES[theme] ? pick(Object.keys(THEMES)) : theme, p = THEMES[t];
+  const shape = r() < 0.55 ? 'gable' : r() < 0.7 ? 'hip' : 'flat';
+  const w = 0.54 + r() * 0.14, d = Math.min(w, 0.46 + r() * 0.14);
+  return {
+    theme: t, shape, turn: r() < 0.5, w: +w.toFixed(2), d: +d.toFixed(2), storeys: r() < 0.3 ? 2 : 1,
+    pitch: shape === 'flat' ? 0 : 7 + Math.floor(r() * 4), chimney: shape !== 'flat' && r() < 0.5, door: r() < 0.5 ? 'u' : 'v',
+    wall: pick(p.walls), roof: pick(p.roofs), doorCol: pick(p.doors), trim: p.trim, glass: p.glass, base: p.base, chimneyCol: p.chimney, drop: 0,
+  };
+}
+export const describe = (s) => `${THEMES[s.theme]?.label ?? s.theme} · ${s.shape} roof · ${s.storeys} storey${s.storeys > 1 ? 's' : ''}${s.chimney ? ' · chimney' : ''} · ${s.w}×${s.d} tile${s.drop ? ` · on ${s.drop}px slope` : ''}`;
+
+// Draws one home spec. Returns { canvas, foot }: foot is the ground point (the tile's middle) as a fraction.
+export function drawHome(spec) {
+  const K = kit(1, 1, spec.turn, 70), { w, d } = spec, H = 2 + spec.storeys * 13, hw = w / 2, hd = d / 2;
+  K.box(-hw - 0.03, hw + 0.03, -hd - 0.03, hd + 0.03, -spec.drop, 2, spec.base); // plinth, down to the lowest ground
+  const b = K.box(-hw, hw, -hd, hd, 2, H, spec.wall);
+  // windows and the door, on the two front walls
+  for (const [side, len] of [['u', d], ['v', w]]) {
+    const n = len > 0.55 ? 2 : 1, a0 = side === 'u' ? -hd : -hw;
+    for (let k = 0; k < spec.storeys; k++) for (let i = 0; i < n; i++) {
+      const s = a0 + len * (i + 1) / (n + 1), z = 2 + k * 13 + 6.5;
+      if (k === 0 && side === spec.door && i === n - 1) { // the door takes the last ground floor slot
+        K.panel(b, side, s - 0.095, s + 0.095, 2, 12.2, spec.trim); K.panel(b, side, s - 0.075, s + 0.075, 2, 11.2, spec.doorCol); continue;
+      }
+      K.win(b, side, s, z, 0.07, 3.2, { trim: spec.trim, glass: spec.glass });
+    }
+  }
+  if (spec.shape === 'flat') {
+    K.box(-hw - 0.03, hw + 0.03, -hd - 0.03, hd + 0.03, H, H + 3, spec.roof);
+    K.box(-hw * 0.3, hw * 0.2, -hd * 0.4, hd * 0.1, H + 3, H + 6, spec.trim); // a little rooftop box
+    return K.done();
+  }
+  const R = K.roof(b, spec.pitch, spec.shape === 'hip', spec.roof, spec.wall);
+  if (spec.chimney) { // on the front slope; its foot follows the roof
+    const cu = (spec.shape === 'hip' ? 0 : hw * 0.45) * (spec.door === 'u' ? 1 : -1), v0 = hd * 0.3, v1 = v0 + 0.1;
+    K.box(cu - 0.05, cu + 0.05, v0, v1, R.z(v1), R.top + 5, spec.chimneyCol);
+  }
+  return K.done();
+}
+//# sourceURL=slop-town/src/homes.js
+// The HUD's numbers: the clock (pause / play / FF / FFF, up to 3x), Slop Coins, what the town makes in a year, its
+// residents and the three demands. It also keeps the time: a week is 60s at Play (the speed buttons multiply that), a
+// year is 40 weeks, and one orbital day on this world is 5 weeks, so dawn to dawn takes 5 minutes at Play. Each time
+// the clock passes a tick of the town (sim.js: four a week) the town is moved on.
+export const WEEK = 60, WEEKS_PER_YEAR = 40, WEEKS_PER_DAY = 5, DAWN = 0.3; // the game starts a little after sunrise
+const SPEEDS = [0, 1, 2, 3];
+const NAMES = { r: 'Residential', c: 'Commercial', i: 'Industrial' };
+export const fmt = (n) => { const a = Math.abs(n); return a > 99999 ? (n / 1e6).toFixed(a > 999999 ? 1 : 2) + 'M' : Math.round(n).toLocaleString('en-US'); };
+// Money is shown by the month or by the year (the budget and the net chip follow the same choice, kept between visits).
+const PER = 'slop-town:period';
+let period = (() => { try { return localStorage.getItem(PER) === 'year' ? 'year' : 'month'; } catch { return 'month'; } })();
+export const getPeriod = () => period;
+export const setPeriod = (p) => { period = p === 'year' ? 'year' : 'month'; try { localStorage.setItem(PER, period); } catch { /* no room */ } dispatchEvent(new Event('slop-period')); };
+// a yearly figure as the chosen period's: a month is weeks_per_month / weeks_per_year of it
+export const perPeriod = (E, yearly, p = period) => (p === 'year' ? yearly : yearly * E.time.weeks_per_month / E.time.weeks_per_year);
+export const signed = (n) => (n >= 0 ? '+' : '−') + fmt(Math.abs(n));
+
+export function createHud($, typing) {
+  const offset = +(new URLSearchParams(location.search).get('week') || 0); // shifts the time of day only
+  let speed = 1, resume = 1, shown = 0, weeks = 0, last = performance.now(), city = null;
+  const sp = $('speed');
+  for (const [txt, v, name] of [['⏸', 0, 'Pause'], ['▶', 1, 'Play'], ['▶▶', 2, 'FF'], ['▶▶▶', 3, 'FFF']]) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = txt; b.title = name; b.setAttribute('aria-label', name); b.dataset.v = v; sp.append(b);
+  }
+  const setSpeed = (v) => { speed = v; if (v) resume = v; sp.classList.toggle('paused', !v); for (const b of sp.children) b.setAttribute('aria-pressed', String(+b.dataset.v === v)); };
+  sp.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { setSpeed(+b.dataset.v); b.blur(); } });
+  setSpeed(1);
+  $('netchip').addEventListener('click', () => setPeriod(period === 'year' ? 'month' : 'year'));
+  addEventListener('slop-period', () => paint());
+  addEventListener('keydown', (e) => {
+    if (typing()) return;
+    if (e.key === ' ') { e.preventDefault(); setSpeed(speed ? 0 : resume); }
+    else if (e.key === '+' || e.key === '=') setSpeed(Math.min(3, Math.max(1, speed + 1)));
+    else if (e.key === '-') setSpeed(Math.max(1, speed - 1));
+  });
+
+  const bar = (z, v) => {
+    const i = document.querySelector(`.bar[data-z="${z}"] i`), tr = i.parentNode;
+    i.classList.toggle('neg', v < 0); i.style.height = (Math.abs(v) / 100 * tr.clientHeight / 2) + 'px';
+    tr.parentNode.title = `${NAMES[z]} demand: ${v > 15 ? 'wants more' : v < -15 ? 'has too much' : 'balanced'} (${v > 0 ? '+' : ''}${v})`;
+  };
+  const showCoins = () => { const v = Math.round(shown); $('coins').textContent = fmt(v); $('coins').closest('.hchip').classList.toggle('neg', v < 0); };
+  // everything but the coins, which are eased every frame
+  const paint = () => {
+    if (!city) return;
+    const net = city.budget.net, w = Math.floor(city.week);
+    $('net').textContent = signed(perPeriod(city.E, net)); $('netlabel').textContent = period === 'year' ? 'a year' : 'a month'; $('arrow').textContent = net >= 0 ? '▲' : '▼'; $('netchip').classList.toggle('neg', net < 0);
+    $('year').textContent = `Year ${Math.floor(w / WEEKS_PER_YEAR) + 1} · Month ${Math.floor((w % WEEKS_PER_YEAR) / city.E.time.weeks_per_month) + 1} · Wk ${(w % WEEKS_PER_YEAR) % city.E.time.weeks_per_month + 1}`;
+    $('pop').textContent = fmt(city.stats.residents);
+    for (const z of 'rci') bar(z, Math.round(city.dem[z] * 100));
+  };
+
+  return {
+    // a new town, or one loaded: the clock carries on from its week
+    attach(c) { city = c; weeks = c ? c.week : 0; shown = c ? c.coins : 0; last = performance.now(); showCoins(); paint(); },
+    // once a frame. Returns how many ticks the town moved on (0 most frames).
+    tick() {
+      const now = performance.now(), dt = Math.min(1, (now - last) / 1000); last = now; // wall clock, so a slow frame rate can't slow the town
+      if (!city) return 0;
+      shown += (city.coins - shown) * Math.min(1, dt * 8); if (Math.abs(city.coins - shown) < 1) shown = city.coins; showCoins();
+      if (city.lost) return 0;
+      weeks += dt * SPEEDS[speed] / WEEK;
+      let n = 0; while (city.ticks < Math.floor(weeks * city.tpw) && n < 8) { city.tick(); n++; }
+      if (n) paint();
+      return n;
+    },
+    paint, setSpeed,
+    phase: () => (DAWN + (weeks + offset) / WEEKS_PER_DAY) % 1, // 0 midnight, .25 sunrise, .5 noon, .75 sunset
+    rate: () => SPEEDS[speed], // 0 paused, 1 / 2 / 3 times normal
+    sync() { if (city) weeks = city.week; }, // after the town was moved on by hand (tests)
+  };
+}
+//# sourceURL=slop-town/src/hud.js
+// The little pictures on the buttons: one for each map view, the budget and the bulldozer. Plain SVG strings (24 x 24,
+// drawn in the text colour unless they say otherwise), so they are crisp at any size and need no files.
+const svg = (body, o = '') => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" ${o}>${body}</svg>`;
+const fill = (d, rule = '') => svg(`<path fill="currentColor"${rule ? ' fill-rule="evenodd"' : ''} d="${d}"/>`);
+
+// one picture per map view (the key is the view's)
+export const VIEW_ICONS = {
+  town: fill('M12 3 2.5 11.2a.8.8 0 0 0 .5 1.4h1.5V20a1 1 0 0 0 1 1h4.2v-6h4.6v6H18.5a1 1 0 0 0 1-1v-7.4H21a.8.8 0 0 0 .5-1.4L12 3Z'),
+  value: fill('M7.2 3h9.6l4.7 6L12 21.5 2.5 9 7.2 3Zm1.3 2L6 8.5h12L15.5 5h-7Zm-.5 5.5 4 7.2 4-7.2H8Z', 'evenodd'),
+  pollution: fill('M7.5 19a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18.4 11.3 3.9 3.9 0 0 1 17.5 19h-10Z'),
+  crime: fill('M12 2.2 22.6 20.5A1 1 0 0 1 21.7 22H2.3a1 1 0 0 1-.9-1.5L12 2.2Zm-1.1 6.8v6h2.2V9h-2.2Zm0 7.6v2.2h2.2v-2.2h-2.2Z', 'evenodd'),
+  police: fill('M12 2 20 5v6.2c0 5.1-3.3 8.9-8 10.8-4.7-1.9-8-5.7-8-10.8V5l8-3Zm0 5-1.4 2.9-3.2.4 2.3 2.2-.6 3.1L12 14l2.9 1.6-.6-3.1 2.3-2.2-3.2-.4L12 7Z', 'evenodd'),
+  fire: fill('M12.4 1.8c.7 3.9 5.1 6.1 5.1 11.2a5.5 5.5 0 0 1-11 0c0-2.1 1-3.8 2.3-5 .1 1.5.8 2.6 1.7 3.1-.5-3.2.2-6.5 1.9-9.3ZM12 20.6a2.6 2.6 0 0 1-2.6-2.6c0-1.3 1-2.3 2.6-3.5 1.6 1.2 2.6 2.2 2.6 3.5a2.6 2.6 0 0 1-2.6 2.6Z', 'evenodd'),
+  edu: fill('M12 3.2 1.2 8.9 12 14.6l8.8-4.6v6.2h2V8.9L12 3.2ZM5.8 13.2v4c0 1.6 2.9 3.2 6.2 3.2s6.2-1.6 6.2-3.2v-4L12 16.5l-6.2-3.3Z'),
+  health: fill('M9 3h6v6h6v6h-6v6H9v-6H3V9h6V3Z'),
+  power: fill('M13.4 1.8 4.5 13.4h6l-1.2 8.8 9.2-12h-6.2l1.1-8.4Z'),
+  water: fill('M12 2.3c4.3 5.2 7.3 8.6 7.3 12.4a7.3 7.3 0 0 1-14.6 0c0-3.8 3-7.2 7.3-12.4Z'),
+  mood: fill('M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM8.6 8.6a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6.8 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM7.2 14.4h9.6a4.8 4.8 0 0 1-9.6 0Z', 'evenodd'),
+};
+
+// the budget: a banknote with a coin on it
+export const BUDGET_ICON = svg('<path fill="currentColor" fill-rule="evenodd" d="M3 5.5h18a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 17V7A1.5 1.5 0 0 1 3 5.5Zm9 3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7ZM4.6 8.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2Zm14.8 5a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2Z"/>');
+
+// the graphs: two axes and a line that climbs, dips and climbs again
+export const GRAPH_ICON = svg('<path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M3.5 4v16.5H21M7.5 15.5l3.6-4.6 3 2.7L19.8 6.6"/>');
+
+// the menu (three bars) and the map views (stacked layers), for the small screen
+export const MENU_ICON = svg('<path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M4 7h16M4 12h16M4 17h16"/>');
+export const LAYERS_ICON = svg('<path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="m12 3.5 9 4.7-9 4.7-9-4.7 9-4.7ZM3.6 12.2l8.4 4.4 8.4-4.4M3.6 16.2l8.4 4.4 8.4-4.4"/>');
+
+// the bulldozer (its own colours): tracks, a yellow body and cab, and the blade at the front, facing left
+export const BULLDOZER = `<svg class="ic dozer" viewBox="0 0 32 24" aria-hidden="true">
+  <rect x="9.5" y="2.2" width="2.2" height="6" rx="1" fill="#5b6088"/>
+  <path d="M14 4.5h7.2a1 1 0 0 1 .95.7L23.5 10H13V5.5a1 1 0 0 1 1-1Z" fill="#ffb238"/><path d="M15 6h5.3l.9 3H15V6Z" fill="#bfe3ff"/>
+  <path d="M8 10h17.5a1.5 1.5 0 0 1 1.5 1.5V16H8v-6Z" fill="#ffb238"/><rect x="8" y="14.4" width="19" height="1.6" fill="#c9741c"/>
+  <rect x="6.2" y="15.5" width="22.6" height="6.8" rx="3.4" fill="#3b3f63"/>
+  <circle cx="10.4" cy="18.9" r="1.9" fill="#8c92c4"/><circle cx="17.5" cy="18.9" r="1.9" fill="#8c92c4"/><circle cx="24.6" cy="18.9" r="1.9" fill="#8c92c4"/>
+  <path d="M5 12.2 9.3 14" stroke="#c9741c" stroke-width="2" stroke-linecap="round"/>
+  <path d="M1.6 6.2h3.7a.9.9 0 0 1 .9.9v12.2a.9.9 0 0 1-.9.9H3.5L1.6 18V6.2Z" fill="#ff6b7a"/>
+</svg>`;
+
+// the notifications: a bell, and the arrow that folds the list away
+export const BELL = fill('M12 2.5a1.6 1.6 0 0 1 1.6 1.6v.6A6 6 0 0 1 18 10.5v3.8l1.8 2.4a.8.8 0 0 1-.6 1.3H4.8a.8.8 0 0 1-.6-1.3L6 14.3v-3.8a6 6 0 0 1 4.4-5.8v-.6A1.6 1.6 0 0 1 12 2.5ZM9.6 19.5h4.8a2.4 2.4 0 0 1-4.8 0Z');
+export const CHEVRON = fill('M5.3 8.6a1 1 0 0 1 1.4 0L12 13.9l5.3-5.3a1 1 0 1 1 1.4 1.4l-6 6a1 1 0 0 1-1.4 0l-6-6a1 1 0 0 1 0-1.4Z');
+
+// full screen: four corners pointing out, and pointing back in to leave it
+export const FULL_ICON = fill('M4 4h6v2.2H6.2V10H4V4Zm10 0h6v6h-2.2V6.2H14V4ZM4 14h2.2v3.8H10V20H4v-6Zm13.8 0H20v6h-6v-2.2h3.8V14Z');
+export const UNFULL_ICON = fill('M7.8 4H10v6H4V7.8h3.8V4ZM14 4h2.2v3.8H20V10h-6V4ZM4 14h6v6H7.8v-3.8H4V14Zm10 0h6v2.2h-3.8V20H14v-6Z');
+//# sourceURL=slop-town/src/icons.js
+// Networks: roads, water pipes and power lines. Each is a 1x1 tile drawn for a set of arms (the tile edges, or for
+// pipes also the tile corners, it connects through) on any of the 15 shapes a tile's ground can take (SLOPES).
+// Flat markings are painted top-down on a square texture, then mapped onto the tile's two ground triangles (folded the
+// same way as the terrain) and lit like the terrain; poles, signs and lights stand on the ground where it is.
+// A tile's ground point (foot) is its middle at the height of its lowest corner.
+import { kit, C, tone } from 'slop/kit.js';
+import { facet } from 'slop/art.js';
+import { LH } from 'slop/config.js';
+
+// Corner levels [top, right, bottom, left] above the tile's lowest corner: 0 or 1, never all four raised. Flat first.
+export const SLOPES = Array.from({ length: 15 }, (_, i) => [i & 1, (i >> 1) & 1, (i >> 2) & 1, (i >> 3) & 1]);
+const CN = ['top', 'right', 'bottom', 'left'], CS = ['T', 'R', 'B', 'L'];
+export const slopeCode = (h) => (h.some(Boolean) ? h.map((v, i) => (v ? CS[i] : '')).join('') : 'flat');
+export function slopeName(h) {
+  const up = CN.filter((_, i) => h[i]), down = CN.filter((_, i) => !h[i]);
+  if (!up.length) return 'flat';
+  if (up.length === 1) return `${up[0]} corner up`;
+  if (up.length === 3) return `${down[0]} corner down`;
+  return h[0] === h[2] ? `saddle: ${up.join(' and ')} corners up` : `ramp up to the ${up.join('–')} edge`;
+}
+
+// Arms, in tile space (u runs down-right on screen, v down-left). Named by the compass, north at the top of the screen.
+export const DIR = { NW: [-1, 0], NE: [0, -1], SE: [1, 0], SW: [0, 1], N: [-1, -1], E: [1, -1], S: [1, 1], W: [-1, 1] };
+export const SIDES = ['NW', 'NE', 'SE', 'SW'], CORNERS = ['N', 'E', 'S', 'W'];
+// every set of side arms, as lists: none, ends, straights, bends, tees, the crossing
+export const MASKS = Array.from({ length: 16 }, (_, m) => SIDES.filter((_, i) => m & (1 << i))).sort((a, b) => a.length - b.length || shape(a).localeCompare(shape(b)));
+export function shape(arms) {
+  const n = arms.length, d = arms.map((a) => DIR[a]);
+  if (n === 0) return 'stub';
+  if (n === 1) return `end ${arms[0]}`;
+  if (n === 2) return d[0][0] + d[1][0] === 0 && d[0][1] + d[1][1] === 0 ? `straight ${arms.join('–')}` : `bend ${arms.join('–')}`;
+  return n === 3 ? `tee ${arms.join('–')}` : n === 4 ? 'crossing' : arms.join('–');
+}
+const isBend = (arms) => arms.length === 2 && shape(arms).startsWith('bend');
+
+// --- the ground ----------------------------------------------------------------------------------------------------
+const mkc = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+function ground(h) {
+  const P = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(([u, v], i) => [u, v, h[i] * LH]);
+  const tris = h[3] === h[1] ? [[P[3], P[0], P[1]], [P[3], P[1], P[2]]] : [[P[0], P[1], P[2]], [P[0], P[2], P[3]]];
+  const bary = ([a, b, c], u, v) => {
+    const d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+    const l1 = ((b[1] - c[1]) * (u - c[0]) + (c[0] - b[0]) * (v - c[1])) / d, l2 = ((c[1] - a[1]) * (u - c[0]) + (a[0] - c[0]) * (v - c[1])) / d;
+    return [l1, l2, 1 - l1 - l2];
+  };
+  const z = (u, v) => { // height of the ground at (u, v), in px
+    let best = null, bl = -1e9;
+    for (const t of tris) { const l = bary(t, u, v), m = Math.min(...l); if (m > bl) { bl = m; best = [t, l]; } }
+    const [t, l] = best; return t[0][2] * l[0] + t[1][2] * l[1] + t[2][2] * l[2];
+  };
+  return { P, tris, z };
+}
+// Paints texture tex (a top-down square of the tile, u to the right, v down) onto the ground, lit like the terrain.
+const TS = 192;
+function drape(K, G, tex) {
+  const cv = K.ctx.canvas, L = mkc(cv.width, cv.height), x = L.getContext('2d');
+  for (const t of G.tris) {
+    const s = t.map((p) => K.xy(p)), q = t.map(([u, v]) => [(u + 0.5) * TS, (v + 0.5) * TS]);
+    const [[x0, y0], [x1, y1], [x2, y2]] = q, [[X0, Y0], [X1, Y1], [X2, Y2]] = s, det = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+    const a = ((X1 - X0) * (y2 - y0) - (X2 - X0) * (y1 - y0)) / det, c = ((X2 - X0) * (x1 - x0) - (X1 - X0) * (x2 - x0)) / det;
+    const b = ((Y1 - Y0) * (y2 - y0) - (Y2 - Y0) * (y1 - y0)) / det, d = ((Y2 - Y0) * (x1 - x0) - (Y1 - Y0) * (x2 - x0)) / det;
+    const mx = (X0 + X1 + X2) / 3, my = (Y0 + Y1 + Y2) / 3, grow = s.map(([X, Y]) => { const k = Math.hypot(X - mx, Y - my); return [X + (X - mx) / k * 0.7, Y + (Y - my) / k * 0.7]; });
+    const path = () => { x.beginPath(); grow.forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](...p)); x.closePath(); };
+    x.save(); path(); x.clip(); x.setTransform(a, b, c, d, X0 - a * x0 - c * y0, Y0 - b * x0 - d * y0); x.drawImage(tex, 0, 0); x.restore();
+    const f = facet(...t.map(([u, v, zz]) => [u, v, zz / LH]));
+    if (Math.abs(f - 1) > 0.005) { x.save(); path(); x.clip(); x.globalCompositeOperation = 'source-atop'; x.fillStyle = f < 1 ? `rgba(20,24,60,${1 - f})` : `rgba(255,255,255,${f - 1})`; x.fillRect(0, 0, L.width, L.height); x.restore(); }
+  }
+  K.ctx.drawImage(L, 0, 0);
+}
+// A top-down texture: draw(x) paints in tile units, -0.5..0.5 both ways.
+function texture(draw) {
+  const c = mkc(TS, TS), x = c.getContext('2d'); x.setTransform(TS, 0, 0, TS, TS / 2, TS / 2); x.lineCap = 'butt'; draw(x); return c;
+}
+// The ground block a tile stands on, depth px deep: top (a colour or a texture) and its two front walls.
+function block(K, G, top, depth, wall) {
+  const [, r, b, l] = G.P;
+  K.poly([r, b, [b[0], b[1], -depth], [r[0], r[1], -depth]], tone(wall, 0.72));
+  K.poly([b, l, [l[0], l[1], -depth], [b[0], b[1], -depth]], tone(wall, 0.88));
+  drape(K, G, typeof top === 'string' ? texture((x) => { x.fillStyle = top; x.fillRect(-0.5, -0.5, 1, 1); }) : top);
+}
+const GRASS = '#6ac469', EARTH = '#a8744a';
+// a little grass block under the tile, for showing a sprite on its own (the catalog page)
+const lawn = (K, G) => block(K, G, GRASS, 4, EARTH);
+
+// --- roads ---------------------------------------------------------------------------------------------------------
+// Two tiers. low: a two-way street, a dashed yellow centre line, stop lines and stop signs where three or four
+// meet. medium: a one-way street, white lane dashes and arrows the way it flows (flow: the arm it leaves by), and
+// crossings with zebra stripes, stop lines and traffic lights. Pavements either side; the rest of the tile is clear.
+const RW = 0.25, PW = 0.35; // half widths: carriageway, with its pavement
+function roadPath(x, arms, w) {
+  x.beginPath();
+  if (!arms.length) { x.arc(0, 0, w + 0.04, 0, Math.PI * 2); return; }
+  if (isBend(arms)) {
+    const [a, b] = arms.map((k) => DIR[k]), cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, a0 = Math.atan2(-cy, -cx) - Math.PI / 4;
+    x.arc(cx, cy, 0.5 + w, a0, a0 + Math.PI / 2); x.arc(cx, cy, Math.max(0.001, 0.5 - w), a0 + Math.PI / 2, a0, true); x.closePath(); return;
+  }
+  for (const k of arms) { const [du, dv] = DIR[k]; x.rect(du ? Math.min(du * 0.5, -w * du) : -w, dv ? Math.min(dv * 0.5, -w * dv) : -w, du ? 0.5 + w : 2 * w, dv ? 0.5 + w : 2 * w); }
+  if (arms.length === 1) { x.moveTo(w, 0); x.arc(0, 0, w, 0, Math.PI * 2); } // a rounded end
+}
+// dashes along an arm, measured in from its edge: two per arm, so they repeat every quarter tile across tiles
+function armDashes(x, k, stop, width, col, off = 0) {
+  const [du, dv] = DIR[k], p = [-dv, du]; x.strokeStyle = col; x.lineWidth = width;
+  for (const [a, b] of [[0.065, 0.185], [0.315, 0.435]]) {
+    if (0.5 - b < stop) continue;
+    x.beginPath(); x.moveTo(du * (0.5 - a) + p[0] * off, dv * (0.5 - a) + p[1] * off); x.lineTo(du * (0.5 - b) + p[0] * off, dv * (0.5 - b) + p[1] * off); x.stroke();
+  }
+}
+function bendDashes(x, arms, width, col, off = 0) {
+  const [a, b] = arms.map((k) => DIR[k]), cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, a0 = Math.atan2(-cy, -cx) - Math.PI / 4, r = 0.5 + off, L = r * Math.PI / 2;
+  x.strokeStyle = col; x.lineWidth = width;
+  for (const m of [0.125 * r / 0.5, L / 2, L - 0.125 * r / 0.5]) { x.beginPath(); x.arc(cx, cy, r, a0 + (m - 0.06) / r, a0 + (m + 0.06) / r); x.stroke(); }
+}
+function arrow(x, px, py, ang, col) { // a painted arrow at (px, py) pointing along ang
+  x.save(); x.translate(px, py); x.rotate(ang); x.fillStyle = col;
+  x.fillRect(-0.12, -0.016, 0.14, 0.032); x.beginPath(); x.moveTo(0.12, 0); x.lineTo(0.02, -0.06); x.lineTo(0.02, 0.06); x.closePath(); x.fill();
+  x.restore();
+}
+function roadTexture(arms, tier, flow) {
+  const n = arms.length, junction = n >= 3, yellow = '#ffd23f', white = C.line;
+  return texture((x) => {
+    x.fillStyle = '#b4b8d0'; roadPath(x, arms, PW + 0.02); x.fill();   // kerb
+    x.fillStyle = C.paving; roadPath(x, arms, PW); x.fill();          // pavement
+    x.fillStyle = C.asphalt; roadPath(x, arms, RW); x.fill();         // carriageway
+    if (isBend(arms)) {
+      if (tier === 'low') bendDashes(x, arms, 0.028, yellow);
+      else {
+        bendDashes(x, arms, 0.022, white);
+        const [a, b] = arms.map((k) => DIR[k]), cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, mid = Math.atan2(-cy, -cx);
+        const F = DIR[flow].map((v) => v * 0.5), at = (ang) => [cx + Math.cos(ang) * 0.5, cy + Math.sin(ang) * 0.5], gap = (p) => Math.hypot(p[0] - F[0], p[1] - F[1]);
+        const turn = gap(at(mid + 0.01)) < gap(at(mid - 0.01)) ? 1 : -1; // round the bend toward the arm it leaves by
+        for (const r of [0.5 - 0.15, 0.5 + 0.15]) arrow(x, cx + Math.cos(mid) * r, cy + Math.sin(mid) * r, mid + turn * Math.PI / 2, white);
+      }
+      return;
+    }
+    const stop = junction ? RW + 0.02 : n === 1 ? RW : 0;
+    for (const k of arms) {
+      if (tier === 'low') armDashes(x, k, stop, 0.028, yellow);
+      else armDashes(x, k, junction ? RW + 0.14 : stop, 0.022, white);
+    }
+    if (tier === 'medium' && n === 2 && flow) { // arrows down both lanes, the way the street runs
+      const [du, dv] = DIR[flow], p = [-dv, du];
+      for (const o of [-0.15, 0.15]) arrow(x, p[0] * o, p[1] * o, Math.atan2(dv, du), white);
+    }
+    if (!junction) return;
+    x.fillStyle = white;
+    for (const k of arms) {
+      const [du, dv] = DIR[k], r = [dv, -du]; // r: the right-hand side of traffic coming in along this arm
+      const at = (s, o) => [du * s + r[0] * o, dv * s + r[1] * o];
+      const quad = (s0, s1, o0, o1) => { const P = [at(s0, o0), at(s1, o0), at(s1, o1), at(s0, o1)]; x.beginPath(); P.forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](...p)); x.closePath(); x.fill(); };
+      quad(RW + 0.02, RW + 0.05, 0, RW - 0.02); // the stop line, across the lane coming in
+      if (tier === 'medium') for (let i = 0; i < 6; i++) { const o = -RW + 0.04 + i * ((2 * RW - 0.08) / 5); quad(RW + 0.08, RW + 0.17, o - 0.025, o + 0.025); } // zebra
+    }
+  });
+}
+function stopSign(K, u, v, z) {
+  K.box(u - 0.01, u + 0.01, v - 0.01, v + 0.01, z, z + 10, '#c9cde0');
+  const [px, py] = K.xy([u, v, z + 12.5]), x = K.ctx, oct = (r, col) => { x.fillStyle = col; x.beginPath(); for (let i = 0; i < 8; i++) { const a = (i + 0.5) * Math.PI / 4; x[i ? 'lineTo' : 'moveTo'](px + Math.cos(a) * r, py + Math.sin(a) * r); } x.closePath(); x.fill(); };
+  oct(5.6, '#ffffff'); oct(4.6, '#e8384f'); x.fillStyle = '#ffffff'; x.fillRect(px - 2.6, py - 0.6, 5.2, 1.2);
+}
+function trafficLight(K, u, v, z, hu, hv) { // pole at (u, v), its arm reaching over the lane to the head at (hu, hv)
+  const pole = '#4a4f73', H = 17;
+  K.box(u - 0.011, u + 0.011, v - 0.011, v + 0.011, z, z + H, pole);
+  K.box(Math.min(u, hu) - 0.006, Math.max(u, hu) + 0.006, Math.min(v, hv) - 0.006, Math.max(v, hv) + 0.006, z + H - 1.5, z + H, pole);
+  K.box(hu - 0.018, hu + 0.018, hv - 0.018, hv + 0.018, z + H - 8.5, z + H - 1, '#2b2f4f');
+  const [px, py] = K.xy([hu + 0.018, hv + 0.018, z + H - 4.8]), x = K.ctx;
+  [['#ff4d5e', 0.5], ['#ffb238', 0.5], ['#46d39a', 1]].forEach(([col, a], i) => { x.globalAlpha = a; x.fillStyle = col; x.beginPath(); x.arc(px, py - 4.6 + i * 4.6, 1.7, 0, Math.PI * 2); x.fill(); });
+  x.globalAlpha = 1;
+}
+// spec: { arms, tier: 'low' | 'medium', flow (medium, two-arm pieces: the arm traffic leaves by), h (slope), ground }
+export function drawRoad({ arms, tier = 'low', flow, h = SLOPES[0], ground: withGround = false }) {
+  const K = kit(1, 1, false, 34, withGround ? 6 : 0), G = ground(h), n = arms.length;
+  if (tier === 'medium' && n === 2 && !flow) flow = arms[1];
+  if (withGround) lawn(K, G);
+  drape(K, G, roadTexture(arms, tier, flow));
+  if (n >= 3) {
+    const props = arms.map((k) => { const [du, dv] = DIR[k], r = [dv, -du]; return { k, u: du * (RW + 0.06) + r[0] * (RW + 0.05), v: dv * (RW + 0.06) + r[1] * (RW + 0.05), r, du, dv }; })
+      .sort((a, b) => a.u + a.v - (b.u + b.v));
+    for (const p of props) {
+      if (tier === 'low') stopSign(K, p.u, p.v, G.z(p.u, p.v));
+      else trafficLight(K, p.u, p.v, G.z(p.u, p.v), p.du * (RW + 0.06) + p.r[0] * 0.15, p.dv * (RW + 0.06) + p.r[1] * 0.15);
+    }
+  }
+  const what = tier === 'low' ? 'two-way street' : 'one-way street';
+  const extra = n >= 3 ? (tier === 'low' ? ' · stop lines and a stop sign on every arm' : ' · zebra crossings, stop lines and traffic lights') : tier === 'medium' && n === 2 ? ` · flows out ${flow}` : n === 1 ? ' · turning circle' : '';
+  return { ...K.done(), desc: `${what} · ${shape(arms)}${extra} · ${slopeName(h)}` };
+}
+
+// --- water pipes ---------------------------------------------------------------------------------------------------
+// Pipes run underground: for now each tile shows its own block of earth, cut away from above, with the pipe in a
+// trench along the arms (sides and corners, so pipes can run diagonally). Dry pipes are steel; wet ones are blue with
+// water running through them, in FRAMES frames that loop (the stripes move one way along each line of pipe, so they
+// carry on from tile to tile). Three or more arms meet at a valve.
+export const FRAMES = 4;
+const PIPE = {
+  dry: { edge: '#5f6786', body: '#9aa5c6', hi: '#dfe5f7', flange: '#7c86a8' },
+  wet: { edge: '#1d4f8f', body: '#2f8fdc', hi: '#a9e4ff', flange: '#1d4f8f', water: '#57cdf7', flow: '#e9fbff' },
+};
+const SUN2 = [-0.95, -0.31];
+function pipeTexture(arms, wet, frame) {
+  const P = wet ? PIPE.wet : PIPE.dry, seg = (x, k) => { const [du, dv] = DIR[k]; x.beginPath(); x.moveTo(0, 0); x.lineTo(du * 0.5, dv * 0.5); x.stroke(); }; // side arms end mid-edge, corner arms at the corner
+  return texture((x) => {
+    x.fillStyle = EARTH; x.fillRect(-0.5, -0.5, 1, 1);
+    const r = rngLite(arms.join() + (wet ? 1 : 0));
+    for (let i = 0; i < 26; i++) { x.fillStyle = ['#8f5f3b', '#c08a5c', '#7a4f33', '#b88a55'][i % 4]; x.beginPath(); x.arc(r() - 0.5, r() - 0.5, 0.008 + r() * 0.016, 0, Math.PI * 2); x.fill(); }
+    x.strokeStyle = '#7d5236'; x.lineWidth = 0.22; arms.forEach((k) => seg(x, k)); // the trench
+    x.fillStyle = '#7d5236'; x.beginPath(); x.arc(0, 0, 0.11, 0, Math.PI * 2); x.fill();
+    if (!arms.length) { x.fillStyle = P.edge; x.beginPath(); x.arc(0, 0, 0.1, 0, Math.PI * 2); x.fill(); }
+    x.strokeStyle = P.edge; x.lineWidth = 0.15; arms.forEach((k) => seg(x, k));
+    x.strokeStyle = P.body; x.lineWidth = 0.115; arms.forEach((k) => seg(x, k));
+    if (wet) {
+      x.strokeStyle = P.water; x.lineWidth = 0.06; arms.forEach((k) => seg(x, k));
+      x.strokeStyle = P.flow; x.lineWidth = 0.03;
+      for (const k of arms) { // stripes every quarter tile along u (or v), shifted a step each frame
+        const [du, dv] = DIR[k], along = du ? 'u' : 'v', d = along === 'u' ? du : dv, ph = (frame / FRAMES) * 0.25;
+        for (let s = -0.5 + ph - 0.25; s < 0.5; s += 0.25) {
+          const a = Math.max(s, d > 0 ? 0 : -0.5), b = Math.min(s + 0.09, d > 0 ? 0.5 : 0); if (b <= a) continue;
+          const pt = (t) => (along === 'u' ? [t, du && dv ? t * dv / du : 0] : [0, t]);
+          x.beginPath(); x.moveTo(...pt(a)); x.lineTo(...pt(b)); x.stroke();
+        }
+      }
+    }
+    x.strokeStyle = P.hi; x.lineWidth = 0.028;
+    for (const k of arms) { // a highlight down the lit side of each pipe
+      const [du, dv] = DIR[k], m = Math.hypot(du, dv), p = [-dv / m, du / m], sg = p[0] * SUN2[0] + p[1] * SUN2[1] >= 0 ? 1 : -1;
+      x.beginPath(); x.moveTo(p[0] * sg * 0.032, p[1] * sg * 0.032); x.lineTo(du * 0.5 + p[0] * sg * 0.032, dv * 0.5 + p[1] * sg * 0.032); x.stroke();
+    }
+    for (const k of arms) { // a flange on each arm
+      const [du, dv] = DIR[k], m = Math.hypot(du, dv), a = [du / m, dv / m], p = [-a[1], a[0]], s = 0.3;
+      x.fillStyle = P.flange; x.beginPath();
+      [[s - 0.02, -0.09], [s + 0.02, -0.09], [s + 0.02, 0.09], [s - 0.02, 0.09]].forEach(([t, o], i) => x[i ? 'lineTo' : 'moveTo'](a[0] * t + p[0] * o, a[1] * t + p[1] * o));
+      x.closePath(); x.fill();
+    }
+    if (arms.length) { x.fillStyle = P.edge; x.beginPath(); x.arc(0, 0, 0.088, 0, Math.PI * 2); x.fill(); x.fillStyle = P.body; x.beginPath(); x.arc(-0.008, -0.008, 0.07, 0, Math.PI * 2); x.fill(); }
+  });
+}
+function rngLite(str) { let s = 7; for (const ch of str) s = (Math.imul(s, 31) + ch.charCodeAt(0)) >>> 0; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
+// spec: { arms (sides and corners), wet, frame, h }
+export function drawPipe({ arms, wet = false, frame = 0, h = SLOPES[0] }) {
+  const K = kit(1, 1, false, 24, 10), G = ground(h);
+  block(K, G, pipeTexture(arms, wet, frame), 8, '#8c5f3f');
+  if (arms.length >= 3 || (arms.length === 2 && arms.some((k) => CORNERS.includes(k)) && arms.some((k) => SIDES.includes(k)))) { // a valve where pipes meet
+    const z = G.z(0, 0); K.cyl(0, 0, 0.05, z, z + 5, wet ? '#1d4f8f' : '#5f6786', wet ? '#2f8fdc' : '#9aa5c6', 12);
+    K.box(-0.008, 0.008, -0.008, 0.008, z + 5, z + 8, '#5f6786');
+    const [px, py] = K.xy([0, 0, z + 8.5]), x = K.ctx; x.strokeStyle = '#ff5d73'; x.lineWidth = 2.2; x.beginPath(); x.ellipse(px, py, 7, 3.5, 0, 0, Math.PI * 2); x.stroke();
+  }
+  const kind = arms.length === 0 ? 'cap' : arms.length === 1 ? `end ${arms[0]}` : arms.length === 2 ? `run ${arms.join('–')}` : `${arms.length}-way ${arms.join('–')}`;
+  return { ...K.done(), desc: `${wet ? 'water pipe, flowing' : 'water pipe, dry'} · ${kind}${arms.length >= 3 ? ' · valve' : ''} · underground block · ${slopeName(h)}` };
+}
+export const pipeFrames = (spec) => Array.from({ length: FRAMES }, (_, f) => drawPipe({ ...spec, wet: true, frame: f }));
+
+// --- power lines ---------------------------------------------------------------------------------------------------
+// One modern kind: a slim steel pole in the middle of the tile, a crossarm for each way the line runs (two cables
+// on insulators at its ends) and, where three or four lines meet, a second arm and a transformer. Each cable sags to
+// its lowest point at the tile edge, where the next tile's cable carries on.
+const PH = 38, SAG = 6, ARM = 0.12;
+// pole: false draws the cables only, slung low across the tile: a line crossing a road.
+export function drawPower({ arms, h = SLOPES[0], ground: withGround = false, pole = true }) {
+  const K = kit(1, 1, false, PH + 22, withGround ? 6 : 0), G = ground(h), z0 = G.z(0, 0), x = K.ctx;
+  if (withGround) lawn(K, G);
+  const axes = new Set(arms.map((k) => (DIR[k][0] ? 'u' : 'v'))); if (!axes.size) axes.add('u');
+  const zArm = (ax) => z0 + PH - (ax === 'v' && axes.size > 1 ? 6 : 0); // the second arm hangs a little lower
+  const wire = (k) => {
+    const [du, dv] = DIR[k], ax = du ? 'u' : 'v', p = [-dv, du], top = zArm(ax) + 3, ze = G.z(du * 0.5, dv * 0.5) + (top - z0) - SAG, za = pole ? top : ze - 2;
+    x.strokeStyle = '#3b3f63'; x.lineWidth = 1.3; x.lineCap = 'round';
+    for (const o of [-ARM + 0.01, ARM - 0.01]) {
+      x.beginPath();
+      for (let i = 0; i <= 14; i++) { const t = i / 14, zz = za + (ze - za) * (2 * t - t * t); x[i ? 'lineTo' : 'moveTo'](...K.xy([du * 0.5 * t + p[0] * o, dv * 0.5 * t + p[1] * o, zz])); }
+      x.stroke();
+    }
+  };
+  const back = arms.filter((k) => k === 'NW' || k === 'NE'), front = arms.filter((k) => !back.includes(k));
+  back.forEach(wire);
+  if (!pole) { front.forEach(wire); return { ...K.done(), desc: 'power line · crossing a road' }; }
+  K.box(-0.045, 0.045, -0.045, 0.045, z0 - 2, z0 + 2, '#c9cde0'); // footing
+  K.box(-0.02, 0.02, -0.02, 0.02, z0 + 2, z0 + 18, '#dfe3f3'); K.box(-0.015, 0.015, -0.015, 0.015, z0 + 18, z0 + PH + 2, '#eef0fa');
+  for (const ax of ['u', 'v']) {
+    if (!axes.has(ax)) continue;
+    const z = zArm(ax); // the arm lies across the line: along v for a line along u
+    if (ax === 'u') K.box(-0.012, 0.012, -ARM - 0.01, ARM + 0.01, z - 1.6, z, '#8c93b4'); else K.box(-ARM - 0.01, ARM + 0.01, -0.012, 0.012, z - 1.6, z, '#8c93b4');
+    for (const o of [-ARM + 0.01, ARM - 0.01]) { const [u, v] = ax === 'u' ? [0, o] : [o, 0]; K.cyl(u, v, 0.012, z, z + 3, '#9fd8ff', '#d8f2ff', 8); }
+  }
+  if (arms.length >= 3) { K.cyl(0.05, 0.05, 0.034, z0 + 20, z0 + 28, '#b4bbd4', '#dfe3f3', 12); K.box(0.012, 0.03, 0.012, 0.03, z0 + 24, z0 + 25.5, '#8c93b4'); }
+  front.forEach(wire);
+  const kind = arms.length === 0 ? 'lone pole' : `${shape(arms)}`;
+  return { ...K.done(), desc: `power line · ${kind}${arms.length >= 3 ? ' · junction pole with a second arm and a transformer' : ''} · ${slopeName(h)}` };
+}
+//# sourceURL=slop-town/src/infra.js
+import { TW, TH, MAP, LH, MAXL } from 'slop/config.js';
+
+// Tile (x, y) is the diamond whose TOP corner is at toScreen(x, y). x runs down-right, y down-left.
+export const toScreen = (x, y) => ({ x: ((x - y) * TW) / 2, y: ((x + y) * TH) / 2 });
+export const toTile = (wx, wy) => {
+  const a = wx / (TW / 2), b = (wy - TH / 2) / (TH / 2);
+  return [Math.floor((a + b) / 2), Math.floor((b - a) / 2)];
+};
+// How far inside the map a point on screen is, 0 (at pad tiles from the edge, or outside) to 1 (span tiles further in).
+// Anything that moves across the map's edge is faded by this, so it dissolves instead of being cut off by the frame.
+export const edge = (wx, wy, pad = 0, span = 2) => { const u = wx / TW + wy / TH, v = wy / TH - wx / TW; return Math.max(0, Math.min(1, (Math.min(u, v, MAP.n - u, MAP.n - v) - pad) / span)); };
+export const inBounds = (x, y) => x >= MAP.lo && y >= MAP.lo && x < MAP.hi && y < MAP.hi;
+
+export function rng(seed) { // mulberry32
+  let s = seed >>> 0;
+  return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const hash = (x, y, s) => rng((x * 73856093) ^ (y * 19349663) ^ (s * 83492791))();
+const smooth = (t) => t * t * (3 - 2 * t);
+export function noise(x, y, s) {
+  const x0 = Math.floor(x), y0 = Math.floor(y), fx = smooth(x - x0), fy = smooth(y - y0);
+  const a = hash(x0, y0, s), b = hash(x0 + 1, y0, s), c = hash(x0, y0 + 1, s), d = hash(x0 + 1, y0 + 1, s);
+  return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+const fbm = (x, y, s) => noise(x, y, s) * 0.6 + noise(x * 2.1, y * 2.1, s + 1) * 0.3 + noise(x * 4.3, y * 4.3, s + 2) * 0.1;
+
+// Tiles: 'g0' 'g1' 'g2' grass, 'd' dirt, 'w' water. Every map has big water of some kind, picked by the seed:
+//   island  land ringed by sea
+//   lake    landlocked, with a large lake
+//   river   landlocked, a river meandering from one edge of the map to the other
+//   coast   sea along one edge, with a river running down to it
+// plus scattered ponds and dirt patches. A seed that leaves the map mostly under water is quietly re-rolled.
+export const KINDS = ['island', 'lake', 'river', 'coast'];
+export function makeTerrain(seed) {
+  for (let k = 0; k < 30; k++) {
+    const t = generate(seed + k * 7919), land = (x0, x1) => { let n = 0; for (let y = x0; y < x1; y++) for (let x = x0; x < x1; x++) if (t[y][x] !== 'w') n++; return n / ((x1 - x0) ** 2); };
+    if (land(MAP.lo, MAP.hi) > 0.5) return t;
+  }
+  return generate(seed);
+}
+function generate(seed) {
+  const { n } = MAP, c = (n - 1) / 2, r = rng(seed * 31 + 7), kind = KINDS[Math.floor(r() * KINDS.length)], rows = [];
+  const along = r() < 0.5, flip = r() < 0.5;                                   // which way the river (or the coast) runs
+  const lx = c + (r() - 0.5) * n * 0.3, ly = c + (r() - 0.5) * n * 0.3, lr = 0.24 + r() * 0.1; // lake centre and size
+  const ph = r() * 6.28, bend = 4 + r() * 6, mid = n * (0.35 + r() * 0.3);
+  const centre = (u) => mid + Math.sin(u * 0.1 + ph) * bend + (noise(u * 0.05, 0.5, seed + 21) - 0.5) * n * 0.35; // river meander
+  const width = (u) => 1 + noise(u * 0.08, 3.5, seed + 22) * 1.3;
+  for (let y = 0; y < n; y++) {
+    const row = [];
+    for (let x = 0; x < n; x++) {
+      const d = Math.hypot(x - c, y - c) / (n / 2), wob = fbm(x * 0.07, y * 0.07, seed) - 0.5;
+      let u = along ? x : y, v = along ? y : x; if (flip) v = n - 1 - v;
+      let water;
+      if (kind === 'island') water = d + wob * 0.45 > 0.9;
+      else if (kind === 'lake') water = Math.hypot(x - lx, y - ly) / (n / 2) + wob * 0.5 < lr;
+      else if (kind === 'river') water = Math.abs(v - centre(u)) < width(u);
+      else water = v < n * 0.17 + wob * n * 0.25 || Math.abs(u - centre(v)) < width(v); // sea on one side, river across
+      const pond = (kind === 'island' ? d < 0.55 : d < 0.85) && fbm(x * 0.13 + 40, y * 0.13 + 40, seed + 5) > 0.7;
+      if (water || pond) { row.push('w'); continue; }
+      if (fbm(x * 0.12 + 90, y * 0.12 + 10, seed + 9) > 0.68) { row.push('d'); continue; }
+      row.push('g' + Math.floor(hash(x, y, seed) * 3));
+    }
+    rows.push(row);
+  }
+  rows.seed = seed; rows.kind = kind; rows.h = heights(rows, seed);
+  return rows;
+}
+
+// Elevation. Every tile corner has a whole-number height level (0..MAXL), and corners next to each other (diagonals
+// too) never differ by more than one, so the land only ever steps up or down one level at a time: no cliffs. Water is
+// level 0 and so is every tile next to water, so shores, lakes and rivers stay flat. Inland, the target height is
+// domain-warped noise (ridges and valleys that wander), and how hilly a map is varies by seed.
+function heights(t, seed) {
+  const n = t.length, N = n + 1, h = new Int8Array(N * N), s = seed + 313, amp = 0.7 + rng(s)() * 0.7;
+  const wet = (x, y) => t[Math.max(0, Math.min(n - 1, y))][Math.max(0, Math.min(n - 1, x))] === 'w';
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let shore = false;
+    for (let j = y - 2; j <= y + 1 && !shore; j++) for (let i = x - 2; i <= x + 1; i++) if (wet(i, j)) { shore = true; break; }
+    if (shore) continue;
+    const wu = x + (noise(x * 0.04, y * 0.04, s + 3) - 0.5) * 16, wv = y + (noise(x * 0.04, y * 0.04, s + 4) - 0.5) * 16;
+    const H = noise(wu * 0.05, wv * 0.05, s) * 0.65 + noise(wu * 0.11, wv * 0.11, s + 1) * 0.25 + noise(x * 0.22, y * 0.22, s + 2) * 0.1;
+    h[y * N + x] = Math.max(0, Math.min(MAXL, Math.round((H - 0.3) * 14 * amp)));
+  }
+  for (let changed = true; changed;) { // pull every corner down to at most one above its lowest neighbour
+    changed = false;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const X = x + i, Y = y + j; if (X < 0 || Y < 0 || X >= N || Y >= N) continue;
+      if (h[y * N + x] > h[Y * N + X] + 1) { h[y * N + x] = h[Y * N + X] + 1; changed = true; }
+    }
+  }
+  return h;
+}
+// level of corner (x, y), corners 0..n; past the edge, the nearest corner
+export const level = (t, x, y) => { const N = t.length + 1, c = (v) => Math.max(0, Math.min(N - 1, v)); return t.h[c(y) * N + c(x)]; };
+// how far the ground is raised, in pixels, at any point (u, v) in tile coordinates (bilinear across the tile)
+export const lift = (t, u, v) => {
+  const x = Math.floor(u), y = Math.floor(v), fx = u - x, fy = v - y;
+  return ((level(t, x, y) * (1 - fx) + level(t, x + 1, y) * fx) * (1 - fy) + (level(t, x, y + 1) * (1 - fx) + level(t, x + 1, y + 1) * fx) * fy) * LH;
+};
+// screen position of a raised corner
+export const corner = (t, x, y) => { const p = toScreen(x, y); p.y -= level(t, x, y) * LH; return p; };
+// the four raised corners of tile (x, y): top, right, bottom, left
+export const quad = (t, x, y) => [corner(t, x, y), corner(t, x + 1, y), corner(t, x + 1, y + 1), corner(t, x, y + 1)];
+
+export const parseSeed = (v) => { // a number, or any text hashed to one
+  v = String(v).trim() || '1';
+  if (/^\d{1,6}$/.test(v)) return Number(v);
+  let h = 7; for (const ch of v) h = (Math.imul(h, 31) + ch.charCodeAt(0)) % 1000003;
+  return h;
+};
+//# sourceURL=slop-town/src/iso.js
+// A small kit for drawing buildings in the game's iso projection, lit from the upper left like everything else.
+// A lot is fu x fv tiles. Points are [u, v, z]: u and v in tiles from the middle of the lot, z in game pixels above its
+// ground. Everything is drawn at 2x (shown at half size in game). A turned lot is mirrored across the tile diagonal,
+// so u runs along the map's y axis instead of x: a 2x1 lot drawn turned fills a 1x2 lot.
+// The two walls facing the viewer are always +u (right, darker) and +v (left, lighter). Draw back to front.
+const S = 2, ZW = 26; // ZW: pixels of height per tile width, for the lighting
+
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const avg = (P) => P.reduce((m, p) => [m[0] + p[0] / P.length, m[1] + p[1] / P.length, m[2] + p[2] / P.length], [0, 0, 0]);
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+export const tone = (h, f) => `rgb(${hex(h).map((v) => Math.min(255, Math.round(v * f))).join(',')})`;
+export const mix = (a, b, t) => '#' + hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * t).toString(16).padStart(2, '0')).join('');
+
+export const C = {
+  lawn: '#7fd37a', lawnDry: '#a9cf7c', lawnRich: '#62c96a', dirt: '#c7a27c', concrete: '#cfd2e4', paving: '#e4e3f0', asphalt: '#5f6486',
+  line: '#f4f4ff', stone: '#a9acc9', hedge: '#3f9e5a', pool: '#57cdf7', trunk: '#8a5a44', glass: '#4a6fd1', glassHi: '#a9d0ff',
+  dark: '#3b3f63', metal: '#b4bbd4', smoke: '#eef0fa', brick: '#c0614a', rust: '#b8674a', white: '#f6f7ff', yellow: '#ffd23f',
+};
+export const CARS = ['#ff5d73', '#3fb6ff', '#ffd23f', '#f6f7ff', '#7a5cff', '#2fbf8f', '#ff8a3d'];
+export const LEAVES = ['#3fb86a', '#2fa39b', '#6cc04a'];
+
+export function kit(fu, fv, turn = false, zMax = 80, zMin = 0) { // zMax / zMin: room above and below the ground, in px
+  const half = (fu + fv) / 2, M = 12, W = Math.ceil(half * 64 * S + M * 2), OX = W / 2;
+  const OY = Math.ceil(M + zMax * S + half * 16 * S), H = Math.ceil(OY + half * 16 * S + M + zMin * S);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  const T = (p) => (turn ? [p[1], p[0], p[2]] : p);
+  // A matching normal map, so lamps can light the walls that face them: every face paints which way it points, in
+  // screen terms (x right, y up, z toward the viewer). What no face paints is ground, which faces up.
+  const nc = document.createElement('canvas'); nc.width = W; nc.height = H; const nctx = nc.getContext('2d');
+  const enc = (v) => Math.round((v * 0.5 + 0.5) * 255);
+  const norm = (nu, nv, nz) => { const sx = (nu - nv) * 0.707, sy = nz * 0.6 - (nu + nv) * 0.32, sz = (nu + nv) * 0.64 + nz * 0.8, m = Math.hypot(sx, sy, sz) || 1; return `rgb(${enc(sx / m)},${enc(sy / m)},${enc(sz / m)})`; };
+  nctx.fillStyle = norm(0, 0, 1); nctx.fillRect(0, 0, W, H);
+  const nfill = (P, col) => { nctx.fillStyle = col; nctx.beginPath(); P.forEach((p, i) => nctx[i ? 'lineTo' : 'moveTo'](...xy(p))); nctx.closePath(); nctx.fill(); };
+  const glow = []; // every window's glass, as screen quads: the night lights are made from these
+  const xy = (p) => [OX + (p[0] - p[1]) * 32 * S, OY + (p[0] + p[1]) * 16 * S - p[2] * S];
+  const fill = (P, col) => { ctx.fillStyle = col; ctx.beginPath(); P.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](...xy(p))); ctx.closePath(); ctx.fill(); };
+  const poly = (P, col) => fill(P.map(T), col);
+  const circle = (x, y, r, col) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };
+
+  // One face of a convex solid with centre c. Faces turned away from the viewer are skipped; the rest are shaded by
+  // which way they face: tops brightest, the left (+v) walls a little darker, the right (+u) walls darker still.
+  // col is a colour or a function of the light. Returns the light (0 if the face is hidden).
+  const face = (P0, col, c, dz = 0) => {
+    const P = P0.map(T).map((p) => [p[0], p[1], p[2] + dz]), Cc = T(c);
+    let n = cross(sub(P[1], P[0]), sub(P[2], P[0])); const m0 = avg(P);
+    if (n[0] * (m0[0] - Cc[0]) + n[1] * (m0[1] - Cc[1]) + n[2] * (m0[2] - Cc[2]) < 0) n = n.map((v) => -v);
+    if (n[0] + n[1] + 32 * n[2] <= 1e-9) return 0;
+    const N = [n[0], n[1], n[2] * ZW], m = Math.hypot(...N), [x, y, z] = N.map((v) => v / m);
+    const f = z * z * 1.05 + y * y * (y > 0 ? 0.9 : 1.08) + x * x * (x > 0 ? 0.74 : 1.1);
+    fill(P, typeof col === 'function' ? col(f) : tone(col, f)); nfill(P, norm(x, y, z)); return f;
+  };
+  // A box: its visible faces, the top in its own colour. Returns its bounds and the light on its +u and +v walls.
+  const box = (u0, u1, v0, v1, z0, z1, col, top = col) => {
+    const cc = [(u0 + u1) / 2, (v0 + v1) / 2, (z0 + z1) / 2], q = (z) => [[u0, v0, z], [u1, v0, z], [u1, v1, z], [u0, v1, z]];
+    const a = q(z0), b = q(z1), f = [];
+    for (let i = 0; i < 4; i++) f[i] = face([a[i], a[(i + 1) % 4], b[(i + 1) % 4], b[i]], col, cc);
+    face(b, top, cc);
+    return { u0, u1, v0, v1, z0, z1, u: f[1], v: f[2] };
+  };
+  // A flat shape on a wall of box b: side 'u' (the +u wall; s runs along v) or 'v' (the +v wall; s runs along u).
+  const quad = (b, side, s0, s1, z0, z1) => { const at = (s, z) => xy(T(side === 'u' ? [b.u1 + 0.003, s, z] : [s, b.v1 + 0.003, z])); return [at(s0, z0), at(s1, z0), at(s1, z1), at(s0, z1)]; };
+  const panel = (b, side, s0, s1, z0, z1, col, k = 1, out = 0.003) => {
+    const at = (s, z) => (side === 'u' ? [b.u1 + out, s, z] : [s, b.v1 + out, z]);
+    poly([at(s0, z0), at(s1, z0), at(s1, z1), at(s0, z1)], tone(col, b[side] * k));
+  };
+  const span = (b, side) => (side === 'u' ? [b.v0, b.v1] : [b.u0, b.u1]);
+  // A window centred at s along the wall and z up it: hw half width (tiles), hh half height (px). o: trim, glass, frame.
+  const win = (b, side, s, z, hw, hh, o = {}) => {
+    const fr = o.frame ?? 0.018, trim = o.trim === undefined ? '#ffffff' : o.trim;
+    if (trim) panel(b, side, s - hw - fr, s + hw + fr, z - hh - 0.8, z + hh + 0.8, trim);
+    panel(b, side, s - hw, s + hw, z - hh, z + hh, o.glass ?? C.glass);
+    if (o.glint !== false) panel(b, side, s - hw, s - hw + hw * 0.7, z - hh * 0.2, z + hh, o.hi ?? C.glassHi);
+    glow.push(quad(b, side, s - hw, s + hw, z - hh, z + hh));
+  };
+  // n windows spread along a wall at height z; skip: indexes to leave out
+  const wins = (b, side, n, z, hw, hh, o = {}) => {
+    const [a0, a1] = span(b, side), m = o.margin ?? 0;
+    for (let i = 0; i < n; i++) if (!o.skip?.includes(i)) win(b, side, a0 + m + (a1 - a0 - 2 * m) * (i + 0.5) / n, z, hw, hh, o);
+  };
+  // a strip of glass along a wall between z0 and z1, split by mullions every `step` tiles
+  const ribbon = (b, side, z0, z1, glass, frame, m = 0.04, step = 0.12) => {
+    const [a0, a1] = span(b, side), n = Math.max(1, Math.round((a1 - a0 - 2 * m) / step));
+    panel(b, side, a0 + m, a1 - m, z0, z1, glass);
+    panel(b, side, a0 + m, a0 + m + (a1 - a0 - 2 * m) * 0.3, z0 + (z1 - z0) * 0.45, z1, C.glassHi, 0.95);
+    for (let i = 1; i < n; i++) { const s = a0 + m + (a1 - a0 - 2 * m) * i / n; panel(b, side, s - 0.008, s + 0.008, z0, z1, frame); }
+    for (let i = 0; i < n; i++) glow.push(quad(b, side, a0 + m + (a1 - a0 - 2 * m) * i / n + 0.012, a0 + m + (a1 - a0 - 2 * m) * (i + 1) / n - 0.012, z0 + 0.8, z1 - 0.8));
+  };
+  // A striped awning sticking out of a wall over s0..s1, its top edge at z.
+  const awning = (b, side, s0, s1, z, out, cA, cB, n = 6) => {
+    const at = (s, o, zz) => (side === 'u' ? [b.u1 + o, s, zz] : [s, b.v1 + o, zz]);
+    for (let i = 0; i < n; i++) {
+      const a = s0 + (s1 - s0) * i / n, e = s0 + (s1 - s0) * (i + 1) / n, col = i % 2 ? cB : cA;
+      poly([at(a, 0.004, z), at(e, 0.004, z), at(e, out, z - 4), at(a, out, z - 4)], tone(col, 0.97));
+      poly([at(a, out, z - 4), at(e, out, z - 4), at(e, out, z - 6.5), at(a, out, z - 6.5)], tone(col, b[side] || 0.85));
+    }
+  };
+  // A pitched roof on box b, ridge along u (or along v): gable (ends in endCol) or hip. rise in px, e the overhang.
+  // Drawn twice, the first time a little low and dark, for the thickness of its edges.
+  const roof = (b, rise, hip, col, endCol, alongV = false, e = 0.06) => {
+    const cu = (b.u0 + b.u1) / 2, cv = (b.v0 + b.v1) / 2;
+    const hl = (alongV ? b.v1 - b.v0 : b.u1 - b.u0) / 2, hd = (alongV ? b.u1 - b.u0 : b.v1 - b.v0) / 2;
+    const k = rise / hd, ze = b.z1 - k * e, D = hd + e, top = b.z1 + rise;
+    const uu = hip ? hl + e : hl + 0.02, rl = hip ? Math.max(0, uu - D) : uu;
+    const m = (p) => (alongV ? [cu + p[1], cv + p[0], p[2]] : [cu + p[0], cv + p[1], p[2]]);
+    const planes = [
+      [[[-uu, D, ze], [uu, D, ze], [rl, 0, top], [-rl, 0, top]], col],
+      [[[uu, -D, ze], [-uu, -D, ze], [-rl, 0, top], [rl, 0, top]], col],
+      [[[uu, -D, ze], [uu, D, ze], [rl, 0, top]], hip ? col : endCol],
+      [[[-uu, D, ze], [-uu, -D, ze], [-rl, 0, top]], hip ? col : endCol],
+      [[[-uu, -D, ze], [uu, -D, ze], [uu, D, ze], [-uu, D, ze]], col],
+    ].map(([P, cl]) => [P.filter((p, i) => i < 3 || p[0] !== P[2][0]).map(m), cl]);
+    const cR = m([0, 0, ze + (top - ze) / 3]);
+    for (const [P] of planes) face(P, (f) => tone(col, f * 0.62), cR, -1.6);
+    for (const [P, cl] of planes) face(P, cl, cR);
+    return { top, ze, D, m, z: (a) => top - (top - ze) * (Math.abs(a) / D) }; // z(a): roof height a tiles from the ridge
+  };
+  // A flat roof: a rim (parapet) round an inset darker deck. Returns the deck height.
+  const flatRoof = (b, rim, deck, h = 2.5, out = 0.015) => {
+    box(b.u0 - out, b.u1 + out, b.v0 - out, b.v1 + out, b.z1, b.z1 + h, rim);
+    const i = 0.035; poly([[b.u0 + i, b.v0 + i, b.z1 + h], [b.u1 - i, b.v0 + i, b.z1 + h], [b.u1 - i, b.v1 - i, b.z1 + h], [b.u0 + i, b.v1 - i, b.z1 + h]], tone(deck, 0.95));
+    return b.z1 + h;
+  };
+  // An upright prism of n sides (a cylinder at the default 18), with an optional cone (cap px tall) on top, or no top.
+  const cyl = (cu, cv, r, z0, z1, col, top = col, n = 18, cap = 0) => {
+    const ring = (z, rr = r) => Array.from({ length: n }, (_, i) => [cu + Math.cos((i / n) * Math.PI * 2) * rr, cv + Math.sin((i / n) * Math.PI * 2) * rr, z]);
+    const a = ring(z0), b = ring(z1), cc = [cu, cv, (z0 + z1) / 2];
+    for (let i = 0; i < n; i++) face([a[i], a[(i + 1) % n], b[(i + 1) % n], b[i]], col, cc);
+    if (top === null) return; // null: no top, for a band round a taller cylinder
+    if (!cap) { face(b, top, cc); return; }
+    const ap = [cu, cv, z1 + cap], ccap = [cu, cv, z1 + cap / 3];
+    for (let i = 0; i < n; i++) face([b[i], b[(i + 1) % n], ap], top, ccap);
+  };
+  // A mound (a low cone) for piles of scrap, gravel or coal.
+  const pile = (cu, cv, r, z, h, col) => cyl(cu, cv, r, z, z + 0.01, col, col, 9, h);
+  // A flat rectangle on the ground (or any height), lit as a top.
+  const rect = (u0, u1, v0, v1, z, col, f = 1) => poly([[u0, v0, z], [u1, v0, z], [u1, v1, z], [u0, v1, z]], tone(col, f));
+  // A car park or yard: a kerb round an asphalt floor (o.col), o.bays bays marked along one long side (o.row 0: the low
+  // side, 1: the high side; o.line their colour), and driveways out to the lot's +u or +v edge (o.out 'u' or 'v') at
+  // o.at (one place or a list), o.w wide: the ways in. Lots never carry roads, so a park stays off the far edges.
+  const park = (u0, u1, v0, v1, o = {}) => {
+    const k = 0.03, e = 0.035, col = o.col ?? C.asphalt, kerb = o.kerb ?? C.concrete, w = o.w ?? 0.26, ats = [].concat(o.at ?? []);
+    const mouth = (s, g, z, cl) => (o.out === 'u' ? rect(u1 - 0.01, fu / 2 - e, s - w / 2 - g, s + w / 2 + g, z, cl) : rect(s - w / 2 - g, s + w / 2 + g, v1 - 0.01, fv / 2 - e, z, cl));
+    rect(u0 - k, u1 + k, v0 - k, v1 + k, 1.02, kerb); for (const s of ats) mouth(s, k, 1.02, kerb);
+    rect(u0, u1, v0, v1, 1.03, col); for (const s of ats) mouth(s, 0, 1.03, col);
+    if (!o.bays) return;
+    const alongU = u1 - u0 >= v1 - v0, d = o.depth ?? 0.2, lc = o.line ?? C.line;
+    for (let i = 0; i <= o.bays; i++) {
+      if (alongU) { const u = u0 + 0.03 + (u1 - u0 - 0.06) * i / o.bays, [a, b] = o.row ? [v1 - d, v1] : [v0, v0 + d]; rect(u - 0.01, u + 0.01, a, b, 1.04, lc); }
+      else { const v = v0 + 0.03 + (v1 - v0 - 0.06) * i / o.bays, [a, b] = o.row ? [u1 - d, u1] : [u0, u0 + d]; rect(a, b, v - 0.01, v + 0.01, 1.04, lc); }
+    }
+  };
+  // The lot's raised ground: a slab from the lowest corner of the lot (drop below) up to z=1, inset by m.
+  const pad = (drop, top, side = C.stone, m = 0.035) => { box(-fu / 2 + m, fu / 2 - m, -fv / 2 + m, fv / 2 - m, -drop, 1, side, top); return 1; };
+  // A round tree, s times the usual size, standing at (u, v, z).
+  const tree = (u, v, z, s = 1, col = LEAVES[0]) => {
+    const [x, y] = xy(T([u, v, z]));
+    ctx.fillStyle = 'rgba(20,24,60,0.18)'; ctx.beginPath(); ctx.ellipse(x + 5 * s, y + 1, 11 * s, 4.5 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = C.trunk; ctx.fillRect(x - 1.7 * s, y - 13 * s, 3.4 * s, 13 * s);
+    circle(x + 1.5 * s, y - 19 * s, 10.5 * s, tone(col, 0.78)); circle(x - 1.5 * s, y - 21 * s, 9 * s, tone(col, 1));
+    circle(x - 4.5 * s, y - 25 * s, 3.6 * s, tone(col, 1.28));
+  };
+  // A slim cypress, for smart gardens.
+  const cypress = (u, v, z, s = 1, col = '#2f8f5a') => {
+    const [x, y] = xy(T([u, v, z]));
+    ctx.fillStyle = C.trunk; ctx.fillRect(x - 1.2 * s, y - 5 * s, 2.4 * s, 5 * s);
+    ctx.fillStyle = tone(col, 0.8); ctx.beginPath(); ctx.ellipse(x, y - 17 * s, 6 * s, 14 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = tone(col, 1.1); ctx.beginPath(); ctx.ellipse(x - 1.6 * s, y - 18 * s, 3.6 * s, 12 * s, 0, 0, Math.PI * 2); ctx.fill();
+  };
+  // A little car facing along u (or along v).
+  const car = (u, v, z, alongV, col) => {
+    const [a, b] = alongV ? [0.045, 0.085] : [0.085, 0.045], [a2, b2] = alongV ? [0.04, 0.045] : [0.045, 0.04];
+    box(u - a, u + a, v - b, v + b, z, z + 3, col);
+    box(u - a2, u + a2, v - b2, v + b2, z + 3, z + 5.6, '#cfe6ff', col);
+  };
+  // Smoke rising from (u, v, z) and drifting right: n puffs.
+  const smoke = (u, v, z, n = 4, col = C.smoke, sz = 1) => {
+    const [x, y] = xy(T([u, v, z]));
+    for (let i = n - 1; i >= 0; i--) {
+      const px = x + i * 6 * sz + Math.sin(i * 1.9) * 2, py = y - 6 - i * 10 * sz, r = (5 + i * 2.4) * sz;
+      ctx.globalAlpha = 0.92 - i * 0.12; circle(px + 1.5, py + 1.5, r, tone(col, 0.84)); circle(px, py, r, col);
+    }
+    ctx.globalAlpha = 1;
+  };
+  // A wind turbine on a white pole at (u, v, z), h px tall.
+  const turbine = (u, v, z, h, ang = 0.3) => {
+    box(u - 0.018, u + 0.018, v - 0.018, v + 0.018, z, z + h, C.white);
+    const [x, y] = xy(T([u, v, z + h + 1]));
+    for (let k = 0; k < 3; k++) {
+      const a = ang + (k * Math.PI * 2) / 3, L = 26, dx = Math.cos(a), dy = Math.sin(a);
+      ctx.fillStyle = tone(C.white, k ? 0.86 : 1); ctx.beginPath(); ctx.moveTo(x - dy * 2, y + dx * 2); ctx.lineTo(x + dx * L, y + dy * L); ctx.lineTo(x + dy * 2, y - dx * 2); ctx.closePath(); ctx.fill();
+    }
+    circle(x, y, 3, '#dfe3f3');
+  };
+  // Crops off empty rows at the top; returns the canvas and its ground point (the lot's middle) as a fraction.
+  const done = () => {
+    const d = ctx.getImageData(0, 0, W, H).data; let top = 0;
+    scan: for (; top < H; top++) for (let x = 0; x < W; x++) if (d[(top * W + x) * 4 + 3]) break scan;
+    top = Math.max(0, top - 2);
+    const o = document.createElement('canvas'); o.width = W; o.height = H - top; o.getContext('2d').drawImage(c, 0, -top);
+    const on = document.createElement('canvas'); on.width = W; on.height = H - top; on.getContext('2d').drawImage(nc, 0, -top);
+    return { canvas: o, normal: on, foot: [OX / W, (OY - top) / (H - top)], glow: glow.map((q) => q.map(([x, y]) => [x, y - top])) };
+  };
+  return { ctx, fu, fv, hu: fu / 2, hv: fv / 2, xy: (p) => xy(T(p)), poly, face, box, panel, win, wins, ribbon, awning, roof, flatRoof, cyl, pile, rect, park, pad, tree, cypress, car, smoke, turbine, done };
+}
+//# sourceURL=slop-town/src/kit.js
+// Things that move or grow on the island: grass tufts, trees, bushes, water ripples, lapping surf and birds.
+// All art is drawn on canvases at startup. Decor is placed from the seed; everything is culled to the camera.
+import { TW, TH, MAP } from 'slop/config.js';
+import { rng, toScreen, noise, lift, edge } from 'slop/iso.js';
+import { bakeLap } from 'slop/art.js';
+import { loft, plate, mirror, shift, part, drawModel } from 'slop/air.js';
+
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const add = (scene, key, c) => { if (!scene.textures.exists(key)) scene.textures.addCanvas(key, c); };
+// Everything is lit from the upper left, like the hills, and drawn at double size (shown at half) so it stays crisp.
+// Flat three-tone ball: dark, mid and a highlight, each a plain circle nudged toward the light.
+const ball = (ctx, x, y, r, [d, m, l]) => {
+  ctx.save(); ctx.fillStyle = d; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.clip();
+  ctx.fillStyle = m; ctx.beginPath(); ctx.arc(x - r * 0.2, y - r * 0.24, r, 0, 7); ctx.fill();
+  ctx.fillStyle = l; ctx.beginPath(); ctx.arc(x - r * 0.46, y - r * 0.52, r * 0.68, 0, 7); ctx.fill(); ctx.restore();
+};
+// shadow thrown on the ground, down and to the right
+const cast = (ctx, x, y, rx) => { ctx.fillStyle = 'rgba(14,30,70,.24)'; ctx.beginPath(); ctx.ellipse(x + rx * 0.6, y + rx * 0.12, rx, rx * 0.36, 0.12, 0, 7); ctx.fill(); };
+const trunk = (ctx, x, y0, y1) => { ctx.fillStyle = '#8b5a3c'; ctx.fillRect(x - 3.5, y0, 7, y1 - y0); ctx.fillStyle = '#6b4130'; ctx.fillRect(x, y0, 3.5, y1 - y0); };
+const LEAF = [['#1f8a5b', '#35b36c', '#72d680'], ['#15786f', '#22a58b', '#5fd3aa'], ['#4c9c3c', '#7ec64e', '#b6e26c']];
+const PINE = [['#126a58', '#27a07a', '#4cc394'], ['#1b7a4c', '#34ad62', '#66cf7c']];
+// origin (0..1) of each sprite: the point that stands on the ground
+export const FOOT = { tree0: [30 / 72, 84 / 92], tree1: [30 / 72, 84 / 92], tree2: [30 / 72, 84 / 92], tree3: [24 / 60, 92 / 104], tree4: [24 / 60, 92 / 104], bush: [26 / 56, 32 / 40], tuft: [0.5, 0.95], flower0: [0.5, 0.9], flower1: [0.5, 0.9], flower2: [0.5, 0.9] };
+
+// size: half the wingspan in tiles, chord: wing breadth (1 is a gull's), flap: beats a second, glide: how much of the
+// time it soars instead. Each bird is a little 3D model drawn like the aircraft (see air.js) in 16 headings, wings
+// out (frame 0) and raised (frame 1), plus a flat shadow.
+export const BIRDS = {
+  swift: { body: '#2b2f63', tip: '#2b2f63', head: '#2b2f63', tail: 'fork', size: 0.1, chord: 0.7, flap: 5, glide: 0.75 },
+  crow: { body: '#262a4e', tip: '#3c4378', head: '#262a4e', beak: '#3c4378', bill: 0.14, tail: 'fan', size: 0.12, chord: 1.15, flap: 3, glide: 0.6 },
+  gull: { body: '#ffffff', tip: '#39406e', head: '#ffffff', beak: '#ffc94a', bill: 0.14, tail: 'round', size: 0.14, chord: 0.85, flap: 2.2, glide: 0.1 },
+  heron: { body: '#a7b4d2', tip: '#3a4470', head: '#e8eef8', beak: '#ffb54a', bill: 0.3, tail: 'round', legs: true, size: 0.17, chord: 1.25, flap: 1.4, glide: 0.4 },
+  hawk: { body: '#b4703f', tip: '#5a3424', head: '#e6c79a', beak: '#3a2a20', bill: 0.1, tail: 'fan', size: 0.16, chord: 1.4, flap: 2, glide: -0.7 },
+};
+export const BIRD_DIRS = 16;
+export const BIRD_FEET = {}; // texture key -> origin
+// model units: half wingspan 1; x forward, y right, z up
+function birdModel(o, f) {
+  const parts = [loft([[-0.42, 0.05, 0.05, 0], [-0.2, 0.12, 0.11, 0], [0.12, 0.12, 0.11, 0], [0.3, 0.07, 0.07, 0.02]], o.body, 10)];
+  parts.push(loft([[0.28, 0.07, 0.07, 0.03], [0.38, 0.095, 0.095, 0.04], [0.48, 0.05, 0.05, 0.04]], o.head, 10));
+  if (o.beak) parts.push(loft([[0.47, 0.03, 0.025, 0.035], [0.47 + o.bill, 0.004, 0.004, 0.03]], o.beak, 6));
+  const tail = { fork: [[-0.36, 0.05], [-0.8, 0.22], [-0.62, 0], [-0.8, -0.22], [-0.36, -0.05]], fan: [[-0.36, 0.06], [-0.66, 0.2], [-0.72, 0], [-0.66, -0.2], [-0.36, -0.06]], round: [[-0.36, 0.06], [-0.55, 0.12], [-0.62, 0], [-0.55, -0.12], [-0.36, -0.06]] }[o.tail];
+  parts.push(plate(tail, 'xy', 0.01, 0.02, o.body));
+  if (o.legs) for (const sd of [1, -1]) parts.push(shift(loft([[-0.3, 0.014, 0.014, -0.04], [-0.95, 0.01, 0.01, -0.05]], '#5b4a3a', 5), 0, sd * 0.035));
+  // wings: an inner and an outer (tip-coloured) panel each side, hinged at the body; raised on frame 1
+  const k = o.chord, inner = [[0.14, 0.08], [0.1 * k, 0.55], [-0.16 * k, 0.55], [-0.18, 0.08]], outer = [[0.1 * k, 0.55], [-0.04, 1], [-0.16 * k - 0.06, 0.95], [-0.16 * k, 0.55]];
+  const up = f ? 0.85 : 0.08, lift = (sd) => (p) => part(p.faces.map((q) => ({ ...q, P: q.P.map(([x, y, z]) => { const r = Math.abs(y) - 0.08; return [x, Math.sign(y) * (0.08 + r * Math.cos(up)), z + r * Math.sin(up)]; }) })));
+  for (const sd of [1, -1]) {
+    const m = (p) => (sd > 0 ? p : mirror(p));
+    parts.push(lift(sd)(plate(m(inner), 'xy', 0.02, 0.025, o.body)), lift(sd)(plate(m(outer), 'xy', 0.02, 0.022, o.tip)));
+  }
+  return parts;
+}
+export const birdHeading = (dx, dy) => ((Math.round(Math.atan2(dy, dx) / (Math.PI * 2 / BIRD_DIRS)) % BIRD_DIRS) + BIRD_DIRS) % BIRD_DIRS;
+export const drawBird = (kind, k, f, shadow = false) => drawModel(birdModel(BIRDS[kind], f), k * Math.PI * 2 / BIRD_DIRS, BIRDS[kind].size, shadow);
+
+export function makeLifeArt(scene) {
+  let c, x;
+  LEAF.forEach((pal, i) => { // round trees
+    c = mk(72, 92); x = c.getContext('2d'); cast(x, 30, 84, 22); trunk(x, 30, 50, 84);
+    ball(x, 44, 44, 13, pal); ball(x, 30, 31, 26, pal); add(scene, 'tree' + i, c);
+  });
+  PINE.forEach(([d, m, l], i) => { // pines: three stacked cones, light half and dark half
+    c = mk(60, 104); x = c.getContext('2d'); cast(x, 24, 92, 18); trunk(x, 24, 76, 92);
+    [[80, 20], [59, 16], [39, 12]].forEach(([y, w], k) => {
+      x.fillStyle = d; x.beginPath(); x.moveTo(24, y - 34); x.lineTo(24 + w, y); x.quadraticCurveTo(24, y + 6, 24 - w, y); x.fill();
+      x.fillStyle = k === 2 ? l : m; x.beginPath(); x.moveTo(24, y - 34); x.lineTo(24 - w, y); x.quadraticCurveTo(18, y + 4, 22, y + 2); x.fill();
+    }); add(scene, 'tree' + (3 + i), c);
+  });
+  c = mk(56, 40); x = c.getContext('2d'); cast(x, 26, 32, 18); ball(x, 17, 23, 10, LEAF[0]); ball(x, 32, 20, 13, LEAF[0]); add(scene, 'bush', c);
+  c = mk(24, 20); x = c.getContext('2d'); x.lineCap = 'round'; x.lineWidth = 3; x.strokeStyle = '#a9ee8e';
+  for (const [dx, h] of [[-7, 11], [0, 16], [7, 10]]) { x.beginPath(); x.moveTo(12, 18); x.quadraticCurveTo(12, 18 - h / 2, 12 + dx, 18 - h); x.stroke(); } add(scene, 'tuft', c);
+  ['#ffffff', '#ffd85a', '#ff8fb3'].forEach((col, i) => { // a few flowers
+    c = mk(28, 18); x = c.getContext('2d');
+    for (const [fx, fy] of [[6, 11], [14, 5], [22, 12]]) { x.fillStyle = '#3fa85a'; x.fillRect(fx - 1, fy, 2, 5); x.fillStyle = col; x.beginPath(); x.arc(fx, fy, 3.2, 0, 7); x.fill(); }
+    add(scene, 'flower' + i, c);
+  });
+  // ripple: one rounded stripe; it is laid along the tile grid and stretches as it passes
+  c = mk(44, 8); x = c.getContext('2d'); x.lineCap = 'round'; x.lineWidth = 4; x.strokeStyle = '#a6e0ff';
+  x.beginPath(); x.moveTo(4, 4); x.lineTo(40, 4); x.stroke(); add(scene, 'wave', c);
+  // birds: textures <kind><heading>f<frame> and their shadows <kind>S<heading>f<frame>
+  for (const kind of Object.keys(BIRDS)) for (let k = 0; k < BIRD_DIRS; k++) for (let f = 0; f < 2; f++) for (const sh of [false, true]) {
+    const b = drawBird(kind, k, f, sh), key = `${kind}${sh ? 'S' : ''}${k}f${f}`; BIRD_FEET[key] = b.foot; add(scene, key, b.canvas);
+  }
+}
+
+export class Life {
+  constructor(scene) { this.scene = scene; this.items = []; this.waves = []; this.laps = []; this.birds = []; this.tiles = new Map(); this.lapKeys = []; }
+
+  clear() {
+    for (const o of [...this.items, ...this.waves, ...this.birds, ...this.laps]) { o.sh?.destroy(); (o.s || o).destroy(); }
+    for (const k of this.lapKeys) if (this.scene.textures.exists(k)) this.scene.textures.remove(k);
+    this.items = []; this.waves = []; this.birds = []; this.laps = []; this.lapKeys = []; this.tiles.clear();
+  }
+
+  build(terrain, seed) {
+    this.clear();
+    const sc = this.scene, n = terrain.length, r = rng(seed + 4242), at = (x, y) => terrain[Math.max(0, Math.min(n - 1, y))][Math.max(0, Math.min(n - 1, x))]; // past the edge: the nearest tile
+    const grass = (x, y) => at(x, y)[0] === 'g', allLand = (x, y) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]].every(([a, b]) => at(x + a, y + b) !== 'w');
+    const allWater = (x, y) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]].every(([a, b]) => at(x + a, y + b) === 'w');
+    const put = (key, x, y, u, v, depth, amp, sp, size = 1) => {
+      const p = toScreen(x + u, y + v); p.y -= lift(terrain, x + u, y + v); const img = sc.add.image(p.x, p.y, key).setOrigin(...FOOT[key]).setScale(0.5 * size).setDepth(depth + p.y / 1e5);
+      const it = { s: img, key: `${x},${y}`, ph: r() * 6.28, amp, sp, hidden: false };
+      this.items.push(it); (this.tiles.get(it.key) || this.tiles.set(it.key, []).get(it.key)).push(it);
+    };
+    const spot = () => 0.15 + r() * 0.7;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const t = at(x, y);
+      if (t === 'w') {
+        if (allWater(x, y) && r() < 0.55) { const p = toScreen(x + spot(), y + spot()); this.waves.push({ s: sc.add.image(p.x, p.y, 'wave').setDepth(0.5).setRotation(0.4636).setAlpha(0), x: p.x, y: p.y, ph: r() * 6.28 + (x + y) * 0.5, sp: 0.7 + r() * 0.4, len: 0.6 + r() * 0.6 }); }
+        continue;
+      }
+      if (!grass(x, y)) continue;
+      if (!allLand(x, y)) { if (r() < 0.08) put('tuft', x, y, spot(), spot(), 2.6, 6, 1.6); continue; }
+      // woods gather where the forest noise is high; pines and broadleaf trees keep to their own stands
+      const forest = Math.max(0, noise(x * 0.09, y * 0.09, seed + 77) - 0.5) * 2.4, pines = noise(x * 0.06, y * 0.06, seed + 99) > 0.55, kind = noise(x * 0.11, y * 0.11, seed + 55) * 3, roll = r();
+      if (roll < 0.02 + forest * 0.5) {
+        for (let k = 1 + (r() < forest) + (r() < forest * 0.6); k > 0; k--) {
+          const pine = r() < (pines ? 0.85 : 0.08);
+          put('tree' + (pine ? 3 + (kind > 1.5) : r() < 0.2 ? Math.floor(r() * 3) : Math.min(2, Math.floor(kind))), x, y, spot(), spot(), 3.5, 1.2, 0.9, 0.8 + r() * 0.35);
+        }
+      } else if (roll < 0.06 + forest * 0.7) put('bush', x, y, spot(), spot(), 3.5, 1.5, 1.1, 0.8 + r() * 0.4);
+      else if (r() < 0.12) put('tuft', x, y, spot(), spot(), 2.6, 6, 1.6);
+      else if (r() < 0.045) put('flower' + Math.floor(r() * 3), x, y, spot(), spot(), 2.6, 3, 1.3);
+    }
+    // surf
+    for (const l of bakeLap(sc, terrain)) { this.lapKeys.push(l.key); this.laps.push(Object.assign(sc.add.image(l.x, l.y, l.key).setOrigin(0).setScale(2).setDepth(1).setAlpha(0), { f: l.f, c: l.c })); }
+    this.birds = []; this.addBirds(terrain, r);
+  }
+
+  // A handful of birds, high up, each kind where it belongs: swifts or crows loop the island's edge, a hawk soars over
+  // the land, gulls wheel over the biggest water (sea, lake or river) and a heron circles one of the larger ponds.
+  addBirds(terrain, r) {
+    const sc = this.scene, n = terrain.length, mid = n / 2;
+    const bird = (kind, cx, cy, R, speed) => {
+      const h = 110 + r() * 70;
+      const sh = sc.add.image(0, 0, kind + 'S0f0').setDepth(4.5).setScale(0.5).setAlpha(0.16);
+      const s = sc.add.image(0, 0, kind + '0f0').setDepth(8).setScale(0.5);
+      this.birds.push({ s, sh, kind, cx, cy, R, w: speed / R * (r() < 0.5 ? 1 : -1), a: r() * 6.28, ph: r() * 6, h });
+    };
+    const edge = r() < 0.5 ? 'swift' : 'crow';
+    for (let i = 0; i < 2; i++) bird(edge, mid, mid, mid * (0.7 + r() * 0.2), edge === 'swift' ? 4 : 2.6);
+    bird('hawk', mid + (r() - 0.5) * n * 0.3, mid + (r() - 0.5) * n * 0.3, 5 + r() * 3, 1.2);
+    // water bodies: the biggest is the sea; the others are ponds
+    const seen = new Uint8Array(n * n), bodies = [];
+    for (let i = 0; i < n * n; i++) {
+      if (seen[i] || terrain[(i / n) | 0][i % n] !== 'w') continue;
+      const body = [], stack = [i]; seen[i] = 1;
+      while (stack.length) {
+        const k = stack.pop(); body.push(k); const x = k % n, y = (k / n) | 0;
+        for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < n && Y < n && !seen[Y * n + X] && terrain[Y][X] === 'w') { seen[Y * n + X] = 1; stack.push(Y * n + X); } }
+      }
+      bodies.push(body);
+    }
+    bodies.sort((a, b) => b.length - a.length);
+    const centre = (body) => { let x = 0, y = 0; for (const k of body) { x += k % n; y += (k / n) | 0; } return [x / body.length + 0.5, y / body.length + 0.5]; };
+    if (bodies[0]) for (let g = 0; g < 2; g++) { const k = bodies[0][Math.floor(r() * bodies[0].length)]; bird('gull', (k % n) + 0.5, ((k / n) | 0) + 0.5, 3 + r() * 3, 1.8); }
+    const ponds = bodies.slice(1).filter((b) => b.length >= 12);
+    if (ponds.length) { const [x, y] = centre(ponds[Math.floor(r() * ponds.length)]); bird('heron', x, y, 3 + r() * 2, 1.1); }
+  }
+
+  // hide decor on tiles that have been zoned
+  sync(zones) {
+    for (const [k, list] of this.tiles) for (const it of list) it.hidden = zones.has(k);
+  }
+
+  update(t) {
+    const v = this.scene.cameras.main.worldView, m = 80, x0 = v.x - m, x1 = v.right + m, y0 = v.y - m, y1 = v.bottom + m;
+    const vis = (x, y) => x > x0 && x < x1 && y > y0 && y < y1;
+    for (const it of this.items) {
+      const s = it.s, on = !it.hidden && vis(s.x, s.y); s.visible = on;
+      if (on) s.rotation = Math.sin(t * it.sp + it.ph + s.x * 0.01) * it.amp * 0.0175;
+    }
+    for (const w of this.waves) { // a stripe swells, slides across the grid and thins out again
+      const on = vis(w.x, w.y); w.s.visible = on;
+      if (on) { const p = Math.sin(t * w.sp + w.ph), a = Math.max(0, p); w.s.setAlpha(a * 0.55).setScale(0.5 * w.len * (0.35 + 0.65 * a), 0.5).setPosition(w.x - p * 5, w.y + p * 2.5); }
+    }
+    // surf cycle: 5s, a ring creeps in toward the beach, brightens, and fades; the four chunks run out of step
+    for (const l of this.laps) {
+      const p = ((t / 5 + l.c * 0.23) % 1), pos = p * 2, env = Math.sin(Math.PI * p);
+      l.setAlpha(Math.max(0, 1 - Math.abs(pos - l.f)) * env * 0.75);
+    }
+    for (const b of this.birds) {
+      b.a += b.w * 0.016; // fixed step is fine for a lazy circle
+      const o = BIRDS[b.kind], at = (a) => { const wob = 1 + Math.sin(a * 2 + b.ph) * 0.06; return [b.cx + Math.cos(a) * b.R * wob, b.cy + Math.sin(a) * b.R * wob]; };
+      const [x0, y0] = at(b.a), [x1, y1] = at(b.a + Math.sign(b.w) * 0.02), p = toScreen(x0, y0), k = birdHeading(x1 - x0, y1 - y0);
+      const f = Math.sin(t * 0.4 + b.ph) > o.glide ? Math.floor((t * o.flap + b.ph) % 2) : 0; // now and then it glides
+      const key = `${b.kind}${k}f${f}`, skey = `${b.kind}S${k}f${f}`;
+      b.s.setTexture(key).setOrigin(...BIRD_FEET[key]).setPosition(p.x, p.y - b.h + Math.sin(t * 1.1 + b.ph) * 4).setAlpha(edge(p.x, p.y - b.h, 0.3, 1.5));
+      b.sh.setTexture(skey).setOrigin(...BIRD_FEET[skey]).setPosition(p.x + b.h * 0.45, p.y + b.h * 0.15).setAlpha(0.16 * edge(p.x + b.h * 0.45, p.y + b.h * 0.15, 0.3, 1.5));
+    }
+  }
+}
+//# sourceURL=slop-town/src/life.js
+// Lots: zoned tiles grouped into 1x1, 1x2, 2x2 and 3x3 plots, one building each. No drawing here, so the town's rules
+// (sim.js) and the tests can use it without a browser.
+import { level } from 'slop/iso.js';
+import { LH } from 'slop/config.js';
+
+export const SIZES = { '1x1': [1, 1], '1x2': [2, 1], '2x2': [2, 2], '3x3': [3, 3] };
+export const VARIANTS = 12; // looks per kind (each look is one texture)
+export const hash = (...n) => { let h = 0x811c9dc5; for (const v of n) { h = Math.imul(h ^ (v | 0), 0x01000193); h ^= h >>> 15; } h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+export const lotKey = (L) => `${L.zone}:${L.x},${L.y}:${L.a}x${L.b}`;
+// lowest and highest corner of an a x b patch of ground
+export const span = (terrain, x, y, a, b) => { let lo = 99, hi = -1; for (let j = 0; j <= b; j++) for (let i = 0; i <= a; i++) { const l = level(terrain, x + i, y + j); lo = Math.min(lo, l); hi = Math.max(hi, l); } return [lo, hi]; };
+// may a lot (or a civic building) stand on this patch: at most one level out of flat
+export const flatEnough = (terrain, x, y, a, b) => { if (a * b === 1) return true; const [lo, hi] = span(terrain, x, y, a, b); return hi - lo <= 1; };
+
+// The lot at (x, y), a by b tiles. Its look (seed) and, for a 2x2, a stand-in land value come from the map seed and
+// its place, so the same zones always give the same town.
+export function makeLot(terrain, seed, x, y, a, b, zone) {
+  const [lo, hi] = span(terrain, x, y, a, b), size = a * b === 1 ? '1x1' : a * b === 2 ? '1x2' : a === 2 ? '2x2' : '3x3', v = hash(seed, x, y, 7);
+  return { x, y, a, b, zone, size, long: b > a, value: size === '2x2' ? (v < 0.35 ? 'low' : v < 0.75 ? 'medium' : 'high') : undefined, seed: 1 + Math.floor(hash(seed, x, y, a * 5 + b) * VARIANTS), hi, drop: (hi - lo) * LH };
+}
+
+// Fills the zoned tiles with lots. It reads the tiles row by row and, at the first one not yet in a lot, lays the
+// biggest plot the map seed picks for that spot: a 3x3, a 2x2, a pair or a single. So lots line up with the corner of
+// whatever block was zoned, and a block 6 tiles deep fills with whole 3x3 and 2x2 lots. A lot needs one zone
+// throughout and ground no more than one level out of flat. A size that would leave a strip one tile wide beside or
+// below it is passed over when another fits. Patches of the map take only small plots, for variety.
+//   keep  lots that stay exactly as they are (a lot with a building on it is never regrouped)
+//   cap   (x, y) => the biggest lot side allowed on that tile: 3 (anything), 2 (no 3x3) or 1 (no 2x2 either)
+//   front (x, y, a, b) => the side a building on that patch would turn its front to: 'x', 'y' or null (see City.facing).
+//         A pair's building has its front on a long side, so where a pair could lie either way it is laid the way
+//         that puts that side on the street.
+export function packLots(zones, terrain, seed, { keep = [], cap, front } = {}) {
+  const used = new Set(), lots = [], at = (x, y) => zones.get(`${x},${y}`);
+  for (const L of keep) { lots.push(L); for (let j = 0; j < L.b; j++) for (let i = 0; i < L.a; i++) used.add(`${L.x + i},${L.y + j}`); }
+  const tiles = [...zones.keys()].map((k) => k.split(',').map(Number)).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  const open = (x, y, z) => at(x, y) === z && !used.has(`${x},${y}`);
+  const fits = (x, y, a, b, z) => {
+    for (let j = 0; j < b; j++) for (let i = 0; i < a; i++) if (!open(x + i, y + j, z) || (cap && a === b && cap(x + i, y + j) < a)) return false;
+    return flatEnough(terrain, x, y, a, b);
+  };
+  const run = (x, y, dx, dy, z) => { let n = 0; while (n < 7 && open(x + n * dx, y + n * dy, z)) n++; return n; }; // free tiles in a row from here
+  for (const [x, y] of tiles) {
+    const z = at(x, y); if (used.has(`${x},${y}`)) continue;
+    const across = run(x, y, 1, 0, z), down = run(x, y, 0, 1, z), h = hash(seed, x, y, 3);
+    // about a third of the map, in patches of 4 x 4 tiles, is small plots: streets of houses, shops and workshops
+    const small = hash(seed, x >> 2, y >> 2, 9) < 0.32;
+    // the square sizes that fit, best first: one that leaves no one-tile strip, then the seed's choice
+    const sq = small ? null : [3, 2].filter((s) => fits(x, y, s, s, z)).map((s) => ({ s, bad: (across - s === 1) + (down - s === 1) })).sort((p, q) => p.bad - q.bad || (h < 0.3 ? q.s - p.s : p.s - q.s))[0];
+    const pair = hash(seed, x, y, 5) < (small ? 0.55 : 1);
+    const across2 = !sq && pair && fits(x, y, 2, 1, z), down2 = !sq && pair && fits(x, y, 1, 2, z);
+    const onX = across2 && down2 && front ? (front(x, y, 2, 1) === 'y') - (front(x, y, 1, 2) === 'x') : 0; // 1: only lying across looks onto a street; -1: only lying down the map does
+    const [a, b] = sq ? [sq.s, sq.s] : across2 && (!down2 || (onX ? onX > 0 : hash(seed, x, y, 11) < 0.5)) ? [2, 1] : down2 ? [1, 2] : [1, 1];
+    for (let j = 0; j < b; j++) for (let i = 0; i < a; i++) used.add(`${x + i},${y + j}`);
+    lots.push(makeLot(terrain, seed, x, y, a, b, z));
+  }
+  return lots;
+}
+//# sourceURL=slop-town/src/lots.js
+import Phaser from 'phaser';
+import { COLORS, ZONES, MAP, TW, TH, LH, MAXL } from 'slop/config.js';
+import { toScreen, toTile, inBounds, makeTerrain, parseSeed, rng, corner, quad, lift, level, edge } from 'slop/iso.js';
+import { lotSpec, buildingTexture, ruinTexture, rubbleTexture } from 'slop/buildings.js';
+import { span } from 'slop/lots.js';
+import { City } from 'slop/sim.js';
+import { loadJSON } from 'slop/data.js';
+import { civicSpec, drawCivic } from 'slop/civic.js';
+import { bakeTerrain, makeClouds } from 'slop/art.js';
+import { Life, makeLifeArt } from 'slop/life.js';
+import { Air, makeAirArt } from 'slop/air.js';
+import { Sea, makeSeaArt } from 'slop/sea.js';
+import { createMusic } from 'slop/music.js';
+import { createHud, fmt } from 'slop/hud.js';
+import { createUi } from 'slop/ui.js';
+import { view as viewOf, tint } from 'slop/overlay.js';
+import { skyTint } from 'slop/sky.js';
+import { Night, makeGlowArt, MAX_LIGHTS } from 'slop/night.js';
+import { Net } from 'slop/net.js';
+import { NavLights } from 'slop/navlights.js';
+import { Sites, makeSiteArt } from 'slop/site.js';
+import { Pops } from 'slop/pops.js';
+import { Fires, makeFireArt } from 'slop/fire.js';
+import { crowd } from 'slop/bustle.js';
+import { GROUPS, toolIcon, toolName, isCivic } from 'slop/tools.js';
+
+const E = await loadJSON('economy.json'); // every price and rule of the town (see sim.js)
+const PICKS = ZONES; // 1 to 3; keys 4 to 9 are the GROUPS; 0 is demolish
+const NET_COLOR = 0xffd84a, NETS = ['road', 'power', 'pipe'], SAVE = 'slop-town:town';
+const $ = (id) => document.getElementById(id);
+const Q = new URLSearchParams(location.search), TEST = Q.has('test');
+const music = createMusic();
+const bus = new EventTarget(); // the settings panel tells the scene about new seeds
+const randomSeed = () => String(Math.floor(Math.random() * 1e6));
+const startSeed = Q.get('seed') || randomSeed();
+// The splash screen has a map of its own, always an island; a whole day and night there passes in DEMO_DAY seconds, starting late in the afternoon.
+const islandSeed = () => { for (let s = Math.floor(Math.random() * 1e6); ; s++) if (makeTerrain(s).kind === 'island') return String(s); };
+const DEMO_DAY = 100, DEMO_DUSK = 0.68;
+const typing = () => document.activeElement?.tagName === 'INPUT' && document.activeElement.type !== 'range' && document.activeElement.type !== 'checkbox';
+const hud = createHud($, typing);
+const ui = createUi($, { pops: (p) => bus.dispatchEvent(new CustomEvent('pops', { detail: p })), goto: (x, y) => bus.dispatchEvent(new CustomEvent('goto', { detail: [x, y] })), spot: () => bus.dispatchEvent(new Event('spot')), view: (k) => bus.dispatchEvent(new CustomEvent('view', { detail: k })), change: () => bus.dispatchEvent(new Event('change')) });
+const poly = (g, pts, color, a = 1) => { g.fillStyle(color, a).beginPath().moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) g.lineTo(p[0], p[1]); g.closePath().fillPath(); };
+// a tile's raised corners, pulled in toward its middle by k
+const tileAt = (t, x, y, k = 1) => { const q = quad(t, x, y), mx = q.reduce((a, p) => a + p.x, 0) / 4, my = q.reduce((a, p) => a + p.y, 0) / 4; return q.map((p) => [mx + (p.x - mx) * k, my + (p.y - my) * k]); };
+const insidePoly = (pts, x, y) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
+const coin = (n) => `<b>◎ ${fmt(n)}</b>`;
+// the town kept between visits: { seed, city }. Not in a test, so a test always starts clean.
+const store = { get() { try { return TEST ? null : JSON.parse(localStorage.getItem(SAVE)); } catch { return null; } }, set(v) { try { if (!TEST) localStorage.setItem(SAVE, JSON.stringify(v)); } catch { /* no room, or no storage: the town just isn't kept */ } }, clear() { try { localStorage.removeItem(SAVE); } catch { /* nothing to clear */ } } };
+
+// Sprites are drawn at twice their shown size, so zoomed out several texels land on one screen pixel and plain
+// bilinear sampling skips most of them (jagged edges, shimmer). Mipmaps fix that, but WebGL 1 only makes them for
+// power-of-two textures: so every canvas texture is padded up to one, and its frame kept at the real size.
+function mipTextures(textures) {
+  const add = textures.addCanvas.bind(textures), pot = (n) => 2 ** Math.ceil(Math.log2(Math.max(1, n)));
+  const pad = (c, W, H) => { const o = document.createElement('canvas'); o.width = W; o.height = H; o.getContext('2d').drawImage(c, 0, 0); return o; };
+  // Phaser makes power-of-two textures repeat, which with mipmaps bleeds one edge into the opposite one (a line
+  // where two terrain pieces meet), so they are all set to clamp
+  const CLAMP = 0x812f, make = textures.createCanvas.bind(textures);
+  textures.createCanvas = (...a) => { const tex = make(...a); if (tex) { const re = tex.refresh.bind(tex); tex.refresh = () => { re(); tex.setWrap(CLAMP); return tex; }; tex.setWrap(CLAMP); } return tex; };
+  textures.addCanvas = (key, c, skip) => {
+    const w = c.width, h = c.height, W = pot(w), H = pot(h);
+    if (W === w && H === h) { const tex = add(key, c, skip); tex?.setWrap(CLAMP); return tex; }
+    const tex = add(key, pad(c, W, H), skip); if (!tex) return tex;
+    tex.setWrap(CLAMP); tex.get().setSize(w, h, 0, 0);
+    const data = tex.setDataSource.bind(tex); tex.setDataSource = (d) => { data(pad(d, W, H)); tex.setWrap(CLAMP); }; // the normal map must match
+    return tex;
+  };
+}
+
+// A civic building's texture, made once per look. Returns { key, foot }.
+const civicFeet = new Map();
+function civicTexture(scene, spec) {
+  const key = 'civ:' + JSON.stringify(spec);
+  if (!scene.textures.exists(key) || !civicFeet.has(key)) { const b = drawCivic(spec); if (scene.textures.exists(key)) scene.textures.remove(key); scene.textures.addCanvas(key, b.canvas)?.setDataSource(b.normal); civicFeet.set(key, b.foot); }
+  return { key, foot: civicFeet.get(key) };
+}
+// The little signs that float over a building going without something: a bolt (power), a drop (water), a road.
+function makeMarks(scene) {
+  const draw = { power: (x) => { x.fillStyle = '#ffd84a'; x.beginPath(); x.moveTo(26, 8); x.lineTo(14, 26); x.lineTo(22, 26); x.lineTo(18, 40); x.lineTo(34, 20); x.lineTo(25, 20); x.closePath(); x.fill(); },
+    water: (x) => { x.fillStyle = '#3fd0ff'; x.beginPath(); x.moveTo(24, 8); x.bezierCurveTo(36, 24, 36, 40, 24, 40); x.bezierCurveTo(12, 40, 12, 24, 24, 8); x.fill(); },
+    road: (x) => { x.fillStyle = '#c9cde0'; x.beginPath(); x.moveTo(18, 10); x.lineTo(30, 10); x.lineTo(36, 40); x.lineTo(12, 40); x.closePath(); x.fill(); x.fillStyle = '#2b2f4f'; for (const y of [14, 23, 32]) x.fillRect(23, y, 2, 5); } };
+  for (const [k, f] of Object.entries(draw)) {
+    const c = document.createElement('canvas'); c.width = c.height = 48; const x = c.getContext('2d');
+    x.fillStyle = 'rgba(21,24,55,.9)'; x.beginPath(); x.arc(24, 24, 23, 0, 7); x.fill(); x.strokeStyle = '#ff4d5e'; x.lineWidth = 3; x.beginPath(); x.arc(24, 24, 21.5, 0, 7); x.stroke(); f(x);
+    scene.textures.addCanvas('mark-' + k, c);
+  }
+}
+
+class Boot extends Phaser.Scene {
+  constructor() { super('boot'); }
+  preload() {
+    this.load.on('progress', (p) => { $('load').firstElementChild.style.width = `${Math.round(90 + p * 10)}%`; }); // the first 90% was the game itself arriving
+    this.load.svg('logo', 'assets/logo.svg', { width: 176, height: 176 });
+  }
+  create() {
+    mipTextures(this.textures);
+    makeClouds(this); makeLifeArt(this); makeAirArt(this); makeSeaArt(this); makeGlowArt(this); makeMarks(this); makeSiteArt(this); makeFireArt(this);
+    $('load').classList.add('done');
+    const play = $('play');
+    play.disabled = false; play.textContent = 'Play';
+    play.addEventListener('click', () => { music.start(); start(this.game); }, { once: true }); // audio needs this click
+    play.focus();
+    this.scene.start('town');
+  }
+}
+
+class Town extends Phaser.Scene {
+  constructor() { super('town'); }
+  create() {
+    this.builds = new Map(); this.civs = new Map(); this.marks = new Map(); this.wins = new Set(); this.tool = null; this.drag = null; this.pan = null; this.turn = false; this.view = 'town'; this.hintT = 0; this.chunks = []; this.saveT = 0; this.cars = 0;
+    const cam = this.cameras.main;
+    cam.setBackgroundColor(COLORS.bg);
+    this.night = new Night(this); this.dim = [];
+    // everything that can be lit is: sprites take the ambient colour and the lamp, window and headlight lights
+    this.sys.events.on('addedtoscene', (o) => { if (o.setLighting && !o.noLight) o.setLighting(true); });
+
+    this.gridGfx = this.add.graphics().setDepth(2); this.dim.push(this.gridGfx);
+    this.zoneGfx = this.add.graphics().setDepth(3); this.dim.push(this.zoneGfx);
+    this.overGfx = this.add.graphics().setDepth(5.2); // the map views, laid over everything on the ground
+    this.pipeGfx = this.add.graphics().setDepth(5.3).setVisible(false);
+    this.hover = this.add.graphics().setDepth(5.5); this.pinGfx = this.add.graphics().setDepth(5.45); // what a tool would do, or what is pointed at; and what was clicked on to keep its details open
+    this.sites = new Sites(this); this.fires = new Fires(this); this.pops = new Pops(this); this.life = new Life(this); this.air = new Air(this, Math.floor(Math.random() * 1e9)); this.sea = new Sea(this, Math.floor(Math.random() * 1e9));
+    this.dim.push(this.air.g, this.sea.g, this.sea.top);
+    this.addClouds(); this.addFrame();
+    if (Q.has('debug')) window.town = this;
+    this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT', false); // false: don't swallow keys from the seed box
+
+    this.nav = new NavLights(this); this.net = new Net(this); this.demo = !Q.has('nodemo') && !TEST;
+    this.demoT = 0; if (this.demo) this.newWorld(islandSeed(), false); else this.begin(); this.fit(); this.scale.on('resize', () => this.fit());
+    bus.addEventListener('seed', (e) => { store.clear(); this.newWorld(e.detail); });
+    bus.addEventListener('again', () => { store.clear(); this.newWorld(this.seedText); });
+    bus.addEventListener('view', (e) => this.setView(e.detail));
+    bus.addEventListener('pops', (e) => { if (!this.demo) this.pops.show(e.detail, (x, y) => { const p = toScreen(x, y); return { x: p.x, y: p.y - level(this.terrain, Math.floor(x), Math.floor(y)) * LH - 34 }; }); });
+    bus.addEventListener('change', () => { hud.paint(); if (this.view !== 'town') this.drawOverlay(); });
+    bus.addEventListener('spot', () => this.drawPin());
+    bus.addEventListener('goto', (e) => { const [x, y] = e.detail, p = toScreen(x, y); cam.pan(p.x, p.y - level(this.terrain, Math.floor(x), Math.floor(y)) * LH, 450, 'Sine.easeInOut'); if (cam.zoom < 0.7) cam.zoomTo(0.9, 450, 'Sine.easeInOut'); }); // a notification that says where: go and look
+
+    const input = this.input; input.mouse?.disableContextMenu();
+    const onMap = (p) => p.event?.target?.tagName === 'CANVAS';
+    // two fingers: pinch to zoom and drag to move, whatever tool is in hand (one finger draws, or moves the map with no tool)
+    input.addPointer(1);
+    const fingers = () => [input.pointer1, input.pointer2].filter((q) => q?.isDown && q.wasTouch);
+    const grip = (f) => ({ d: Math.hypot(f[0].x - f[1].x, f[0].y - f[1].y) || 1, x: (f[0].x + f[1].x) / 2, y: (f[0].y + f[1].y) / 2 });
+    input.on('pointerdown', (p) => {
+      if (this.demo || !onMap(p)) return;
+      const f = fingers();
+      if (f.length >= 2) { this.drag = null; this.pan = null; this.hover.clear(); this.pinch = { ...grip(f), z: cam.zoom, d0: grip(f).d }; return; }
+      if (p.rightButtonDown() || p.middleButtonDown()) { // a right click lets go: of what was being drawn, else of the tool, else of what is being inspected. Dragging with it still pans.
+        this.let = { moved: 0, drawing: !!this.drag, right: p.rightButtonDown() };
+        if (this.drag) { this.drag = null; this.drawHover(p); }
+        return;
+      }
+      if (!this.tool) { this.pan = { moved: 0 }; return; }
+      const at = this.cell(p);
+      if (isCivic(this.tool)) return this.commit([at]);
+      this.drag = { from: at, to: at }; this.drawHover(p);
+    });
+    input.on('pointerup', (p) => {
+      if (this.pinch) { if (!fingers().length) this.pinch = null; return; } // lifting a finger after a pinch is not a tap
+      if (this.let) { const l = this.let; this.let = null; if (l.right && l.moved < 6 && onMap(p) && !l.drawing) this.letGo(); }
+      if (this.pan) { const still = this.pan.moved < 6; this.pan = null; if (still && onMap(p)) this.inspect(...this.cell(p)); }
+      if (this.drag) { const tiles = this.selection(); this.drag = null; this.commit(tiles); this.drawHover(p); }
+    });
+    input.on('pointermove', (p) => {
+      if (this.pinch) {
+        const f = fingers(); if (f.length < 2) return;
+        const g = grip(f); cam.setZoom(Phaser.Math.Clamp(this.pinch.z * g.d / this.pinch.d0, 0.2, 2.5));
+        cam.scrollX -= (g.x - this.pinch.x) / cam.zoom; cam.scrollY -= (g.y - this.pinch.y) / cam.zoom; this.pinch.x = g.x; this.pinch.y = g.y; return;
+      }
+      const dx = p.x - p.prevPosition.x, dy = p.y - p.prevPosition.y;
+      if (p.rightButtonDown() || p.middleButtonDown() || (this.pan && p.isDown)) { cam.scrollX -= dx / cam.zoom; cam.scrollY -= dy / cam.zoom; if (this.let) this.let.moved += Math.abs(dx) + Math.abs(dy); if (this.pan) this.pan.moved += Math.abs(dx) + Math.abs(dy); }
+      else if (this.drag) this.drag.to = this.cell(p);
+      this.drawHover(p);
+    });
+    this.game.canvas.addEventListener('pointerleave', () => { if (!this.drag) this.hover.clear(); ui.peek(); });
+    input.on('wheel', (_p, _o, _dx, dy) => cam.setZoom(Phaser.Math.Clamp(cam.zoom * (dy > 0 ? 0.9 : 1.1), 0.2, 2.5)));
+
+    this.last = Object.fromEntries(GROUPS.map((g) => [g.g, g.kinds[0]]));
+    this.groupIcons();
+    const onTool = (e) => {
+      const b = e.target.closest('.tool'); if (!b) return;
+      if (b.dataset.group) this.pickGroup(b.dataset.group); else this.pick(this.tool === b.dataset.zone ? null : b.dataset.zone);
+    };
+    $('tools').addEventListener('click', onTool); $('flyout').addEventListener('click', onTool);
+    input.keyboard.on('keydown', (e) => {
+      if (typing() || this.demo) return;
+      const n = Number(e.key), z = PICKS[n - 1];
+      if (z) this.pick(z); else if (n >= 4 && n <= 3 + GROUPS.length) this.pickGroup(GROUPS[n - 4].g, true);
+      else if (e.key === '0' || e.key === 'b' || e.key === 'B') this.pick(this.tool === 'demolish' ? null : 'demolish');
+      else if (e.key === 'r' || e.key === 'R') { this.turn = !this.turn; this.drawHover(this.input.activePointer); }
+      else if (e.key === 'Escape') this.dropAll(); // everything in hand goes at once: what was being drawn, the tool, and what was being looked at
+    });
+    $('opt-grid').addEventListener('change', (e) => this.gridGfx.setVisible(e.target.checked && this.view === 'town'));
+    addEventListener('pagehide', () => this.save());
+    this.game.events.once(Phaser.Core.Events.POST_RENDER, () => requestAnimationFrame(reveal)); // the first picture of the town
+    if (TEST) window.__slop = { E, scene: this, hud, ui, get city() { return this.scene.city; }, selfTest: () => selfTest(this) };
+  }
+
+  // Play: the town kept from last time, if it is of this map; else a new one
+  begin() { const s = store.get(), keep = s && (!Q.get('seed') || Q.get('seed') === s.seed); this.newWorld(keep ? s.seed : startSeed, true, keep ? s.city : null); }
+  save() { if (!this.demo && this.city && !this.city.lost) store.set({ seed: this.seedText, city: this.city.toJSON() }); }
+
+  // (re)generate the map for a seed (a number or any text) and found a town on it, or bring back a saved one
+  newWorld(seedText, record = true, saved = null) {
+    const seed = String(seedText);
+    this.terrain = makeTerrain(parseSeed(seed)); this.seedNum = parseSeed(seed); this.seedText = seed; this.clearBuilds();
+    for (const c of this.chunks) c.destroy();
+    this.chunks = bakeTerrain(this, this.terrain).map(([key, x, y]) => this.add.image(x, y, key).setOrigin(0).setDepth(0));
+    this.life.build(this.terrain, parseSeed(seed)); this.sea.build(this.terrain); this.drawGrid(); this.net.clear(); this.netSig = '';
+    let city = null;
+    if (saved) try { city = City.from(E, this.terrain, saved); } catch (err) { console.warn('the saved town could not be read', err); }
+    this.city = city ?? new City(E, this.terrain, { seed: this.seedNum, mode: $('ng-mode').value });
+    if (this.demo) this.buildDemo();
+    this.syncAll();
+    if (!this.demo) { hud.attach(this.city); ui.attach(this.city); }
+    bus.seed = seed; bus.built = () => !this.demo && this.city.roads.size + this.city.zones.size + this.city.civics.size > 0;
+    if (!record) return;
+    const u = new URL(location.href); u.searchParams.set('seed', seed); history.replaceState(null, '', u);
+  }
+
+  // The splash town: a small place on an island's shore, on the flattest dry ground toward the east coast so the sea
+  // (and a passing ship) is in the picture. A main street, two cross streets and a back road; homes at the west end and
+  // along the back road, shops and offices in the middle, works and the power line out east. It is built in one go.
+  buildDemo() {
+    const t = this.terrain, W = 16, H = 12, c = MAP.n / 2, tx = c + 9, ty = c + 2, city = this.city; let best = null;
+    for (let y0 = 4; y0 < MAP.n - H - 4; y0++) for (let x0 = 4; x0 < MAP.n - W - 4; x0++) {
+      let lo = 9, hi = 0, wet = false;
+      for (let y = y0; y <= y0 + H && !wet; y++) for (let x = x0; x <= x0 + W; x++) { if (y < y0 + H && x < x0 + W && t[y][x] === 'w') { wet = true; break; } const l = level(t, x, y); lo = Math.min(lo, l); hi = Math.max(hi, l); }
+      const score = wet ? 1e9 : (hi - lo) * 100 + Math.hypot(x0 + W / 2 - tx, y0 + H / 2 - ty);
+      if (!best || score < best.score) best = { score, x0, y0 };
+    }
+    const { x0, y0 } = best, roads = [], power = [], at = (x, y) => [x0 + x, y0 + y];
+    for (let x = 0; x < W; x++) roads.push(at(x, 6));
+    for (let y = 0; y < H; y++) roads.push(at(4, y));
+    for (let y = 2; y < 6; y++) roads.push(at(10, y));
+    for (let x = 5; x < 10; x++) roads.push(at(x, 2));
+    for (let x = 5; x < W; x++) power.push(at(x, 10));
+    city.coins = 1e9; city.apply('road', roads); city.apply('power', power);
+    const zone = (x, y, w, h, z) => { const tiles = []; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) tiles.push(at(x + i, y + j)); city.apply(z, tiles); };
+    zone(1, 3, 3, 3, 'r'); zone(0, 7, 4, 2, 'r'); zone(2, 0, 2, 2, 'r'); zone(5, 0, 4, 2, 'r'); zone(5, 7, 2, 1, 'r'); zone(11, 3, 2, 1, 'r');
+    zone(5, 3, 5, 3, 'c'); zone(7, 7, 3, 2, 'c'); zone(11, 5, 2, 1, 'c');
+    zone(11, 7, 5, 3, 'i'); zone(13, 3, 3, 3, 'i');
+    city.fill();
+    this.townAt = toScreen(x0 + W / 2 + 3, y0 + H / 2); this.sea.near = [x0 + W / 2 + 8, y0 + H / 2]; this.sea.first = 'ship'; this.sea.jump = true; this.sea.next = (this.sim || 0) + 1;
+    this.fit();
+  }
+  // Play: the splash town goes, and the player's own map takes the island's place
+  endDemo() { if (!this.demo) return; this.demo = false; this.sea.near = null; this.sea.first = null; this.begin(); this.fit(); }
+
+  drawGrid() { // tile lines that follow the ground
+    const g = this.gridGfx.clear().lineStyle(1, 0xffffff, 0.14), t = this.terrain;
+    for (let i = MAP.lo; i <= MAP.hi; i++) {
+      const a = [], b = [];
+      for (let j = MAP.lo; j <= MAP.hi; j++) { a.push(corner(t, i, j)); b.push(corner(t, j, i)); }
+      g.strokePoints(a, false, false).strokePoints(b, false, false);
+    }
+  }
+
+  fit() { // buildable square on screen, centred
+    const { width, height } = this.scale, cam = this.cameras.main, side = 24;
+    if (this.demo && this.townAt) { // the splash: the little night town, pushed right to leave room for the card on a wide screen
+      const wide = width >= 900, z = Phaser.Math.Clamp(Math.min((wide ? width * 0.64 : width) / 1350, height / 760), 0.45, 0.8), c = this.townAt;
+      cam.setZoom(z); cam.centerOn(c.x - (wide ? width * 0.15 : 0) / z, c.y); return;
+    }
+    cam.setZoom(Math.min(width / (side * TW + 220), (height - 150) / (side * TH + 200)));
+    cam.centerOn(0, ((MAP.lo + MAP.hi) * TH) / 2);
+  }
+
+  // Clouds, their shadows and birds drift past the map's edge; this frame, in the background colour, covers
+  // everything outside the map diamond so nothing spills off it.
+  addFrame() {
+    const W = (MAP.n * TW) / 2, H = (MAP.n * TH) / 2, B = 1e5, g = this.add.graphics().setDepth(10);
+    for (const pts of [
+      [[0, 0], [W, H], [B, H], [B, -B], [0, -B]], [[W, H], [0, 2 * H], [0, B], [B, B], [B, H]],
+      [[0, 2 * H], [-W, H], [-B, H], [-B, B], [0, B]], [[-W, H], [0, 0], [0, -B], [-B, -B], [-B, H]],
+    ]) poly(g, pts, COLORS.bg);
+  }
+
+  // Clouds drift slowly. Each throws a shadow on the ground; the cloud itself fades out as you zoom in,
+  // so up close you mostly just see the shadows pass over the land, and zoomed right out you see the clouds.
+  addClouds() {
+    const r = rng(11), W = MAP.n * TW / 2;
+    this.clouds = [];
+    for (let i = 0; i < 12; i++) {
+      const sc = 1.1 + r() * 1.1, x = (r() * 2 - 1) * W, y = 150 + r() * MAP.n * TH * 0.9, key = 'cloud' + (i % 3);
+      const shadow = this.add.image(x, y, 'shadow' + (i % 3)).setTint(0x0a0c24).setAlpha(0.26).setScale(sc, sc * 0.6).setDepth(6);
+      const cloud = this.add.image(x, y, key).setScale(sc, sc * 0.6).setDepth(7);
+      this.clouds.push({ cloud, shadow, speed: 6 + r() * 8, lift: 120 + r() * 80 });
+    }
+    this.wrap = W + 600;
+  }
+
+  update(time, delta) {
+    const cam = this.cameras.main, dt = delta / 1000;
+    if (hud.tick()) this.afterTick();
+    this.sim = (this.sim || 0) + dt * hud.rate(); // the world's own clock: everything that moves runs on it, so Pause stops it and 3x speeds it up
+    const sdt = dt * hud.rate();
+    { const tint = skyTint(this.demo ? (DEMO_DUSK + (this.demoT += dt) / DEMO_DAY) % 1 : hud.phase()); this.net.update(sdt); this.nav.update(this.sim, this.air, this.sea); this.night.update(tint, dt); this.air.craft?.s.setTint(tint); this.lightWindows(this.sim); const a = 1 - 0.6 * this.night.dark; for (const g of this.dim) g.setAlpha(a); this.sky?.(tint); }
+    const blink = 0.65 + 0.35 * Math.sin(time / 260); for (const m of this.marks.values()) m.setAlpha(blink);
+    if (!this.demo && (this.saveT += dt) > 15) { this.saveT = 0; this.save(); }
+    // WASD / arrows pan, clamped to the map
+    if (!typing()) {
+      const k = this.keys, dx = (k.D.isDown || k.RIGHT.isDown) - (k.A.isDown || k.LEFT.isDown), dy = (k.S.isDown || k.DOWN.isDown) - (k.W.isDown || k.UP.isDown);
+      if (dx || dy) { const v = (650 * dt) / cam.zoom / Math.hypot(dx, dy); cam.scrollX += dx * v; cam.scrollY += dy * v; }
+    }
+    const W = (MAP.n * TW) / 2, cx = Phaser.Math.Clamp(cam.scrollX + cam.width / 2, -W, W), cy = Phaser.Math.Clamp(cam.scrollY + cam.height / 2, 0, MAP.n * TH);
+    cam.scrollX = cx - cam.width / 2; cam.scrollY = cy - cam.height / 2;
+
+    // clouds: fully visible when zoomed out, almost gone when zoomed in; aircraft fade the same way, by height
+    const t = Phaser.Math.Clamp((cam.zoom - 0.4) / 0.5, 0, 1), alpha = 0.9 - 0.84 * t;
+    const high = Phaser.Math.Clamp((cam.zoom - 0.6) / 0.6, 0, 1); // aircraft start fading a little later
+    this.pops.update(dt, cam.zoom); this.life.update(this.sim); this.sites.update(this.sim, sdt, this.view === 'town'); this.fires.update(this.sim, sdt, this.view === 'town'); this.air.update(this.sim, high); this.sea.update(this.sim); if (this.demo && !this.sea.it && !this.sea.first) { this.sea.first = 'ship'; this.sea.next = Math.min(this.sea.next, this.sim + 8); } // the splash always has a ship on the way
+    for (const c of this.clouds) {
+      c.cloud.x += c.speed * sdt; if (c.cloud.x > this.wrap) c.cloud.x = -this.wrap;
+      c.cloud.setAlpha(alpha * edge(c.cloud.x, c.cloud.y, 1.5, 3.5)); // clouds are wide, so they start to go well before the edge
+      c.shadow.setPosition(c.cloud.x + c.lift * 0.5, c.cloud.y + c.lift + 40); c.shadow.setAlpha(0.26 * edge(c.shadow.x, c.shadow.y, 1.5, 3.5));
+    }
+  }
+
+  groupIcons() { for (const g of GROUPS) $('tools').querySelector(`[data-group="${g.g}"] img`).src = toolIcon(this.last[g.g]); }
+  // A group button picks the kind used last; pressing it again puts the tool away. From the keyboard, pressing it again
+  // steps to the group's next kind instead.
+  pickGroup(g, cycle) {
+    const grp = GROUPS.find((x) => x.g === g), at = grp.kinds.indexOf(this.tool);
+    if (at < 0) return this.pick(this.last[g]);
+    if (cycle && grp.kinds.length > 1) return this.pick(grp.kinds[(at + 1) % grp.kinds.length]);
+    this.pick(null);
+  }
+  // Esc: nothing is left in hand. With no tool the pointer only looks: whatever it is over shows its details.
+  dropAll() {
+    const had = this.tool || this.drag; this.drag = null;
+    if (this.tool) this.pick(null); else this.hover.clear();
+    ui.show(); if (had) this.drawHover(this.input.activePointer);
+  }
+  // what a right click puts down: the tool, or else what is being inspected, or else the map view
+  letGo() {
+    if (this.tool) this.pick(null);
+    else if (ui.spot()) ui.show();
+    else if (this.view !== 'town') ui.setView('town');
+  }
+  pick(z) {
+    this.tool = z; this.drag = null;
+    const grp = GROUPS.find((g) => g.kinds.includes(z));
+    if (grp) { this.last[grp.g] = z; this.groupIcons(); }
+    for (const b of document.querySelectorAll('#tools .tool')) b.setAttribute('aria-pressed', String(b.dataset.group ? b.dataset.group === grp?.g : b.dataset.zone === z));
+    const fly = $('flyout');
+    fly.hidden = !(grp && grp.kinds.length > 1);
+    if (!fly.hidden) {
+      fly.innerHTML = grp.kinds.map((k) => `<button class="tool" data-zone="${k}" type="button" aria-pressed="${k === z}"><img class="ico" alt="" src="${toolIcon(k)}"><span>${toolName(k)}</span></button>`).join('');
+      const at = $('tools').querySelector(`[data-group="${grp.g}"]`).getBoundingClientRect(), box = $('tools').getBoundingClientRect(); fly.style.top = 'auto';
+      if (document.body.classList.contains('compact')) { fly.style.left = fly.style.right = '8px'; fly.style.bottom = `${innerHeight - box.top + 8}px`; } // a row above the tools
+      else { fly.style.right = 'auto'; fly.style.left = `${box.right + 8}px`; fly.style.bottom = `${Math.max(14, innerHeight - at.bottom - 6)}px`; } // beside them, its bottom level with the button's
+    }
+    this.hover.clear(); this.drawPipes(); ui.peek(); ui.hand(z ? { r: 'Residential zone', c: 'Commercial zone', i: 'Industrial zone', demolish: 'Demolish' }[z] ?? toolName(z) : null); this.input.setDefaultCursor(z ? 'crosshair' : 'default');
+    if (z) { ui.show(); this.hint(this.priceOf(z), true, 2600); } else { clearTimeout(this.hintT); $('hint').hidden = true; }
+  }
+  // what a tool costs, said once when it is picked up
+  priceOf(z) {
+    const N = E.networks, u = this.city.spec(z);
+    if (ZONES.includes(z)) return `${{ r: 'Residential', c: 'Commercial', i: 'Industrial' }[z]} zone · ${coin(E.zoning.permit_per_tile[z])} a tile · drag a rectangle`;
+    if (z === 'demolish') return this.view === 'water' ? 'Demolish pipes · drag a rectangle' : 'Demolish · drag a rectangle';
+    if (NETS.includes(z)) return `${toolName(z)} · ${coin(N[z].build)} a tile · drag a line`;
+    return `${toolName(z)} · ${coin(u.build)}, then ${coin(u.upkeep)} a year${u.size[0] !== u.size[1] ? ' · R turns it' : ''}`;
+  }
+  // Which tile is under the pointer. Raised ground sits higher on screen than its flat spot, so look along the
+  // column of tiles in front of the flat guess and take the frontmost one whose raised outline holds the point.
+  cell(p) {
+    const w = this.cameras.main.getWorldPoint(p.x, p.y), [a, b] = toTile(w.x, w.y), K = Math.ceil((MAXL * LH) / TH) + 1;
+    let best = null;
+    for (let k = 0; k <= K; k++) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const x = a + k + i, y = b + k + j;
+      if (inBounds(x, y) && (!best || x + y > best[0] + best[1]) && insidePoly(tileAt(this.terrain, x, y), w.x, w.y)) best = [x, y];
+    }
+    return best || [a, b];
+  }
+  // the tiles a drag covers: a rectangle for zones and demolishing, a line with one corner for roads, lines and pipes
+  selection() {
+    const { from: [x0, y0], to: [x1, y1] } = this.drag, out = [];
+    if (NETS.includes(this.tool)) {
+      const sx = Math.sign(x1 - x0) || 1, sy = Math.sign(y1 - y0) || 1, wide = Math.abs(x1 - x0) >= Math.abs(y1 - y0);
+      if (wide) { for (let x = x0; x !== x1 + sx; x += sx) out.push([x, y0]); for (let y = y0 + sy; y !== y1 + sy && y1 !== y0; y += sy) out.push([x1, y]); }
+      else { for (let y = y0; y !== y1 + sy; y += sy) out.push([x0, y]); for (let x = x0 + sx; x !== x1 + sx && x1 !== x0; x += sx) out.push([x, y1]); }
+      return out;
+    }
+    const max = E.zoning.max_rectangle_tiles, xa = Math.min(x0, x1), ya = Math.min(y0, y1);
+    let w = Math.abs(x1 - x0) + 1, h = Math.abs(y1 - y0) + 1; while (w * h > max) { if (w > h) w--; else h--; }
+    const xs = x1 < x0 ? x0 - w + 1 : xa, ys = y1 < y0 ? y0 - h + 1 : ya;
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) out.push([xs + i, ys + j]);
+    return out;
+  }
+  opts() { return { turn: this.turn, pipes: this.tool === 'demolish' && this.view === 'water' }; }
+  // The tool's footprint under the pointer (or the whole drag), in its colour where it can go and red where it can't,
+  // with what it would cost. With no tool: the outline of whatever is under the pointer.
+  drawHover(p) {
+    const g = this.hover.clear(); if (this.demo) return;
+    if (p.event?.target?.tagName !== 'CANVAS') return void ui.peek();
+    const at = this.cell(p), t = this.terrain, outline = (pts, col, w = 2) => g.lineStyle(w, col, 1).strokePoints(pts.map(([a, b]) => ({ x: a, y: b })), true);
+    if (!this.tool) { // what a click would look at
+      if (!inBounds(...at) || this.pan?.moved > 6) return void ui.peek();
+      if (!p.wasTouch) ui.peek(...at); // its details, for as long as the pointer is on it (a click keeps them open)
+      const a = this.city.at(...at), o = a.civic || (a.lot?.state !== 'empty' && a.lot) || { x: at[0], y: at[1], a: 1, b: 1 };
+      return void outline([corner(t, o.x, o.y), corner(t, o.x + o.a, o.y), corner(t, o.x + o.a, o.y + o.b), corner(t, o.x, o.y + o.b)].map((q) => [q.x, q.y]), 0xffffff, 1.5);
+    }
+    const civic = isCivic(this.tool), tiles = this.drag ? this.selection() : [at], plan = this.city.plan(this.tool, tiles, this.opts());
+    const col = this.tool === 'demolish' ? COLORS.bad : COLORS[this.tool] ?? NET_COLOR, ok = new Set(plan.ok.map(([x, y]) => `${x},${y}`));
+    const shown = civic ? (() => { const f = plan.footprint, out = []; for (let j = 0; j < f.b; j++) for (let i = 0; i < f.a; i++) out.push([f.x + i, f.y + j]); return out; })() : tiles;
+    for (const [x, y] of shown) {
+      if (!inBounds(x, y)) continue;
+      const good = ok.has(`${x},${y}`), d = tileAt(t, x, y);
+      poly(g, d, good ? col : COLORS.bad, good ? 0.4 : this.tool === 'demolish' ? 0.08 : 0.22); if (shown.length < 60) outline(d, good ? col : COLORS.bad, 1.5);
+    }
+    if (civic && plan.footprint) { // how far it reaches: a ring (a fire station has two: saved inside the first, the fire held inside the second)
+      const u = this.city.spec(this.tool), f = plan.footprint, c = toScreen(f.x + f.a / 2, f.y + f.b / 2); c.y -= lift(t, f.x + f.a / 2, f.y + f.b / 2);
+      const ring = (r, a) => { if (r) g.lineStyle(2, col === NET_COLOR ? 0xffffff : col, a).strokeEllipse(c.x, c.y, r * TW * Math.SQRT2, r * TH * Math.SQRT2); };
+      ring(u.radius ?? u.pollution_radius, 0.75); ring(u.contain_radius, 0.4);
+    }
+    const n = plan.ok.length, poor = plan.cost > this.city.coins;
+    const free = plan.bridged ? ` · ${plan.bridged} across buildings, free` : '';
+    if (this.drag || civic) this.hint(n ? `${civic ? toolName(this.tool) : `${n} tile${n > 1 ? 's' : ''}`} · ${coin(plan.cost)}${free}${poor ? ' · not enough coins' : ''}` : plan.why, n > 0 && !poor, 1e9);
+  }
+  // do what the tool does to these tiles, and say what it cost or why it could not be done
+  commit(tiles) {
+    const r = this.city.apply(this.tool, tiles, this.opts());
+    if (!r.done) return this.hint(r.why || 'Nothing to do here');
+    this.hint(r.cost ? `−${coin(r.cost)}${r.bridged ? ` · ${r.bridged} across buildings, free` : ''}` : r.bridged ? `Free: the buildings carry the power` : 'Done', true, 1400);
+    this.afterEdit();
+  }
+  inspect(x, y) { if (inBounds(x, y)) ui.show(x, y); else ui.show(); }
+  // the outline of what was clicked on, for as long as its details are kept open
+  drawPin() {
+    const g = this.pinGfx.clear(), at = ui.spot(), t = this.terrain; if (!at || this.demo || !this.city) return;
+    const a = this.city.at(...at), o = a.civic || (a.lot?.state !== 'empty' && a.lot) || { x: at[0], y: at[1], a: 1, b: 1 };
+    g.lineStyle(2.5, 0xffb238, 1).strokePoints([corner(t, o.x, o.y), corner(t, o.x + o.a, o.y), corner(t, o.x + o.a, o.y + o.b), corner(t, o.x, o.y + o.b)], true);
+  }
+  hint(text, ok = false, ms = 1600) { const el = $('hint'); el.innerHTML = text; el.classList.toggle('ok', ok); el.hidden = false; clearTimeout(this.hintT); this.hintT = setTimeout(() => { el.hidden = true; }, ms); }
+
+  // --- the town drawn from the City: called after the player changes something, and after each tick ---
+  afterEdit() { this.syncAll(); hud.paint(); ui.refresh(); this.drawPin(); }
+  afterTick() {
+    this.syncLots();
+    if (this.city.ticks % this.city.tpw === 0) { this.traffic(); if (this.view !== 'town') this.drawOverlay(); this.drawPipes(); }
+    ui.refresh();
+  }
+  syncAll() { this.drawZones(); this.syncNet(); this.syncCivics(); this.syncLots(); this.drawPipes(); this.drawOverlay(); this.life.sync(this.occupied()); }
+  occupied() { const c = this.city, m = new Map(c.zones); for (const k of c.roads) m.set(k, 1); for (const k of c.lines) m.set(k, 1); for (const k of c.civicAt.keys()) m.set(k, 1); return m; } // tiles the trees keep off
+  drawZones() { const g = this.zoneGfx.clear(); for (const [k, z] of this.city.zones) { const [x, y] = k.split(',').map(Number); poly(g, tileAt(this.terrain, x, y, 0.96), COLORS[z], 0.35); } }
+  syncNet() {
+    const c = this.city, sig = `${[...c.roads].join(';')}|${[...c.lines].join(';')}`; if (sig === this.netSig) return; this.netSig = sig;
+    this.net.build(this.terrain, c.roads, c.lines, this.seedNum); this.traffic();
+  }
+  // cars and people on the streets, more as the town fills up (they are only for show). Some are added or sent home to
+  // match, the rest carry on where they are.
+  traffic() {
+    const c = this.city, n = this.demo ? { cars: 8, folk: 16 } : crowd({ roads: c.roads.size, residents: c.stats.residents, jobs: c.stats.jobsAll });
+    this.net.traffic(n.cars, n.folk, this.seedNum);
+  }
+  syncCivics() {
+    const keep = new Set(), t = this.terrain;
+    for (const c of this.city.civics.values()) {
+      keep.add(c.id); if (this.civs.has(c.id)) continue;
+      const [lo, hi] = span(t, c.x, c.y, c.a, c.b), { key, foot } = civicTexture(this, civicSpec(c.kind, c.seed, { turn: c.a !== c.b ? c.turn : undefined, drop: (hi - lo) * LH }));
+      const p = toScreen(c.x + c.a / 2, c.y + c.b / 2); p.y -= hi * LH;
+      this.civs.set(c.id, this.add.image(p.x, p.y, key).setOrigin(...foot).setScale(0.5).setDepth(3.5 + p.y / 1e5));
+    }
+    for (const [id, img] of this.civs) if (!keep.has(id)) { img.destroy(); this.civs.delete(id); }
+  }
+  clearBuilds() { this.pops?.clear(); this.sites?.clear(); this.fires?.clear(); this.pinGfx?.clear(); for (const b of this.builds.values()) b.img.destroy(); this.builds.clear(); for (const c of this.civs.values()) c.destroy(); this.civs.clear(); for (const m of this.marks.values()) m.destroy(); this.marks.clear(); }
+  // One building per lot that has one. Its look comes from the map seed and the lot, so it stays the same until the
+  // lot's state changes: a site (the building rising from the ground), the building, its abandoned self, or rubble.
+  syncLots() {
+    const keep = new Set(), marks = new Set(), city = this.city;
+    const mark = (id, o, what, hi) => { // a sign over something going without
+      marks.add(id); let m = this.marks.get(id);
+      if (!m) { const p = toScreen(o.x + o.a / 2, o.y + o.b / 2); m = this.add.image(p.x, p.y - hi * LH - 26 - 12 * Math.max(o.a, o.b), 'mark-' + what).setScale(0.42).setDepth(5.4).setLighting(false); this.marks.set(id, m); }
+      if (m.texture.key !== 'mark-' + what) m.setTexture('mark-' + what);
+    };
+    for (const L of city.lots.values()) {
+      if (L.state === 'empty') continue;
+      const lit = L.state === 'built' && !(L.dark > 0), sig = `${L.state}|${L.kind}|${L.value}|${lit}`; let v = this.builds.get(L.key);
+      if (!v || v.sig !== sig) { v?.img.destroy(); v = { sig, img: this.building(L, lit) }; this.builds.set(L.key, v); }
+      if (L.state === 'built') { const w = L.why.find((k) => k === 'road' || k === 'power' || k === 'water') || (L.dark >= 1 ? 'power' : null); if (w) mark(L.key, L, w, L.hi); }
+      keep.add(L.key);
+    }
+    for (const c of city.civics.values()) if (c.works === false) mark('c' + c.id, c, E.utilities[c.kind] || city.max(city.f.power, c) <= 0 ? 'power' : 'road', span(this.terrain, c.x, c.y, c.a, c.b)[1]);
+    for (const [k, b] of this.builds) if (!keep.has(k)) { b.img.destroy(); this.builds.delete(k); }
+    for (const [k, m] of this.marks) if (!marks.has(k)) { m.destroy(); this.marks.delete(k); }
+    this.sites.sync(city, this.builds); this.fires.sync(city, this.builds);
+  }
+  building(L, lit) {
+    const spec = lotSpec({ ...L, theme: 'mixed' });
+    const { key, foot, lights } = L.state === 'rubble' ? rubbleTexture(this, L.a, L.b, L.seed) : L.state === 'abandoned' ? ruinTexture(this, spec) : buildingTexture(this, spec);
+    const p = toScreen(L.x + L.a / 2, L.y + L.b / 2); p.y -= L.hi * LH; const depth = 3.5 + p.y / 1e5;
+    const img = this.add.image(p.x, p.y, key).setOrigin(...foot).setScale(0.5).setDepth(depth);
+    if (L.state === 'building') img.setTint(0xc8cbe0);
+    if (lights && lit) this.windows(img, lights, depth, L);
+    return img;
+  }
+  // Lit windows: a glowing copy of the building, a random half of its windows on, swapping to another half now and
+  // then. Each building has its own bedtime, so a town doesn't light up in one go. It also throws a little real light.
+  windows(img, lights, depth, L) {
+    const r = rng(L.x * 977 + L.y * 131 + this.seedNum), thr = 0.1 + r() * 0.5, h = img.displayHeight;
+    const glow = this.add.image(img.x, img.y, lights[0]).setOrigin(img.originX, img.originY).setScale(0.5).setDepth(depth + 1e-6).setBlendMode(Phaser.BlendModes.ADD).setLighting(false).setAlpha(0);
+    const src = this.night.add({ x: img.x, y: img.y - h * 0.35, r: 80 + Math.min(L.a, L.b) * 25, color: 0xffc46a, i: 0.3, on: 0, night: false });
+    const w = { glow, lights, thr, src, swap: r() * 300, at: 0 };
+    this.wins.add(w);
+    img.once('destroy', () => { glow.destroy(); this.night.remove(src); this.wins.delete(w); });
+  }
+  lightWindows(t) {
+    const d = this.night.dark, view = this.cameras.main.worldView;
+    for (const w of this.wins) {
+      const on = Phaser.Math.Clamp((d - w.thr) * 5, 0, 1), g = w.glow;
+      w.src.on = on; g.setAlpha(on);
+      if (on <= 0) { g.visible = false; continue; }
+      g.visible = g.x > view.x - 300 && g.x < view.right + 300 && g.y > view.y - 300 && g.y < view.bottom + 300;
+      if (t > w.swap) { w.at = 1 - w.at; g.setTexture(w.lights[w.at]); w.swap = t + 120 + ((w.thr * 997) % 1) * 260; }
+    }
+  }
+  // --- the map views and the pipes ---
+  setView(k) {
+    this.view = k; const town = k === 'town';
+    this.zoneGfx.setVisible(town); this.gridGfx.setVisible(town && $('opt-grid').checked); for (const m of this.marks.values()) m.setVisible(town);
+    this.drawOverlay(); this.drawPipes();
+  }
+  drawOverlay() {
+    const g = this.overGfx.clear(), v = viewOf(this.view), t = this.terrain, c = this.city; if (!v || v.k === 'town' || this.demo) return;
+    for (let y = 0; y < MAP.n; y++) for (let x = 0; x < MAP.n; x++) { const col = tint(v, c, x, y); if (col) poly(g, tileAt(t, x, y, 1.02), col[0], col[1]); }
+    // civic buildings are outlined, brightest the ones this view is about
+    for (const b of c.civics.values()) {
+      const mine = v.cover === b.kind || E.utilities[b.kind]?.makes === v.k || (v.k === 'value' && E.decor[b.kind]) || (v.k === 'pollution' && E.utilities[b.kind]?.pollution);
+      const q = [corner(t, b.x, b.y), corner(t, b.x + b.a, b.y), corner(t, b.x + b.a, b.y + b.b), corner(t, b.x, b.y + b.b)];
+      if (mine) poly(g, q.map((p) => [p.x, p.y]), 0xffffff, b.works === false ? 0.25 : 0.9);
+      g.lineStyle(mine ? 2.5 : 1, 0xffffff, mine ? 1 : 0.5).strokePoints(q, true);
+    }
+    if (v.k === 'power') for (const k of c.lines) { const [x, y] = k.split(',').map(Number); poly(g, tileAt(t, x, y, 0.5), 0xffffff, 0.95); }
+  }
+  // Pipes are underground: they are drawn only while laying them, or in the water view. Blue carries water, grey is dry.
+  drawPipes() {
+    const g = this.pipeGfx.clear(), c = this.city, t = this.terrain, show = !this.demo && (this.view === 'water' || this.tool === 'pipe' || this.tool === 'pump' || this.tool === 'watertower');
+    g.setVisible(show); if (!show) return;
+    const mid = (x, y) => { const p = toScreen(x + 0.5, y + 0.5); p.y -= lift(t, x + 0.5, y + 0.5); return p; };
+    for (const k of c.pipes) {
+      const [x, y] = k.split(',').map(Number), a = mid(x, y), col = c.wet[y * c.n + x] ? 0x3fd0ff : 0x9aa0c4;
+      for (const [dx, dy] of [[1, 0], [0, 1]]) if (c.pipes.has(`${x + dx},${y + dy}`)) { const b = mid(x + dx, y + dy); g.lineStyle(7, 0x151837, 0.9).lineBetween(a.x, a.y, b.x, b.y); g.lineStyle(4, col, 1).lineBetween(a.x, a.y, b.x, b.y); }
+      g.fillStyle(0x151837, 0.9).fillCircle(a.x, a.y, 4.5); g.fillStyle(col, 1).fillCircle(a.x, a.y, 3);
+    }
+  }
+}
+
+// What the smoke test runs in a real browser (the page opened with ?test=1): a tiny town is laid out with the same
+// calls the mouse makes, time is run on, and the picture is checked against the town. Returns { ok, steps }.
+async function selfTest(scene) {
+  const steps = [], step = (name, ok, detail = '') => { steps.push({ name, ok: !!ok, detail: String(detail) }); return ok; };
+  try {
+    const c = scene.city, t = scene.terrain, n = c.n;
+    step('a town was founded on the map', c && c.coins === E.start.coins.normal && c.lots.size === 0, `coins ${c.coins}`);
+    // the flattest dry 14 x 10 patch, beside water if there is one
+    let best = null;
+    for (let y0 = 3; y0 < n - 13; y0++) for (let x0 = 3; x0 < n - 17; x0++) {
+      let bad = 0; for (let y = y0; y < y0 + 10 && !bad; y++) for (let x = x0; x < x0 + 14; x++) if (t[y][x] === 'w') { bad = 1; break; }
+      if (bad) continue; const [lo, hi] = span(t, x0, y0, 14, 10); if (hi - lo > 1) continue;
+      const score = Math.hypot(x0 - n / 2, y0 - n / 2); if (!best || score < best.score) best = { x0, y0, score };
+    }
+    if (!step('there is flat land to build on', best)) return { ok: false, steps };
+    const { x0, y0 } = best, rect = (x, y, w, h) => { const o = []; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) o.push([x0 + x + i, y0 + y + j]); return o; };
+    const act = (tool, tiles) => { scene.tool = tool; const before = c.coins, r = c.apply(tool, tiles, {}); scene.afterEdit(); return { ...r, paid: before - c.coins }; };
+    const road = act('road', rect(0, 4, 14, 1));
+    step('a road is laid and paid for', road.done && road.paid === road.cost && road.cost > 0 && c.roads.size === 14, `${road.cost} coins`);
+    step('zoning costs a permit a tile', act('r', rect(0, 1, 6, 3)).paid >= 18 * E.zoning.permit_per_tile.r && act('c', rect(6, 1, 3, 3)).done && act('i', rect(0, 5, 6, 3)).done, `${c.zones.size} tiles zoned`);
+    step('zoning on a road is refused', !c.apply('r', rect(0, 4, 3, 1)).done);
+    const over = act('power', rect(2, 1, 1, 3)); step('a power line may be laid over zoned land', over.done && c.lines.has(`${x0 + 2},${y0 + 2}`) && c.zones.has(`${x0 + 2},${y0 + 2}`), `${over.cost} coins`);
+    act('power', rect(11, 1, 1, 3)); const zo = act('c', rect(10, 1, 2, 3));
+    step('and zoned over', zo.done && zo.ok.length === 6 && c.lines.has(`${x0 + 11},${y0 + 2}`) && c.zones.has(`${x0 + 11},${y0 + 2}`), `${zo.ok.length} tiles`);
+    step('a power station and a water tower go up', act('powerstation', [[x0 + 12, y0 + 8]]).done && act('watertower', [[x0 + 9, y0 + 6]]).done && act('pipe', rect(0, 4, 10, 1)).done && act('pipe', rect(9, 5, 1, 1)).done, `${c.civics.size} civic buildings`);
+    step('they are drawn', scene.civs.size === c.civics.size && scene.net.tiles.size >= 14);
+    scene.pick(null); c.advance(6); hud.sync(); scene.afterTick(); scene.syncLots();
+    const going = [...c.lots.values()].filter((L) => L.state === 'building'), site = [...scene.sites.sites.values()][0];
+    step('lots being built are marked as building sites', going.length > 0 && scene.sites.size === going.length && going.every((L) => scene.sites.has(L.key)), `${going.length} sites`);
+    step('each site has a hammer and a progress bar that is part way', !!site && site.hammers.length > 0 && site.shown > 0 && site.shown < 1, site && `${Math.round(site.shown * 100)}% done`);
+    scene.sites.update(scene.sim, 0.1, true); scene.cameras.main.centerOn(site.x, site.y); scene.sites.burst(site, true);
+    step('a finished site gives off dust', scene.sites.puffs.length > 5, `${scene.sites.puffs.length} puffs`);
+    c.advance(34); hud.sync(); scene.afterTick(); scene.syncLots();
+    const built = [...c.lots.values()].filter((L) => L.state === 'built').length;
+    step('a building that went up over a line paid its cost back, and the line went', c.refunded > 0 && c.lines.size < 6, `${c.refunded} coins back, ${c.lines.size} line tiles left`);
+    step('money is banked at the end of each month', c.accrued === 0 && c.lastMonth !== 0 && c.weeksToPayday === E.time.weeks_per_month, `last month ${Math.round(c.lastMonth)}`);
+    step('after a year people have moved in', c.stats.residents > 20 && built > 3, `${Math.round(c.stats.residents)} residents, ${built} buildings`);
+    scene.traffic(); const want = crowd({ roads: c.roads.size, residents: c.stats.residents, jobs: c.stats.jobsAll }), out = (k) => scene.net.movers.filter((m) => m.kind === k).length;
+    step('there are people and cars on the streets, as many as the town calls for', want.folk > 0 && want.cars > 0 && out('folk') === want.folk && out('car') === want.cars, `${out('folk')} on foot, ${out('car')} cars`);
+    step('every building has its picture', [...c.lots.values()].filter((L) => L.state !== 'empty').every((L) => scene.builds.get(L.key)?.img.active), `${scene.builds.size} pictures`);
+    step('taxes come in', c.budget.in > 0, `${Math.round(c.budget.in)} a year`);
+    { // the budget, by the month and by the year
+      const bud = $('budget'), net = () => { const t = bud.querySelector('.sum td:last-child').textContent; return +t.replace(/[^0-9]/g, '') * (/[−-]/.test(t) ? -1 : 1); };
+      bud.hidden = false; bud.querySelector('[data-per="month"]')?.click(); ui.openBudget(); const month = net(), head = bud.querySelector('h3:nth-of-type(3)')?.textContent; bud.querySelector('[data-per="year"]').click();
+      const year = net(); step('the budget shows a month or a year', /month/i.test(head) && /year/i.test(bud.textContent) && Math.abs(year - month * 10) <= 10 && Math.abs(month) > 0, `${month} a month, ${year} a year`);
+      bud.querySelector('[data-per="month"]').click(); bud.hidden = true;
+    }
+    { // the graphs: nine tabs, and a line on each once the town has a couple of months behind it
+      const g = ui.graphs, win = $('trends'); g.show();
+      const names = [...win.querySelectorAll('[role="tab"]')], months = c.trends.length; let drawn = 0;
+      for (const t of names) { t.click(); if (months < 2 ? win.querySelector('.empty') : win.querySelectorAll('.chart path.ln').length) drawn++; }
+      g.hide(); step('the graphs open, with a tab for each subject', names.length === 9 && drawn === 9 && win.hidden, `${names.length} tabs, ${months} months written down`);
+    }
+    for (const v of ['value', 'pollution', 'crime', 'power', 'water', 'mood']) { ui.setView(v); if (!step(`the ${v} view is drawn`, scene.view === v && !$('legend').hidden && scene.overGfx.commandBuffer?.length !== 0)) break; }
+    ui.setView('town');
+    scene.inspect(x0 + 1, y0 + 1); step('the inspector says what is on a tile', !$('inspect').hidden && $('inspect').textContent.length > 20, $('inspect').querySelector('h3')?.textContent);
+    { // with nothing in hand the pointer looks; a click keeps the card; Esc lets go of everything
+      const card = $('inspect'), kept = card.classList.contains('kept'); scene.inspect(x0 + 1, y0 + 1); ui.peek(x0 + 2, y0 + 1);
+      const looks = !card.hidden && !card.classList.contains('kept') && !!card.querySelector('.tip'); scene.inspect(x0 + 1, y0 + 1); scene.pick('road');
+      const holds = /Road/.test($('hand').textContent) && card.hidden; scene.drag = { from: [x0, y0], to: [x0 + 2, y0] }; scene.dropAll();
+      step('pointing at a tile shows what is there, and Esc puts everything down', kept && looks && holds && !scene.tool && !scene.drag && /Nothing in hand/.test($('hand').textContent), $('hand').textContent); ui.peek();
+    }
+    { // a fire: flames on the building and a warning that says where, until it is out
+      const L = [...c.lots.values()].find((l) => l.state === 'built');
+      c.ignite(L); L.fire.fate = 'saved'; scene.afterTick(); const f = scene.fires.fires.get(L.key), told = c.alerts()[0];
+      step('a building on fire burns on the map, and the town is told where', !!f && f.flames.length > 3 && told.code === 'fire' && told.at?.length === 2 && /on fire/.test($('notes-list').textContent), `${f?.flames.length} flames on a ${L.kind}`);
+      c.burn(E.fire.put_out_weeks); scene.afterTick();
+      step('when the fire is out the building stands and the warning goes', !L.fire && L.state === 'built' && f.done && f.saved && !/on fire/.test($('notes-list').textContent)); scene.fires.clear(); scene.pops.clear();
+    }
+    { // buildings look onto their street
+      const row = [...c.lots.values()].filter((l) => l.state !== 'empty' && l.y + l.b === y0 + 4); // the lots just above the road
+      step('buildings beside a street turn their fronts to it', row.length > 0 && row.every((l) => l.face === 'y'), `${row.length} lots`);
+    }
+    { // an abandoned building and a refund float over the spot, and are not notifications
+      const before = $('notes-count').textContent, n = scene.pops.list.length;
+      c.events.push({ type: 'abandoned', text: 'tax', x: x0 + 1, y: y0 + 1, week: c.week }, { type: 'refund', text: 'home', n: 1, coins: 4, x: x0 + 2, y: y0 + 1, week: c.week }); ui.refresh();
+      step('abandoned and refunded show over the spot, not in the notifications', scene.pops.list.length === n + 2 && $('notes-count').textContent === before, `${scene.pops.list.map((q) => q.t.text).slice(-2).join(', ')}`); scene.pops.clear();
+    }
+    { // the notifications: a list that scrolls five at a time, can be dismissed and folded away
+      for (let i = 0; i < 7; i++) c.events.push({ type: 'fire', text: 'home', week: c.week }); // enough happenings to fill the list
+      ui.refresh(); const list = $('notes-list'), rows = () => list.children.length, first = rows();
+      step('the notifications list what needs attention and what happened', first >= 7 && $('notes-count').textContent === String(first) && !$('alerts').hidden, `${first} showing`);
+      const room = list.getBoundingClientRect().height; step('five show at a time, the rest scroll', room > 0 && room <= 5 * 50 && list.scrollHeight > list.clientHeight, `${Math.round(room)}px for ${rows()}`);
+      list.querySelector('.x')?.click(); step('a notification can be dismissed', rows() === first - 1 && $('notes-count').textContent === String(first - 1));
+      $('notes-toggle').click(); const hidden = getComputedStyle(list).display === 'none' && $('notes-toggle').getAttribute('aria-expanded') === 'false'; $('notes-toggle').click();
+      step('the list folds away and opens again', hidden && getComputedStyle(list).display !== 'none');
+    }
+    for (const z of 'rci') c.setTax(z, 20); c.advance(60); hud.sync(); scene.afterTick(); scene.syncLots();
+    const gone = [...c.lots.values()].filter((L) => L.state === 'abandoned' || L.state === 'rubble');
+    step('at 20% tax buildings are abandoned, and shown derelict', gone.length > 0 && gone.every((L) => /^(ruin|rubble):/.test(scene.builds.get(L.key)?.img.texture.key)), `${gone.length} derelict`);
+    const copy = City.from(E, t, JSON.parse(JSON.stringify(c.toJSON())));
+    step('a saved town comes back the same', Math.round(copy.coins) === Math.round(c.coins) && copy.lots.size === c.lots.size && Math.round(copy.stats.residents) === Math.round(c.stats.residents));
+    const dem = act('demolish', rect(0, 0, 14, 10));
+    step('demolishing clears it all', dem.done && c.lots.size === 0 && c.roads.size === 0 && c.civics.size === 0 && scene.builds.size === 0 && scene.civs.size === 0 && scene.sites.size === 0, `${dem.cost} coins`);
+    scene.traffic(); step('the streets empty with the town', scene.net.movers.length === 0);
+  } catch (err) { step('no errors', false, err?.stack || err); }
+  return { ok: steps.every((s) => s.ok), steps };
+}
+
+// The night-coloured veil over the game: it lifts when the first picture is ready (so the town fades in whether the
+// game came from the network or from the cache), and dips again for a moment when Play is pressed, to change the
+// splash town for your own map behind it.
+const veil = $('veil'), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let lifted = false;
+const fade = (to, ms) => new Promise((done) => { veil.style.transition = still ? 'none' : `opacity ${ms}ms ease`; veil.style.opacity = to; setTimeout(done, still ? 0 : ms); });
+const reveal = () => { if (!lifted) { lifted = true; fade(0, 1500); } };
+setTimeout(reveal, 6000); // never stay dark if a frame never comes
+
+// A small screen (a phone, held either way) gets its own layout: the status along the top, the tools along the bottom,
+// and everything else behind the menu button. style.css does the drawing; this says when, and how much room is left.
+const small = matchMedia('(max-width: 720px), (max-height: 520px)');
+function layout() {
+  const root = document.documentElement, body = document.body, box = (id) => ($(id).hidden ? null : $(id).getBoundingClientRect());
+  body.classList.toggle('compact', small.matches);
+  if (!small.matches) { body.classList.remove('menu-open', 'views-open', 'notes-open'); $('menu').setAttribute('aria-expanded', 'false'); }
+  const h = box('hud'), t = box('tools');
+  root.style.setProperty('--below', `${Math.round(h ? h.bottom + 8 : 60)}px`); // where the status ends: what opens under it starts here
+  root.style.setProperty('--dock', `${t ? Math.round(innerHeight - t.top) : 70}px`); // how much of the bottom the tools take
+  const k = box('corner'); root.style.setProperty('--side', `${Math.round(Math.max(h ? h.right : 240, k ? innerWidth - k.left : 0) + 12)}px`); // what stands either side of the map views, which sit in the middle
+  document.body.classList.toggle('tight', !!h && !!t && t.top - h.bottom < 236); // no room between the two for a tile's details: they go beside the tools
+  ui.fit();
+}
+small.addEventListener('change', layout); addEventListener('resize', layout); addEventListener('orientationchange', layout);
+new ResizeObserver(layout).observe($('hud')); new ResizeObserver(layout).observe($('tools'));
+for (const id of ['hud', 'tools', 'corner']) $(id).addEventListener('animationend', layout); // they slide in: measure again once they have landed
+
+async function start(game) {
+  lifted = true; // the splash is going: the town behind it need not fade in on its own
+  $('splash').classList.add('hide');
+  await fade(1, 550);
+  for (const id of ['hud', 'tools', 'corner', 'views', 'alerts']) $(id).hidden = false;
+  layout(); game.scene.getScene('town')?.endDemo(); hud.paint();
+  game.canvas.focus();
+  await fade(0, 1400);
+}
+
+// panels: gear = settings, ? = about; one open at a time, Esc / outside click closes
+function wireUi() {
+  const pairs = [['gear', 'settings'], ['info', 'about'], ['bud', 'budget']];
+  const close = () => { pairs.forEach(([b, p]) => { $(p).hidden = true; $(b).setAttribute('aria-expanded', 'false'); }); $('about').style.zIndex = ''; $('alerts').classList.remove('under'); document.body.classList.remove('notes-open'); $('nt').setAttribute('aria-expanded', 'false'); };
+  pairs.forEach(([b, p]) => $(b).addEventListener('click', (e) => { e.stopPropagation(); const open = $(p).hidden; close(); $(p).hidden = !open; $(b).setAttribute('aria-expanded', String(open)); $('alerts').classList.toggle('under', open); if (p === 'budget') ui.openBudget(); }));
+  $('coins').addEventListener('click', () => $('bud').click());
+  // the menu button (small screens): the buttons of the top right fold into it, with the map views and notifications beside them
+  const body = document.body, menu = (on) => { body.classList.toggle('menu-open', on); $('menu').setAttribute('aria-expanded', String(on)); };
+  $('menu').addEventListener('click', (e) => { e.stopPropagation(); const on = !body.classList.contains('menu-open'); close(); menu(on); });
+  $('corner').addEventListener('click', (e) => { if (e.target.closest('.btns button')) menu(false); }, true); // choosing something puts the menu away
+  $('vw').addEventListener('click', (e) => { e.stopPropagation(); const on = !body.classList.contains('views-open'); body.classList.toggle('views-open', on); $('vw').setAttribute('aria-expanded', String(on)); });
+  $('nt').addEventListener('click', (e) => { e.stopPropagation(); const on = !body.classList.contains('notes-open'); close(); body.classList.toggle('notes-open', on); $('nt').setAttribute('aria-expanded', String(on)); });
+  // the graphs: a window over the map (the button or G), closed by Esc, the cross or a click outside it
+  $('gra').addEventListener('click', (e) => { e.stopPropagation(); close(); ui.graphs.toggle(); });
+  // the catalog: the whole catalog page in a modal (loaded the first time it opens); Esc or the page behind closes it
+  const shut = () => { $('catalog').hidden = true; game_focus(); };
+  const game_focus = () => document.querySelector('#game canvas')?.focus();
+  // the guide opens at its top, or at a section (the how-to-play button goes to the first town and the controls)
+  const openGuide = (at = '') => {
+    close(); const f = $('catalog-frame');
+    if (!f.src) f.src = `catalog/?embed=1${at}`; else if (at) { try { f.contentWindow.location.hash = ''; f.contentWindow.location.hash = at; } catch { /* not ready yet */ } }
+    $('catalog').hidden = false; f.focus();
+  };
+  $('book').addEventListener('click', (e) => { e.stopPropagation(); openGuide(); });
+  $('howto').addEventListener('click', (e) => { e.stopPropagation(); openGuide('#gp-first'); });
+  $('catalog-x').addEventListener('click', shut);
+  $('catalog').addEventListener('pointerdown', (e) => { if (e.target === $('catalog')) shut(); });
+  addEventListener('message', (e) => { if (e.origin === location.origin && e.data === 'catalog-close') shut(); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('catalog').hidden) shut(); });
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.panel, #corner, #hud, #tools, #flyout')) close(); if (!e.target.closest('#corner')) menu(false); if (!e.target.closest('#alerts, #corner')) body.classList.remove('notes-open'); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); if ((e.key === 'm' || e.key === 'M') && !typing()) $('mute').click(); if ((e.key === 'g' || e.key === 'G') && !typing() && !e.ctrlKey && !e.metaKey && $('catalog').hidden && $('newgame').hidden && !$('corner').hidden) $('gra').click(); if ((e.key === 'f' || e.key === 'F') && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey && $('catalog').hidden && $('newgame').hidden && !$('corner').hidden && !$('full').hidden) $('full').click(); });
+  // New game: a window to pick the map and the starting money, then everything starts afresh
+  const ng = () => !$('newgame').hidden;
+  const openNew = () => { close(); $('ng-seed').value = randomSeed(); $('ng-warn').hidden = !bus.built?.(); $('newgame').hidden = false; $('ng-seed').focus(); $('ng-seed').select(); };
+  const shutNew = () => { $('newgame').hidden = true; game_focus(); };
+  const startNew = () => { const seed = $('ng-seed').value.trim() || randomSeed(); $('newgame').hidden = true; game_focus(); bus.dispatchEvent(new CustomEvent('seed', { detail: seed })); };
+  $('ng-open').addEventListener('click', (e) => { e.stopPropagation(); openNew(); });
+  $('ng-roll').addEventListener('click', () => { $('ng-seed').value = randomSeed(); });
+  $('ng-same').addEventListener('click', () => { $('ng-seed').value = bus.seed ?? randomSeed(); });
+  $('ng-start').addEventListener('click', startNew);
+  $('ng-cancel').addEventListener('click', shutNew);
+  $('ng-seed').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') startNew(); else if (e.key === 'Escape') shutNew(); });
+  $('newgame').addEventListener('pointerdown', (e) => { if (e.target === $('newgame')) shutNew(); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && ng()) shutNew(); });
+  $('over-again').addEventListener('click', () => { $('over').hidden = true; bus.dispatchEvent(new Event('again')); });
+  // sound
+  const paint = () => { $('mute').setAttribute('aria-pressed', String(music.state.muted)); $('mute').classList.toggle('off', music.state.muted); };
+  $('mute').addEventListener('click', () => { music.setMuted(!music.state.muted); paint(); });
+  $('opt-vol').value = music.state.volume * 100;
+  $('opt-vol').addEventListener('input', (e) => { music.setVolume(e.target.value / 100); if (music.state.muted) { music.setMuted(false); paint(); } });
+  paint();
+}
+wireUi();
+
+new Phaser.Game({
+  type: Phaser.AUTO, parent: 'game', transparent: false, backgroundColor: COLORS.bg,
+  scale: { mode: Phaser.Scale.RESIZE, width: '100%', height: '100%' },
+  render: { antialias: true, roundPixels: false, mipmapFilter: 'LINEAR_MIPMAP_LINEAR', maxLights: MAX_LIGHTS },
+  scene: [Boot, Town],
+});
+//# sourceURL=slop-town/src/main.js
+// Chill generative lounge, synthesized with WebAudio at runtime (no audio files, nothing fetched).
+// Slow jazzy 8-bar loop (maj9 / m9 / 13 chords), electric piano, warm pad, soft bass, brushes,
+// and a sparse pentatonic melody that is different every time. start() must run from a user gesture.
+const BPM = 66, BEAT = 60 / BPM, STEP = BEAT / 2, BAR = BEAT * 4;
+const hz = (m) => 440 * 2 ** ((m - 69) / 12);
+const CHORDS = [
+  { c: [48, 52, 55, 59, 62], b: 36 }, // Cmaj9
+  { c: [45, 48, 52, 55, 59], b: 33 }, // Am9
+  { c: [50, 53, 57, 60, 64], b: 38 }, // Dm9
+  { c: [53, 59, 62, 64, 69], b: 31 }, // G13
+  { c: [53, 57, 60, 64, 67], b: 41 }, // Fmaj9
+  { c: [52, 55, 59, 62, 66], b: 40 }, // Em9
+  { c: [50, 53, 57, 60, 64], b: 38 }, // Dm9
+  { c: [53, 59, 62, 64, 69], b: 31 }, // G13
+];
+const MELODY = [67, 69, 72, 74, 76, 79, 81, 84]; // C major pentatonic
+
+export function createMusic() {
+  const saved = JSON.parse(localStorage.getItem('slop-town-audio') || '{}');
+  const state = { muted: !!saved.muted, volume: saved.volume ?? 0.7 };
+  const save = () => localStorage.setItem('slop-town-audio', JSON.stringify(state));
+  let ctx, master, dry, wet, echo, noiseBuf, timer, next = 0, step = 0, mel = 3;
+
+  const env = (g, t, peak, attack, dur) => { g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); };
+  const osc = (type, f, t, dur, dest, detune = 0) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; o.detune.value = detune; o.connect(dest); o.start(t); o.stop(t + dur + 0.1); return o; };
+
+  function piano(t, m, vel, dur = 2.4, send = 1) {
+    const g = ctx.createGain(); env(g, t, vel, 0.01, dur);
+    const bell = ctx.createGain(); env(bell, t, vel * 0.18, 0.003, 0.18);
+    osc('sine', hz(m), t, dur, g); osc('triangle', hz(m), t, dur, g, 3); osc('sine', hz(m) * 14, t, 0.2, bell);
+    const out = ctx.createGain(); out.gain.value = send; g.connect(out); bell.connect(out);
+    out.connect(dry); out.connect(wet); const e = ctx.createGain(); e.gain.value = 0.35 * send; out.connect(e); e.connect(echo);
+  }
+  function pad(t, notes, dur) {
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 650; lp.Q.value = 0.2;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.02, t + 1.2); g.gain.setValueAtTime(0.02, t + dur - 0.3); g.gain.linearRampToValueAtTime(0.0001, t + dur + 1.4);
+    lp.connect(g); g.connect(dry); g.connect(wet);
+    for (const m of notes) { osc('sawtooth', hz(m), t, dur + 1.5, lp, -7); osc('sawtooth', hz(m), t, dur + 1.5, lp, 7); }
+  }
+  function bass(t, m, vel) {
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 380;
+    const g = ctx.createGain(); env(g, t, vel, 0.02, 1.1); lp.connect(g); g.connect(dry);
+    osc('sine', hz(m), t, 1.1, lp); osc('triangle', hz(m) * 2, t, 1.1, lp);
+  }
+  function brush(t, vel, freq, dur) {
+    const s = ctx.createBufferSource(); s.buffer = noiseBuf; const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = freq; bp.Q.value = 0.8;
+    const g = ctx.createGain(); env(g, t, vel, 0.004, dur); s.connect(bp); bp.connect(g); g.connect(dry); s.start(t); s.stop(t + dur + 0.05);
+  }
+
+  function schedule(t, s) {
+    const bar = Math.floor(s / 8) % CHORDS.length, k = s % 8, ch = CHORDS[bar], j = () => (Math.random() - 0.5) * 0.02;
+    if (k === 0) { pad(t, [ch.c[1], ch.c[3], ch.c[4]], BAR); ch.c.forEach((m, i) => piano(t + i * 0.035 + j(), m, 0.05, 3)); }
+    if (k === 5 && Math.random() < 0.65) ch.c.slice(2).forEach((m, i) => piano(t + i * 0.03 + j(), m, 0.032, 2));
+    if (k === 0) bass(t, ch.b, 0.26);
+    if (k === 4 && Math.random() < 0.8) bass(t + j(), ch.b + (Math.random() < 0.5 ? 7 : 0), 0.18);
+    if (k % 2 === 1) brush(t, 0.018, 7000, 0.07);
+    if (k === 2 || k === 6) brush(t, 0.022, 3200, 0.2);
+    if (Math.random() < (k % 2 ? 0.07 : 0.15)) { mel = Math.max(0, Math.min(MELODY.length - 1, mel + [-2, -1, -1, 0, 1, 1, 2][Math.floor(Math.random() * 7)])); piano(t + j(), MELODY[mel], 0.045, 2.8, 1.2); }
+  }
+  function tick() {
+    while (next < ctx.currentTime + 0.5) { schedule(next, step); next += STEP; step = (step + 1) % (8 * CHORDS.length); }
+  }
+  const apply = () => { if (master) master.gain.setTargetAtTime(state.muted ? 0 : state.volume * 0.9, ctx.currentTime, 0.15); };
+
+  function start() {
+    if (ctx) { ctx.resume(); return; }
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    master = ctx.createGain(); master.gain.value = 0;
+    const comp = ctx.createDynamicsCompressor(); master.connect(comp); comp.connect(ctx.destination);
+    dry = ctx.createGain(); dry.connect(master);
+    wet = ctx.createGain(); wet.gain.value = 0.5; const verb = ctx.createConvolver(); // generated 3 s reverb tail
+    const len = ctx.sampleRate * 3, ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3; }
+    verb.buffer = ir; wet.connect(verb); verb.connect(master);
+    echo = ctx.createDelay(2); echo.delayTime.value = BEAT * 0.75; const fb = ctx.createGain(); fb.gain.value = 0.32; const lpf = ctx.createBiquadFilter();
+    lpf.type = 'lowpass'; lpf.frequency.value = 2200; echo.connect(lpf); lpf.connect(fb); fb.connect(echo); lpf.connect(master);
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const nd = noiseBuf.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    next = ctx.currentTime + 0.15; timer = setInterval(tick, 150); tick(); apply();
+    document.addEventListener('visibilitychange', () => { if (document.hidden) ctx.suspend(); else ctx.resume(); });
+  }
+  return {
+    start, state,
+    setMuted(m) { state.muted = m; save(); apply(); },
+    setVolume(v) { state.volume = v; save(); apply(); },
+  };
+}
+//# sourceURL=slop-town/src/music.js
+// Running lights at night. Ships carry red and green sidelights, a white masthead light and stern light, and a lit
+// bridge; their lamps throw real (Phaser) light on the water and shore and leave a loose streak of reflection on the
+// water. Planes carry wingtip lights, a tail light, a flashing beacon and a row of lit cabin windows. Those are weak
+// lights: they glow, but they don't light the ground (and cast no shadows).
+import Phaser from 'phaser';
+import { AIR, offset, project, skyAlpha } from 'slop/air.js';
+import { SEA } from 'slop/sea.js';
+
+const RED = 0xff3040, GREEN = 0x3cff8c, WHITE = 0xfff4d8, WARM = 0xffd070;
+
+export class NavLights {
+  constructor(scene) {
+    this.sc = scene; this.dots = []; this.used = 0;
+    this.lamps = [0, 1].map((i) => scene.night.add({ x: 0, y: 0, r: 100 - i * 25, color: i ? WARM : WHITE, i: i ? 0.14 : 0.28, z: 24, on: 0 }));
+  }
+  dot(x, y, color, s, a, depth = 9.6, sy = s) { // one pooled additive glow spot
+    let d = this.dots[this.used++];
+    if (!d) d = this.dots[this.used - 1] = this.sc.add.image(0, 0, 'glow').setBlendMode(Phaser.BlendModes.ADD).setLighting(false);
+    d.setPosition(x, y).setTint(color).setScale(s, sy).setAlpha(a).setDepth(depth).setVisible(true);
+  }
+  update(t, air, sea) {
+    const dark = this.sc.night.dark; this.used = 0;
+    for (const l of this.lamps) l.on = 0;
+    const view = this.sc.cameras.main.worldView;
+    const ship = sea.it?.kind === 'ship' && sea.it.sprites[0].visible ? sea.it.sprites[0] : null;
+    if (dark > 0.05 && ship) {
+      const k = Number(/ship(\d+)f/.exec(ship.texture.key)?.[1] ?? 0), ang = k * Math.PI * 2 / 16, S = SEA.ship.size, at = (p) => { const [ox, oy] = project(S, ang, p); return [ship.x + ox, ship.y + oy]; };
+      const dark = this.sc.night.dark * ship.alpha; // fades with the ship at the map's edge
+      const lamps = [[at([0.92, 0.15, 0.2]), RED], [at([0.92, -0.15, 0.2]), GREEN], [at([-0.87, 0, 0.52]), WHITE], [at([-1.08, 0, 0.22]), WHITE]];
+      for (const [[x, y], c] of lamps) { const w = c === WHITE ? 0.55 : 1; this.dot(x, y, c, 0.2 * w, dark * w); this.dot(x, y + 14, c, 0.08, dark * 0.45, 0.9, 0.5); } // the lamp, and its streak on the water
+      for (const y of [-0.12, -0.04, 0.04, 0.12]) { const [px, py] = at([-0.715, y, 0.36]); this.dot(px, py, WARM, 0.07, dark * 0.7, 9.6); } // lit bridge windows
+      const [bx, by] = at([0.9, 0, 0.3]), [dx, dy] = at([-0.8, 0, 0.35]);
+      this.lamps[0].x = bx; this.lamps[0].y = by; this.lamps[0].on = 1; this.lamps[1].x = dx; this.lamps[1].y = dy; this.lamps[1].on = 1;
+    }
+    const c = air.craft;
+    if (dark > 0.05 && c && c.s.alpha > 0.05) {
+      const a = c.s.alpha * dark, pt = (p) => { const [ox, oy] = offset(c.kind, c.k, p); return [c.s.x + ox, c.s.y + oy]; };
+      const flash = (Math.sin(t * 7) > 0.6 ? 1 : 0.1) * a, d = c.s.depth + 0.01;
+      const spec = { plane: { tip: [0.1, 0.43, 0.07], tail: [-0.33, 0, 0.05], top: [0, 0, 0.09], cab: [-0.04, 0.2, 0.045] }, jet: { tip: [-0.2, 0.74, -0.03], tail: [-0.8, 0, 0.06], top: [0, 0, 0.09], cab: [-0.25, 0.5, 0.05] }, heli: { tip: [0.12, 0.09, 0.01], tail: [-0.52, 0, 0.07], top: [0, 0, 0.14], cab: [0.0, 0.02, 0.04] } }[c.kind];
+      const [lx, ly] = pt([spec.tip[0], -spec.tip[1], spec.tip[2]]), [rx, ry] = pt(spec.tip), [tx, ty] = pt(spec.tail), [ux, uy] = pt(spec.top);
+      this.dot(lx, ly, RED, 0.15, a * 0.8, d); this.dot(rx, ry, GREEN, 0.15, a * 0.8, d); this.dot(tx, ty, WHITE, 0.12, a * 0.7, d); this.dot(ux, uy, RED, 0.2, flash * 0.9, d);
+      const n = c.kind === 'heli' ? 1 : 5; // lit cabin windows in a row along the fuselage
+      for (let i = 0; i < n; i++) { const [px, py] = pt([spec.cab[0] + i * spec.cab[1] / Math.max(1, n - 1) * (c.kind === 'jet' ? 1 : 0.5), 0, spec.cab[2]]); this.dot(px, py, WARM, 0.05, a * 0.5, d); }
+    }
+    for (let i = this.used; i < this.dots.length; i++) this.dots[i].visible = false;
+  }
+}
+//# sourceURL=slop-town/src/navlights.js
+// Roads, power lines, lamp posts and the cars that drive on them, placed on the map. (Players can't build these yet:
+// the splash screen's night town is the first place they appear. The lights are the point: lamps along the road,
+// headlights and tail lights on every car.)
+import Phaser from 'phaser';
+import { drawRoad, drawPower, SLOPES, DIR, SIDES } from 'slop/infra.js';
+import { toScreen, level, lift, rng } from 'slop/iso.js';
+import { LH } from 'slop/config.js';
+import { makeRide, makeLook, ensureCar, ensureFolk, folkFeet, CAR_ANIMS, CAR_FPS, FOLK_ANIMS, FOLK_FPS } from 'slop/folk.js';
+
+const K = (x, y) => `${x},${y}`;
+const slope = (t, x, y) => { const c = [level(t, x, y), level(t, x + 1, y), level(t, x + 1, y + 1), level(t, x, y + 1)], m = Math.min(...c), h = c.map((v) => v - m); return { h: SLOPES.find((s) => s.every((v, i) => v === h[i])) || SLOPES[0], base: m }; };
+const hash = (x, y, s) => { let h = (x * 73856093) ^ (y * 19349663) ^ (s * 83492791); h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); return ((h ^ (h >>> 15)) >>> 0) / 4294967296; };
+const WARM = 0xffd08a, LAMP_GAP = 3;
+const SLOTS = { car: 12, folk: 18 }; // how many different cars, and different people, there are
+
+// a street lamp: a slim pole and an arm reaching over the road, drawn at double size (shown at half)
+function lampArt(scene) {
+  if (scene.textures.exists('lamp')) return;
+  const c = document.createElement('canvas'); c.width = 36; c.height = 100; const x = c.getContext('2d');
+  x.fillStyle = 'rgba(14,30,70,.24)'; x.beginPath(); x.ellipse(18, 94, 10, 3.5, 0, 0, 7); x.fill();
+  x.fillStyle = '#4a4f73'; x.fillRect(16, 14, 4, 82); x.fillStyle = '#6a7099'; x.fillRect(16, 14, 1.6, 82);
+  x.fillStyle = '#4a4f73'; x.fillRect(16, 12, 14, 3.5);
+  x.fillStyle = '#2b2f4f'; x.beginPath(); x.roundRect(24, 14, 11, 6, 2); x.fill();
+  x.fillStyle = '#fff3c8'; x.fillRect(26, 19, 7, 2.4);
+  scene.textures.addCanvas('lamp', c);
+}
+const LAMP_HEAD = [29.5 / 36, 19.5 / 100], LAMP_FOOT = [18 / 36, 94 / 100];
+
+export class Net {
+  constructor(scene) { this.scene = scene; this.objs = []; this.srcs = []; this.movers = []; this.tiles = new Map(); this.looks = {}; this.made = {}; lampArt(scene); }
+  clear() {
+    for (const o of this.objs) o.destroy();
+    for (const s of this.srcs) this.scene.night.remove(s);
+    for (const c of this.movers) { c.s.destroy(); for (const o of c.fx) o.destroy(); if (c.src) this.scene.night.remove(c.src); c.fxs?.forEach((f) => this.scene.night.sources.delete(f)); }
+    this.objs = []; this.srcs = []; this.movers = []; this.tiles.clear(); this.rr = null; this.made = {};
+  }
+  tex(key, draw) { const sc = this.scene; if (!sc.textures.exists(key)) { const b = draw(); sc.textures.addCanvas(key, b.canvas); this.feet[key] = b.foot; } return key; }
+  feet = {};
+  glow(x, y, depth, color, sx, sy, a = 1) { // an additive soft spot, shining only at night (see Night)
+    const g = this.scene.add.image(x, y, 'glow').setScale(sx, sy).setTint(color).setDepth(depth).setBlendMode(Phaser.BlendModes.ADD).setLighting(false).setAlpha(0);
+    this.objs.push(g); return Object.assign(g, { glowAlpha: a });
+  }
+  // roads and power: sets of 'x,y'. Draws each tile joined to its neighbours, then lamps along the roads.
+  build(terrain, roads, power, seed) {
+    this.clear(); const sc = this.scene; this.terrain = terrain; this.roads = roads; this.cross = new Set(); this.junc = new Map();
+    const arms = (set, x, y) => SIDES.filter((a) => set.has(K(x + DIR[a][0], y + DIR[a][1])));
+    const place = (kind, set, x, y, draw, depth, o = {}) => {
+      const a = arms(set, x, y), { h, base } = slope(terrain, x, y), idx = SLOPES.indexOf(h), key = this.tex(`${kind}:${a}:${idx}:${JSON.stringify(o)}`, () => draw({ arms: a, h, ...o }));
+      const p = toScreen(x + 0.5, y + 0.5); p.y -= base * LH;
+      this.objs.push(sc.add.image(p.x, p.y, key).setOrigin(...this.feet[key]).setScale(0.5).setDepth(depth + p.y / 1e5));
+      return a;
+    };
+    const armsAt = new Map();
+    for (const k of roads) {
+      const [x, y] = k.split(',').map(Number), a = place('road', roads, x, y, (o) => drawRoad({ ...o, tier: 'low' }), 3.1);
+      this.tiles.set(k, 'road'); armsAt.set(k, a); if (a.length >= 3) this.cross.add(k);
+    }
+    for (const k of power) { const [x, y] = k.split(',').map(Number); place('power', power, x, y, (o) => drawPower(o), 3.5, roads.has(k) ? { pole: false } : {}); if (!roads.has(k)) this.tiles.set(k, 'power'); } // over a road, just the cables
+    // Lamps: one on a corner of each junction, then one every LAMP_GAP tiles along the streets leading away from it,
+    // on alternate sides. None is put within two tiles of another, so a junction never gets a cluster.
+    const dist = new Map(), queue = [...(this.cross.size ? this.cross : [...roads].slice(0, 1))], lamps = [];
+    for (const k of queue) dist.set(k, 0);
+    for (let i = 0; i < queue.length; i++) {
+      const k = queue[i], [x, y] = k.split(',').map(Number), n = dist.get(k), a = armsAt.get(k);
+      if (n % LAMP_GAP === 0 && !lamps.some(([lx, ly]) => Math.max(Math.abs(lx - x), Math.abs(ly - y)) <= 2)) {
+        lamps.push([x, y]);
+        if (a.length !== 2 || DIR[a[0]][0] !== -DIR[a[1]][0] || DIR[a[0]][1] !== -DIR[a[1]][1]) this.lamp(x, y, -0.4, -0.4); // a junction, bend or street end: on the far corner
+        else { const d = DIR[a[0]], s = (n / LAMP_GAP) % 2 ? 1 : -1; this.lamp(x, y, -d[1] * 0.42 * s, d[0] * 0.42 * s); }
+      }
+      for (const s of a) { const j = K(x + DIR[s][0], y + DIR[s][1]); if (!dist.has(j)) { dist.set(j, n + 1); queue.push(j); } }
+    }
+  }
+  // a lamp just off the carriageway (ox, oy: where in the tile, from its centre), with its glow and the pool of light it throws
+  lamp(x, y, ox, oy) {
+    const sc = this.scene, u = x + 0.5 + ox, v = y + 0.5 + oy;
+    const foot = toScreen(u, v); foot.y -= lift(this.terrain, u, v);
+    const img = sc.add.image(foot.x, foot.y, 'lamp').setOrigin(...LAMP_FOOT).setScale(0.5).setDepth(3.5 + foot.y / 1e5);
+    const hx = foot.x + (LAMP_HEAD[0] - LAMP_FOOT[0]) * 18, hy = foot.y - (LAMP_FOOT[1] - LAMP_HEAD[1]) * 50;
+    const pool = this.glow(foot.x + 3, foot.y + 2, 3.2, WARM, 1.1, 0.55, 0.2), bulb = this.glow(hx, hy, 3.6 + foot.y / 1e5, 0xfff0c0, 0.3, 0.3, 0.9);
+    const thr = 0.16 + Math.random() * 0.3, src = sc.night.add({ x: hx, y: hy + 18, r: 120, color: WARM, i: 0.38, z: 40, glow: pool, on: 1, thr });
+    this.srcs.push(src, sc.night.add({ x: hx, y: hy, r: 0, color: WARM, i: 0, glow: bulb, on: 1, thr }));
+    this.objs.push(img);
+  }
+
+  // Cars drive from the middle of one road tile to the middle of the next, keeping right. At a junction they turn at
+  // random; at the end of a street they swing round and come back. People walk the pavements the same way, and now and
+  // then stop at the kerb, wait for a gap and cross. A car stops for anyone in the road ahead of it, queues behind the
+  // car in front, and only one car at a time is let into a junction.
+  // send one car or walker home
+  remove(c) {
+    c.s.destroy(); for (const o of c.fx) { o.destroy(); const i = this.objs.indexOf(o); if (i >= 0) this.objs.splice(i, 1); }
+    if (c.src) this.scene.night.remove(c.src); c.fxs?.forEach((f) => this.scene.night.sources.delete(f));
+    if (c.own) this.junc.delete(c.own);
+    const i = this.movers.indexOf(c); if (i >= 0) this.movers.splice(i, 1);
+  }
+  // drop every car and walker (the roads stay)
+  clearTraffic() { for (const c of [...this.movers]) this.remove(c); this.movers = []; this.junc?.clear(); }
+  // Make the street scene this big: that many cars and walkers, adding some or sending some home and leaving the rest
+  // as they are. Newcomers start out of sight when there is a choice, and leavers go from out of sight first. Only a
+  // few looks (SLOTS) are ever drawn, shared by everyone, so a crowd costs no more pictures than a small group.
+  traffic(cars, folk, seed) {
+    if (!this.roads?.size) return;
+    const r = (this.rr ||= rng(seed * 5 + 1)), ids = [...this.roads].filter((k) => !this.cross.has(k)); if (!ids.length) return;
+    const view = this.scene.cameras.main.worldView, seen = (k) => { const [x, y] = k.split(',').map(Number), p = toScreen(x + 0.5, y + 0.5); return p.x > view.x - 60 && p.x < view.right + 60 && p.y > view.y - 60 && p.y < view.bottom + 60; };
+    const first = this.movers.length === 0;
+    for (const [kind, want] of [['car', cars], ['folk', folk]]) {
+      const mine = this.movers.filter((m) => m.kind === kind);
+      if (mine.length > want) { mine.sort((a, b) => a.s.visible - b.s.visible); for (const m of mine.slice(0, mine.length - want)) this.remove(m); continue; }
+      for (let i = mine.length; i < want; i++) {
+        let at = ids[Math.floor(r() * ids.length)]; for (let n = 0; n < 14 && !first && seen(at); n++) at = ids[Math.floor(r() * ids.length)];
+        this.spawn(kind, at, (this.made[kind] = (this.made[kind] || 0) + 1), r);
+      }
+    }
+  }
+  spawn(kind, at, n, r) {
+    const slot = n % SLOTS[kind], [x, y] = at.split(',').map(Number);
+    const m = { kind, id: `${kind}-${slot}`, x, y, d: null, to: null, t: 0, keys: {}, o: [0, 0], goal: [0, 0], fx: [], sp: 0, jam: 0, kt: 0 };
+    if (kind === 'car') {
+      m.ride = (this.looks[m.id] ||= makeRide(rng(slot * 7919 + 101))); m.v = 0.9 + r() * 0.3; m.side = 0.11; m.scale = 0.28;
+      m.beam = this.glow(0, 0, 3.2, 0xfff1cf, 0, 0, 0.26).setTexture('beam').setOrigin(0, 0.5);
+      m.tail = [this.glow(0, 0, 3.7, 0xff2a3a, 0.07, 0.07, 1), this.glow(0, 0, 3.7, 0xff2a3a, 0.07, 0.07, 1)];
+      m.head = [this.glow(0, 0, 3.7, 0xfff6dc, 0.08, 0.08, 1), this.glow(0, 0, 3.7, 0xfff6dc, 0.08, 0.08, 1)]; m.thr = 0.12 + r() * 0.3; // drivers switch on at slightly different moments
+      const lamp = (g) => this.scene.night.add({ x: 0, y: 0, r: 0, i: 0, glow: g, on: 1, thr: m.thr });
+      m.src = this.scene.night.add({ x: 0, y: 0, r: 70, color: 0xfff1cf, i: 0.6, z: 10, on: 1, cone: 0, thr: m.thr });
+      m.fx = [m.beam, ...m.tail, ...m.head]; m.fxs = m.fx.map(lamp);
+    } else { m.look = (this.looks[m.id] ||= makeLook(rng(slot * 104729 + 7))); m.v = 0.3 + r() * 0.12; m.side = (r() < 0.5 ? -1 : 1) * 0.3; m.scale = 0.4; }
+    m.s = this.scene.add.image(0, 0, 'glow').setScale(m.scale).setVisible(false);
+    this.movers.push(m); this.pick(m, r); m.wait = false; m.o = m.goal.slice(); m.kk = m.k; m.t = r() * 0.8;
+    m.u = m.x + 0.5 + m.d[0] * m.t + m.o[0]; m.w = m.y + 0.5 + m.d[1] * m.t + m.o[1];
+  }
+  pick(c, r) {
+    const ways = SIDES.filter((a) => this.roads.has(K(c.x + DIR[a][0], c.y + DIR[a][1])));
+    const fwd = ways.filter((a) => !(c.d && DIR[a][0] === -c.d[0] && DIR[a][1] === -c.d[1])), back = !!c.d && !fwd.length, all = back ? ways : fwd;
+    const d = all.length ? DIR[all[Math.floor(r() * all.length)]] : [0, 0];
+    if (back && c.kind === 'folk') c.side = -c.side; // turning round at the end of the street, a walker stays on the same pavement
+    c.d = d; c.to = [c.x + d[0], c.y + d[1]]; c.t = 0;
+    c.goal = [-d[1] * c.side, d[0] * c.side]; // the right-hand lane (cars) or the chosen pavement (people)
+    c.k = d[0] === 1 ? 0 : d[1] === 1 ? 2 : d[0] === -1 ? 4 : 6;
+    c.wait = c.kind === 'folk' && !back && ways.length === 2 && r() < 0.14; // will cross the street here
+  }
+  update(dt) {
+    const sc = this.scene, view = sc.cameras.main.worldView, all = this.movers, step = Math.min(dt, 0.1);
+    for (const c of all) {
+      const car = c.kind === 'car', [du, dv] = c.d; let stop = false, line = false, jam = false;
+      if (car) {
+        for (const o of all) {
+          if (o === c) continue;
+          const ru = o.u - c.u, rv = o.w - c.w, ahead = ru * du + rv * dv, off = Math.abs(rv * du - ru * dv);
+          if (o.kind === 'folk') { if (ahead > 0.05 && ahead < 0.8 && off < 0.16) stop = true; }
+          else if (c.jam < 6 && ahead > 0.02 && ahead < 0.5 && off < 0.14 && o.d[0] * du + o.d[1] * dv > -0.5) stop = jam = true;
+        }
+        c.jam = jam || c.jam >= 6 ? c.jam + step : 0; if (c.jam > 7.5) c.jam = 0; // never queue for ever
+        const j = K(c.to[0], c.to[1]);
+        if (this.cross.has(j) && c.t >= 0.25 && c.own !== j) { if (!this.junc.has(j)) { this.junc.set(j, c); c.own = j; } else stop = line = true; }
+      } else {
+        if (c.wait) { // at the kerb: cross once no moving car is coming
+          stop = true;
+          if (!all.some((o) => o.kind === 'car' && o.sp > 0.15 && Math.hypot(c.u - o.u, c.w - o.w) < 1.5 && (c.u - o.u) * o.d[0] + (c.w - o.w) * o.d[1] > -0.1)) { c.wait = false; c.side = -c.side; c.goal = [-c.goal[0], -c.goal[1]]; }
+        }
+      }
+      const gx = c.goal[0] - c.o[0], gy = c.goal[1] - c.o[1], gap = Math.hypot(gx, gy), across = !car && gap > 0.04; // a walker crossing or rounding a corner
+      if (across) stop = true;
+      c.sp += Phaser.Math.Clamp((stop ? 0 : c.v) - c.sp, -(car ? 5 : 9) * step, (car ? 1.6 : 3) * step);
+      c.t += step * c.sp; if (line && c.t > 0.45) { c.t = 0.45; c.sp = 0; }
+      while (c.t >= 1) { c.x = c.to[0]; c.y = c.to[1]; c.t -= 1; this.pick(c, this.rr); }
+      if (c.own && !(c.own === K(c.to[0], c.to[1]) || (c.own === K(c.x, c.y) && c.t < 0.5))) { this.junc.delete(c.own); c.own = null; }
+      if (gap > 0) { const m = Math.min(1, ((car ? Math.max(0.3, c.sp) * 1.3 : c.v) * step) / gap); c.o[0] += gx * m; c.o[1] += gy * m; }
+      c.u = c.x + 0.5 + c.d[0] * c.t + c.o[0]; c.w = c.y + 0.5 + c.d[1] * c.t + c.o[1];
+      // the way it faces turns a step at a time (leftwards, for a turn right round)
+      const want = across ? ((Math.round(Math.atan2(gy, gx) / (Math.PI / 4)) % 8) + 8) % 8 : c.k; c.kt -= step;
+      if (c.kk !== want && c.kt <= 0) { const turn = ((want - c.kk + 12) % 8) - 4; c.kk = (c.kk + (turn < 0 ? 7 : 1)) % 8; c.kt = car ? 0.08 : 0.05; }
+
+      const p = toScreen(c.u, c.w); p.y -= lift(this.terrain, c.u, c.w);
+      if (!(p.x > view.x - 80 && p.x < view.right + 80 && p.y > view.y - 80 && p.y < view.bottom + 80)) { c.s.visible = false; if (car) { c.src.on = 0; c.fxs.forEach((f) => { f.on = 0; }); } continue; }
+      const still = c.sp < 0.03 && !across, anim = car ? (still ? 'idle' : 'drive') : (still ? 'idle' : 'walk');
+      const n = (car ? CAR_ANIMS : FOLK_ANIMS)[anim], fps = (car ? CAR_FPS : FOLK_FPS)[anim];
+      const list = (c.keys[anim + c.kk] ||= car ? ensureCar(sc, c.id, c.ride, anim, c.kk) : ensureFolk(sc, c.id, c.look, anim, c.kk)), key = list[Math.floor(sc.sim * fps) % n];
+      c.s.setTexture(key).setOrigin(...folkFeet(key)).setPosition(p.x, p.y).setDepth(3.5 + p.y / 1e5 + 1e-5).setVisible(true);
+      if (!car) continue;
+      c.src.on = 1; c.fxs.forEach((f) => { f.on = 1; });
+      const a = c.kk * Math.PI / 4, fu = Math.cos(a), fv = Math.sin(a), fx = (fu - fv) * 32, fy = (fu + fv) * 16;
+      const ang = Math.atan2(fy, fx), side = [-Math.sin(ang), Math.cos(ang)];
+      const hx = p.x + fx * 0.16, hy = p.y + fy * 0.16 - 2, tx = p.x - fx * 0.16, ty = p.y - fy * 0.16 - 2;
+      Object.assign(c.src, { x: hx, y: hy, cone: ang });
+      c.beam.setPosition(hx - fx * 0.06, hy - fy * 0.06 + 2).setRotation(ang).setScale(0.55, 0.3); Object.assign(c.fxs[0], { x: hx, y: hy });
+      c.tail.forEach((g, i) => { const gx2 = tx + side[0] * (i ? 2.2 : -2.2), gy2 = ty + side[1] * (i ? 2.2 : -2.2) * 0.5; g.setPosition(gx2, gy2); Object.assign(c.fxs[i + 1], { x: gx2, y: gy2 }); });
+      c.head.forEach((g, i) => { const gx2 = hx + side[0] * (i ? 2.2 : -2.2), gy2 = hy + side[1] * (i ? 2.2 : -2.2) * 0.5; g.setPosition(gx2, gy2).setDepth(c.s.depth + 1e-5); Object.assign(c.fxs[i + 3], { x: gx2, y: gy2 }); });
+      c.tail[0].depth = c.tail[1].depth = c.s.depth + 1e-5; // (the beam stays down on the road, under trees, buildings and the car itself)
+    }
+  }
+}
+//# sourceURL=slop-town/src/net.js
+// Night lighting. The world is lit by Phaser 4's own lights: the ambient colour is the sky's tint (see sky.js), and
+// every lit sprite (setLighting) also catches point lights from lamp posts, windows, headlights and boat lamps.
+// Phaser draws only a handful of lights at once (MAX_LIGHTS: the game is told the same number), so sources are kept
+// in a plain list and handed to a small pool of real lights each frame. When more are in view than the pool holds,
+// neighbours are merged: the view is cut into squares and each square's sources become one wider, softer light at
+// their middle, carrying the light they gave between them. So a whole town is lit evenly however far out the camera
+// is, and close in every lamp is its own light again. Windows, lamp bulbs and lamp pools are also drawn as soft
+// additive glow sprites, so each still shines as a point of its own.
+// Phaser 4 has no cast shadows from other sprites (only a sprite's own self-shadow), so nothing here blocks light:
+// the dark side of a building is faked by drawing glow only on the walls that face the viewer.
+import Phaser from 'phaser';
+
+export const MAX_LIGHTS = 16;
+const CELL = 48, SPARE = 3, CONE_SHARE = 0.3, MERGED = 0.5; // the smallest square sources are merged over (px); squares left free before lights are split again; how much of a full circle a headlight's beam fills; how strong a merged light is beside the lights it stands for (a little under, so a town seen from afar still looks like night)
+const rgb = (c) => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
+// how dark it is, 0 (day) to 1 (night), from the sky tint
+export const darkness = (tint) => { const [r, g, b] = rgb(tint); return Phaser.Math.Clamp((255 - (r * 0.3 + g * 0.5 + b * 0.2)) / 175, 0, 1); };
+
+// a soft round spot of light, white in the middle
+export function makeGlowArt(scene) {
+  if (scene.textures.exists('glow')) return;
+  const mk = (key, size, draw) => { const c = document.createElement('canvas'); c.width = c.height = size; draw(c.getContext('2d'), size); scene.textures.addCanvas(key, c); };
+  mk('glow', 128, (x, s) => { const g = x.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.25, 'rgba(255,255,255,.45)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, s, s); });
+  // a wedge of headlight beam pointing along +x, from a point at the left edge
+  mk('beam', 128, (x, s) => { const g = x.createRadialGradient(8, s / 2, 0, 8, s / 2, s * 0.85); g.addColorStop(0, 'rgba(255,255,255,.75)'); g.addColorStop(0.35, 'rgba(255,255,255,.3)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.filter = 'blur(7px)'; x.fillStyle = g; x.beginPath(); x.moveTo(8, s / 2); x.arc(8, s / 2, s * 0.85, -0.5, 0.5); x.closePath(); x.fill(); }); // soft at the edges: it is light spilt on the road, not a solid wedge
+}
+
+export class Night {
+  constructor(scene) {
+    this.scene = scene; this.dark = 0; this.sources = new Set(); this.pool = []; this.t = 0;
+    scene.lights.enable().setAmbientColor(0xffffff);
+    for (let i = 0; i < MAX_LIGHTS; i++) { const l = scene.lights.addLight(0, 0, 1, 0xffffff, 0); this.pool.push(l); }
+  }
+  // make a thing take part in the lighting
+  lit(obj) { return obj.setLighting(true); }
+  // A light source: { x, y, r (radius), color, i (intensity), on (0..1 or a function), glow (a sprite to fade with the night) }.
+  add(src) { src.on ??= 1; this.sources.add(src); return src; }
+  remove(src) { this.sources.delete(src); src.glow?.destroy?.(); }
+  update(tint, dt) {
+    const sc = this.scene, cam = sc.cameras.main; this.dark = darkness(tint); this.t += dt;
+    sc.lights.setAmbientColor(tint);
+    const d = this.dark, view = cam.worldView, pad = 120;
+    const near = [];
+    for (const s of this.sources) {
+      // each night light has its own point in the dusk at which it switches on (and off again at dawn), so they come on in ones and twos
+      if (s.night !== false) { s.thr ??= 0.16 + Math.random() * 0.3; const want = d > s.thr ? 0.55 + 0.45 * d : 0; s.sw = (s.sw ?? want) + Phaser.Math.Clamp(want - (s.sw ?? want), -dt * 3, dt * 3); }
+      const on = (typeof s.on === 'function' ? s.on(this.t) : s.on) * (s.night === false ? 1 : s.sw);
+      s.lvl = on;
+      if (s.glow) { s.glow.setAlpha(on * (s.glowAlpha ?? s.glow.glowAlpha ?? 1)); s.glow.visible = on > 0.02 && s.x > view.x - pad && s.x < view.right + pad && s.y > view.y - pad && s.y < view.bottom + pad; }
+      if (on > 0.02 && s.i && s.x > view.x - s.r && s.x < view.right + s.r && s.y > view.y - s.r && s.y < view.bottom + s.r) near.push(s);
+    }
+    const lights = this.gather(near);
+    this.pool.forEach((l, k) => {
+      const s = lights[k];
+      if (!s) { l.intensity = 0; l.radius = 1; return; }
+      const [r, g, b] = rgb(s.color);
+      l.x = s.x; l.y = s.y; l.z = s.z ?? s.r * 0.12; l.radius = s.r; l.intensity = s.i * s.lvl; l.setColor ? l.setColor(s.color) : (l.color?.setTo?.(r, g, b));
+      if (s.cone != null) l.setCone(s.cone, 0.5, 0.9); else l.coneEnabled = false;
+    });
+  }
+  // The lights to draw for these sources: themselves if the pool has room for them all, else one light per square
+  // of a grid fixed to the ground (so moving the camera does not regroup them), the squares just big enough to fit
+  // the pool. A merged light sits at its sources' middle, reaches as far as they are spread, and gives the same
+  // light in all (a light's worth is its strength times its radius squared).
+  gather(near) {
+    if (near.length <= MAX_LIGHTS) { this.level = 0; return near; }
+    const cells = (k) => { const c = CELL * 2 ** k, m = new Map(); for (const s of near) { const key = (Math.floor(s.x / c) + 4096) * 8192 + Math.floor(s.y / c) + 4096; let g = m.get(key); if (!g) m.set(key, g = []); g.push(s); } return m; };
+    let k = Math.max(1, this.level || 1), m = cells(k);
+    while (m.size > MAX_LIGHTS) m = cells(++k);
+    while (k > 1) { const finer = cells(k - 1); if (finer.size > MAX_LIGHTS - SPARE) break; m = finer; k--; } // split again only with room to spare, so the grid does not flip back and forth
+    this.level = k;
+    const out = [];
+    for (const g of m.values()) {
+      if (g.length === 1) { out.push(g[0]); continue; }
+      let w = 0, x = 0, y = 0, e = 0, R = 0, G = 0, B = 0, far = 0;
+      for (const s of g) { const a = s.i * s.lvl * (s.cone != null ? CONE_SHARE : 1), [r, gr, b] = rgb(s.color); w += a; x += a * s.x; y += a * s.y; e += a * s.r * s.r; R += a * r; G += a * gr; B += a * b; }
+      x /= w; y /= w;
+      for (const s of g) far += s.i * s.lvl * (s.cone != null ? CONE_SHARE : 1) * ((s.x - x) ** 2 + (s.y - y) ** 2);
+      const r2 = e / w + 4.8 * far / w, r = Math.sqrt(r2);
+      out.push({ x, y, r, z: r * 0.16, color: (Math.round(R / w) << 16) | (Math.round(G / w) << 8) | Math.round(B / w), i: Math.min(0.62, MERGED * e / r2), lvl: 1 });
+    }
+    return out;
+  }
+}
+//# sourceURL=slop-town/src/night.js
+// The notifications: what needs attention right now (the town's alerts, which stand until the trouble is gone) and a
+// short log of things that happened (fires, bankruptcy). Either kind can be dismissed. A dismissed
+// alert stays away until its trouble has gone and then come back. Pure data, no drawing.
+export const VISIBLE = 5; // rows on show at a time; the rest are a scroll away
+export const KEEP = 20;   // events kept in the log
+
+export class Notes {
+  constructor() { this.reset(); }
+  reset() { this.alerts = []; this.dismissed = new Set(); this.log = []; this.seq = 1; }
+  // the alerts that stand just now, worst first: [{ code, text, view, cls }]
+  setAlerts(list) {
+    const now = new Set(list.map((a) => a.code));
+    for (const code of this.dismissed) if (!now.has(code)) this.dismissed.delete(code); // gone: it may speak again if it returns
+    this.alerts = list;
+  }
+  // something happened: newest goes first. Returns its key.
+  add(text, cls = '', at = null) { const e = { id: this.seq++, text, cls, at }; this.log.unshift(e); this.log.length = Math.min(this.log.length, KEEP); return `e:${e.id}`; }
+  items() { return [...this.alerts.filter((a) => !this.dismissed.has(a.code)).map((a) => ({ ...a, key: `a:${a.code}` })), ...this.log.map((e) => ({ ...e, key: `e:${e.id}` }))]; }
+  get count() { return this.items().length; }
+  dismiss(key) { if (key.startsWith('a:')) this.dismissed.add(key.slice(2)); else this.log = this.log.filter((e) => `e:${e.id}` !== key); }
+  clear() { for (const a of this.alerts) this.dismissed.add(a.code); this.log = []; }
+}
+
+// What a batch of the town's events says, as notes: [{ text, cls, at }]. A building lost to fire and bankruptcy are
+// notes; a fire starting is an alert for as long as it burns (see City.alerts), and an abandoned building and a
+// refund are words over the spot (see popsOf). names: building kind -> name. at: the tile it happened on, to go and look.
+export function newsOf(events, names) {
+  const out = [], cap = (s) => s[0].toUpperCase() + s.slice(1), article = (s) => (/^[aeiou]/.test(s) ? 'an ' : 'a ') + s;
+  const money = (n) => (n % 1 ? n.toFixed(1) : String(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  for (const e of events.filter((x) => x.type === 'fire')) out.push({ text: `A fire destroyed ${article(names[e.text] || 'building')}`, cls: 'bad', at: e.x === undefined ? null : [e.x, e.y] });
+  if (events.some((x) => x.type === 'bankrupt')) out.push({ text: 'The town is bankrupt', cls: 'bad' });
+  return out;
+}
+
+// Words that float up from the spot where something happened, and are not kept: an abandoned building ("Abandoned", in
+// red), power lines paid back ("+◎ 8"), and a fire's start and end ("Fire!", then "Saved" or "Burned down").
+// [{ x, y, text, kind }] in tile coordinates; a rush of them is cut short.
+export const POPS = 6;
+export function popsOf(events) {
+  const money = (n) => (n % 1 ? n.toFixed(1) : String(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const out = []; for (const e of events) {
+    if (e.x === undefined) continue;
+    if (e.type === 'abandoned') out.push({ x: e.x, y: e.y, text: 'Abandoned', kind: 'bad' });
+    else if (e.type === 'refund') out.push({ x: e.x, y: e.y, text: `+◎ ${money(e.coins)}`, kind: 'coin' });
+    else if (e.type === 'fire-start') out.push({ x: e.x, y: e.y, text: 'Fire!', kind: 'bad' });
+    else if (e.type === 'fire-out') out.push({ x: e.x, y: e.y, text: 'Saved', kind: 'good' });
+    else if (e.type === 'fire') out.push({ x: e.x, y: e.y, text: 'Burned down', kind: 'bad' });
+  }
+  return out.slice(0, POPS);
+}
+//# sourceURL=slop-town/src/notes.js
+// The map views: each one colours every tile of land by one of the town's numbers (sim.js keeps them per tile), so the
+// player can see what is holding a district back. No drawing here: tint() says what colour a tile is in a view, and
+// the scene paints it.
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+// a colour along a list of stops, t from 0 to 1, as 0xrrggbb
+export function ramp(stops, t) {
+  const u = Math.max(0, Math.min(1, t)) * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(u)), f = u - i, a = hex(stops[i]), b = hex(stops[i + 1]);
+  return (Math.round(a[0] + (b[0] - a[0]) * f) << 16) | (Math.round(a[1] + (b[1] - a[1]) * f) << 8) | Math.round(a[2] + (b[2] - a[2]) * f);
+}
+const DARK = '#1b1f4a';
+const pct = (v) => `${Math.round(v * 100)}%`;
+
+// k: the tile number shown (see City.f); max: the value drawn as "high"; avg: the figure for the legend
+export const VIEWS = [
+  { k: 'town', name: 'Town' },
+  { k: 'value', name: 'Land value', stops: [DARK, '#3a6ea5', '#58c9a3', '#ffe27a'], lo: 'Cheap', hi: 'Sought after', max: 100, get: (c, i) => c.f.value[i],
+    note: 'Dear land grows better buildings, and faster. Water, parks, schools and safety lift it; pollution, crime, industry next door and derelict buildings drag it down.',
+    avg: (c) => `Homes: ${Math.round(c.stats.homes.value)}` },
+  { k: 'pollution', name: 'Pollution', stops: [DARK, '#6b5a3a', '#c98a2b', '#ffd23f'], lo: 'Clean', hi: 'Filthy', max: 60, get: (c, i) => c.f.pollution[i],
+    note: 'Smoke from industry and power stations. It cuts land value, and homes in the thick of it empty out. Keep industry downwind of homes, or build clean.',
+    avg: (c) => `Homes: ${Math.round(c.stats.homes.pollution)}` },
+  { k: 'crime', name: 'Crime', stops: [DARK, '#5a2f6b', '#c0396b', '#ff6b5e'], lo: 'Safe', hi: 'Dangerous', max: 60, get: (c, i) => c.f.crime[i],
+    note: 'Worst where people are crowded, out of work, or near derelict buildings. Police cut it most; schooling helps. Above 40, buildings start to empty.',
+    avg: (c) => `Homes: ${Math.round(c.stats.homes.crime)}` },
+  { k: 'police', name: 'Police', stops: [DARK, '#2f4f9a', '#4f8ff0', '#bfe3ff'], lo: 'None', hi: 'Full cover', max: 1, get: (c, i) => c.f.police[i], cover: 'police',
+    note: 'What each police station reaches. It needs a road and power to work. Skyscrapers only go up inside it.' },
+  { k: 'fire', name: 'Fire', stops: [DARK, '#7a3524', '#e0622f', '#ffc46a'], lo: 'None', hi: 'Full cover', max: 1, get: (c, i) => c.f.fire[i], cover: 'fire',
+    note: 'Bright: an engine reaches a fire in time and the building is saved. Dim, further out: it comes too late for the building, but stops the fire there. Beyond both, a fire burns from building to building until a road stops it. Heavy plants only go up in the bright part.' },
+  { k: 'edu', name: 'Education', stops: [DARK, '#4a3a8f', '#8a6cf0', '#e1d4ff'], lo: 'None', hi: 'Full cover', max: 1, get: (c, i) => c.f.edu[i], cover: 'school',
+    note: 'What each school reaches. Villas, glass offices and clean-tech need it, and it cuts crime. A school with too many pupils reaches less well.' },
+  { k: 'health', name: 'Health', stops: [DARK, '#1f6b6b', '#2fbf8f', '#c9ffe9'], lo: 'None', hi: 'Full cover', max: 1, get: (c, i) => c.f.health[i], cover: 'hospital',
+    note: 'What each hospital reaches. Apartment towers only go up inside it. A hospital with too many patients reaches less well.' },
+  { k: 'power', name: 'Power', stops: [DARK, '#d9a92a'], lo: 'No power', hi: 'Powered', max: 1, get: (c, i) => c.f.power[i],
+    note: 'Power runs along lines, and hops up to 3 tiles between zoned land and buildings. Red: zoned land out of reach. Nothing grows without it.',
+    avg: (c) => `Using ${c.stats.need.power} of ${c.supply.power}` },
+  { k: 'water', name: 'Water', stops: [DARK, '#2f7fc0'], lo: 'Dry', hi: 'Watered', max: 1, get: (c, i) => c.f.water[i],
+    note: 'Pipes joined to a pump or tower water everything within 3 tiles. The pipes themselves are drawn in. Small plots do without; 2×2 and 3×3 buildings need it.',
+    avg: (c) => `Using ${c.stats.need.water} of ${c.supply.water}` },
+  { k: 'mood', name: 'Mood', stops: ['#3fbf7a', '#ffd23f', '#ff5d5e'], lo: 'Content', hi: 'Leaving', max: 1,
+    note: 'How close each building is to being abandoned: its troubles added up. Click a building to see them. Derelict ones are dark.',
+    avg: (c) => `Abandoned: ${pct(c.stats.abandoned)}` },
+];
+export const view = (k) => VIEWS.find((v) => v.k === k);
+
+// The colour of tile (x, y) in a view: [colour, alpha], or null to leave the ground as it is.
+export function tint(v, city, x, y) {
+  const i = y * city.n + x; if (city.water(x, y)) return null;
+  const k = `${x},${y}`;
+  if (city.roads.has(k)) return [0x8a90b8, 0.85]; // streets stay readable in every view
+  if (v.k === 'mood') {
+    const L = city.lotAt.get(k);
+    if (!L || L.state === 'empty' || L.state === 'building') return [0x1b1f4a, 0.9];
+    if (L.state === 'abandoned' || L.state === 'rubble') return [0x3a1030, 0.9];
+    return [ramp(v.stops, L.stress / 0.9), 0.92];
+  }
+  const t = Math.max(0, Math.min(1, v.get(city, i) / v.max));
+  if (v.k === 'fire' && !t && city.f.contain[i] > 0) return [ramp(v.stops, 0.2), 0.9]; // the second ring: fires are held, not put out
+  if ((v.k === 'power' || v.k === 'water') && !t) {
+    const L = city.lotAt.get(k);
+    if (L && (v.k === 'power' || (L.kind ? city.kinds[L.kind].needs.includes('water') : L.a > 1 && L.b > 1))) return [0xff4d5e, 0.8]; // zoned, and going without
+  }
+  return [ramp(v.stops, t), 0.9];
+}
+export const css = (v) => `linear-gradient(90deg, ${v.stops.join(', ')})`;
+//# sourceURL=slop-town/src/overlay.js
+// Words that float up from the spot where something happened and fade: "Abandoned" in red over a building that has just
+// emptied, "+◎ 8" in gold over one that went up on power lines. Phaser text in the world, kept the same size on screen.
+import Phaser from 'phaser';
+
+const LIFE = 2.8, RISE = 46, GAP = 0.35; // seconds shown; pixels climbed (on screen); seconds between neighbours
+const STYLE = {
+  bad: { color: '#ff6b6e', fontStyle: 'italic 900' },
+  coin: { color: '#ffd24a', fontStyle: '800' },
+  good: { color: '#6fe6ae', fontStyle: 'italic 900' },
+};
+
+export class Pops {
+  constructor(scene) { this.sc = scene; this.list = []; }
+  // text over the world point (x, y); `wait` seconds before it appears
+  add(x, y, text, kind = 'bad', wait = 0) {
+    const s = STYLE[kind] ?? STYLE.bad;
+    const t = this.sc.add.text(x, y, text, { fontFamily: 'ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif', fontSize: '15px', fontStyle: s.fontStyle, color: s.color, stroke: '#14081f', strokeThickness: 4 })
+      .setOrigin(0.5, 1).setDepth(8.5).setResolution(2).setAlpha(0).setVisible(false);
+    t.setLighting?.(false);
+    this.list.push({ t, x, y, age: -wait });
+  }
+  update(dt, zoom) {
+    const k = Phaser.Math.Clamp(1 / zoom, 0.4, 3);
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      const p = this.list[i]; p.age += dt;
+      if (p.age < 0) continue;
+      if (p.age >= LIFE) { p.t.destroy(); this.list.splice(i, 1); continue; }
+      const u = p.age / LIFE, ease = 1 - (1 - Math.min(1, u * 1.6)) ** 3;
+      p.t.setVisible(true).setScale(k * (0.85 + 0.15 * Math.min(1, u * 6))).setPosition(p.x, p.y - (RISE * ease) * k).setAlpha(u < 0.65 ? Math.min(1, u * 8) : (1 - u) / 0.35);
+    }
+  }
+  // a batch from popsOf(): [{ x, y, text, kind }], each a moment after the one before it
+  show(pops, toWorld) { pops.forEach((q, i) => { const p = toWorld(q.x, q.y); this.add(p.x, p.y, q.text, q.kind, i * GAP); }); }
+  clear() { for (const p of this.list) p.t.destroy(); this.list = []; }
+}
+//# sourceURL=slop-town/src/pops.js
+// What time does to a building. abandoned() takes any drawn building and returns the same one left empty: faded,
+// stained walls, dead glass, boarded and broken windows, holes in a pitched roof, a lawn gone to straw and weeds along
+// the front. It works on the finished picture, so every building gets it without being drawn twice: the window quads
+// say where the glass is, and the normal map says which pixels are walls and which are sloping roofs.
+// drawRubble() is what is left when an abandoned building finally falls: a cracked slab with heaps of broken masonry.
+import { rng } from 'slop/iso.js';
+import { kit, C, tone, mix } from 'slop/kit.js';
+
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const WEED = ['#6f8a3a', '#8a9a45', '#55742f', '#9aa34e', '#7c8f3c'];
+// the lawn colours the kit paints (a pad's top is lit 1.05, a flat patch 1)
+const LAWNS = [C.lawn, C.lawnDry, C.lawnRich].flatMap((h) => [1, 1.05].map((f) => [1, 3, 5].map((i) => Math.min(255, Math.round(parseInt(h.slice(i, i + 2), 16) * f)))));
+
+// a tuft of weeds standing at (px, py), h pixels tall
+function tuft(x, r, px, py, h) {
+  const n = 3 + Math.floor(r() * 4);
+  x.lineCap = 'round';
+  for (let i = 0; i < n; i++) {
+    const lean = (i / (n - 1) - 0.5) * 1.5 + (r() - 0.5) * 0.4, hh = h * (0.55 + r() * 0.45), tx = px + lean * hh * 0.55, ty = py - hh;
+    x.strokeStyle = WEED[Math.floor(r() * WEED.length)]; x.lineWidth = 1.5 + r() * 1.1;
+    x.beginPath(); x.moveTo(px + lean * 1.5, py); x.quadraticCurveTo(px + lean * hh * 0.1, py - hh * 0.6, tx, ty); x.stroke();
+    if (r() < 0.22) { x.fillStyle = r() < 0.5 ? '#d9cf8a' : '#c9b6d6'; x.beginPath(); x.arc(tx, ty, 1.5, 0, 7); x.fill(); }
+  }
+}
+
+export function abandoned(b, seed = 1) {
+  const W = b.canvas.width, H = b.canvas.height, r = rng((seed | 0) * 2654435 + 17);
+  const out = mk(W, H), x = out.getContext('2d', { willReadFrequently: true });
+  x.drawImage(b.canvas, 0, 0);
+  const img = x.getImageData(0, 0, W, H), d = img.data, orig = new Uint8ClampedArray(d);
+  const nd = b.normal?.width === W && b.normal.height === H ? b.normal.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data : null;
+  // 1 a wall (it faces the viewer), 2 a sloping roof, 0 flat: the ground, a flat roof, or nothing at all
+  const kind = new Uint8Array(W * H);
+  if (nd) for (let p = 0, i = 0; p < W * H; p++, i += 4) { if (orig[i + 3] < 40) continue; const g = nd[i + 1], rr = nd[i]; kind[p] = g < 108 ? 1 : (Math.abs(rr - 128) > 8 || Math.abs(g - 204) > 10) ? 2 : 0; }
+  const quads = b.glow || [];
+
+  // grime, drawn on a layer of its own and laid over the walls only: streaks running down from under the eaves and
+  // from every window sill, and a tide mark of damp along the bottom of the walls
+  const gl = mk(W, H), gx = gl.getContext('2d', { willReadFrequently: true });
+  const streak = (sx, sy, len, w, a) => { const g = gx.createLinearGradient(0, sy, 0, sy + len); g.addColorStop(0, `rgba(34,27,22,${a})`); g.addColorStop(1, 'rgba(34,27,22,0)'); gx.fillStyle = g; gx.fillRect(sx - w / 2, sy, w, len); };
+  if (nd) {
+    for (let px = 2; px < W - 2; px += 1 + Math.floor(r() * 3)) {
+      for (let py = 1; py < H - 1; py++) {
+        const p = py * W + px;
+        if (kind[p] === 1 && kind[p - W] !== 1) { if (r() < 0.3) streak(px, py, 10 + r() * 42, 1.5 + r() * 3, 0.28 + r() * 0.34); } // the top of a wall
+        else if (kind[p] === 1 && kind[p + W] !== 1 && orig[(p + W) * 4 + 3] > 40 && r() < 0.5) { const hh = 4 + r() * 9; const g = gx.createLinearGradient(0, py - hh, 0, py); g.addColorStop(0, 'rgba(40,46,30,0)'); g.addColorStop(1, 'rgba(40,46,30,.5)'); gx.fillStyle = g; gx.fillRect(px - 1, py - hh, 3, hh + 1); } // and its foot
+      }
+    }
+  }
+  for (const q of quads) { // under each sill
+    const ys = q.map((p) => p[1]), xs = q.map((p) => p[0]), y1 = Math.max(...ys), x0 = Math.min(...xs), x1 = Math.max(...xs);
+    for (let k = 0; k < 2; k++) if (r() < 0.6) streak(x0 + r() * (x1 - x0), y1 - 2, 8 + r() * 22, 1.5 + r() * 2, 0.3 + r() * 0.3);
+  }
+  // holes in a sloping roof: the tiles gone, dark rafters showing
+  const rl = mk(W, H), rx = rl.getContext('2d', { willReadFrequently: true });
+  if (nd) {
+    const spots = []; for (let p = 0; p < W * H; p += 7) if (kind[p] === 2) spots.push(p);
+    const n = Math.min(7, Math.round(spots.length / 220));
+    for (let k = 0; k < n; k++) {
+      const p = spots[Math.floor(r() * spots.length)], cx = p % W, cy = Math.floor(p / W), rad = 5 + r() * 9, m = 7 + Math.floor(r() * 4);
+      rx.fillStyle = '#2b2530'; rx.beginPath();
+      for (let i = 0; i < m; i++) { const a = (i / m) * Math.PI * 2, rr = rad * (0.6 + r() * 0.6); rx[i ? 'lineTo' : 'moveTo'](cx + Math.cos(a) * rr * 1.5, cy + Math.sin(a) * rr * 0.8); }
+      rx.closePath(); rx.fill();
+      rx.strokeStyle = '#6b5846'; rx.lineWidth = 1.3; for (let i = -1; i <= 1; i++) { rx.beginPath(); rx.moveTo(cx - rad * 1.4, cy + i * rad * 0.42 + 1); rx.lineTo(cx + rad * 1.4, cy + i * rad * 0.42 - 1); rx.stroke(); }
+    }
+    // re-cut the rafters to the holes
+    const hole = mk(W, H), hx = hole.getContext('2d'); hx.drawImage(rl, 0, 0);
+    rx.globalCompositeOperation = 'destination-in'; rx.fillStyle = '#000'; rx.drawImage(hole, 0, 0); rx.globalCompositeOperation = 'source-over';
+  }
+  const gd = gx.getImageData(0, 0, W, H).data, hd = rx.getImageData(0, 0, W, H).data;
+
+  // Glass that is no single window (a curtain wall, a shop front): each unbroken stretch of it is cut into panes
+  // about one mullion wide and one storey tall, following the slope of its wall, and some of the panes are boarded
+  // or smashed. 1 boarded, 2 smashed, 3 filmed over with dust. Stretches that hold a window quad are left to the quads.
+  const isGlass = (i) => orig[i + 2] > orig[i] + 30 && orig[i + 2] >= orig[i + 1] && (Math.max(orig[i], orig[i + 1], orig[i + 2]) - Math.min(orig[i], orig[i + 1], orig[i + 2])) / orig[i + 2] > 0.28;
+  const pane = new Uint8Array(W * H), seam = new Uint8Array(W * H);
+  if (nd) {
+    const label = new Int32Array(W * H), comps = [];
+    for (let p0 = 0; p0 < W * H; p0++) {
+      if (label[p0] || kind[p0] !== 1 || !isGlass(p0 * 4)) continue;
+      const id = comps.length + 1, px = [p0]; label[p0] = id;
+      for (let k = 0; k < px.length; k++) { const p = px[k], cx = p % W; for (const q of [p - W, p + W, cx > 0 ? p - 1 : -1, cx < W - 1 ? p + 1 : -1]) if (q >= 0 && q < W * H && !label[q] && kind[q] === 1 && isGlass(q * 4)) { label[q] = id; px.push(q); } }
+      comps.push({ px, quad: false });
+    }
+    for (const q of quads) for (const [qx, qy] of [[(q[0][0] + q[2][0]) / 2, (q[0][1] + q[2][1]) / 2], ...q]) { const id = qx >= 0 && qx < W && qy >= 0 && qy < H ? label[Math.round(qy) * W + Math.round(qx)] : 0; if (id) comps[id - 1].quad = true; }
+    comps.forEach((c, n) => {
+      if (c.quad || c.px.length < 90) return;
+      const left = nd[c.px[c.px.length >> 1] * 4] < 128, slope = left ? 0.5 : -0.5; let x0 = W, x1 = 0, c0 = 1e9, c1 = -1e9;
+      for (const p of c.px) { const cx = p % W, cc = Math.floor(p / W) - slope * cx; x0 = Math.min(x0, cx); x1 = Math.max(x1, cx); c0 = Math.min(c0, cc); c1 = Math.max(c1, cc); }
+      const nx = Math.max(1, Math.round((x1 - x0 + 1) / 9.3)), ny = Math.max(1, Math.round((c1 - c0 + 1) / 20)), state = new Uint8Array(nx * ny);
+      const pr = rng(((seed | 0) * 977 + n * 131 + x0 * 7 + Math.round(c0)) | 0);
+      for (let k = 0; k < state.length; k++) { const t = pr(); state[k] = t < 0.16 ? 1 : t < 0.3 ? 2 : t < 0.4 ? 3 : 0; }
+      for (const p of c.px) {
+        const cx = p % W, cc = Math.floor(p / W) - slope * cx, i = Math.min(nx - 1, Math.floor(((cx - x0) / (x1 - x0 + 1)) * nx)), fj = ((cc - c0) / (c1 - c0 + 1)) * ny, j = Math.min(ny - 1, Math.floor(fj));
+        pane[p] = state[j * nx + i]; if (pane[p] === 1 && (((cc - c0) % 7) < 1.2)) seam[p] = 1;
+      }
+    });
+  }
+
+  // blotches: smooth noise, so the fading and the stains come in patches
+  const cell = 22, s0 = (seed | 0) * 131 + 7, lat = (ix, iy) => rng((ix * 73856093) ^ (iy * 19349663) ^ s0)();
+  const cols = Math.ceil(W / cell) + 2, rows = Math.ceil(H / cell) + 2, grid = new Float32Array(cols * rows);
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) grid[j * cols + i] = lat(i, j);
+  const blotch = (px, py) => { const fx = px / cell, fy = py / cell, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy, a = grid[iy * cols + ix], bb = grid[iy * cols + ix + 1], c = grid[(iy + 1) * cols + ix], e = grid[(iy + 1) * cols + ix + 1]; return a + (bb - a) * tx + (c - a) * ty + (a - bb - c + e) * tx * ty; };
+
+  for (let py = 0, i = 0, p = 0; py < H; py++) for (let px = 0; px < W; px++, i += 4, p++) {
+    if (d[i + 3] === 0) continue;
+    let R = d[i], G = d[i + 1], B = d[i + 2];
+    const L = 0.3 * R + 0.55 * G + 0.15 * B, mx = Math.max(R, G, B), mn = Math.min(R, G, B), n = blotch(px, py), wall = kind[p] === 1;
+    let t, k, f;
+    if (wall && B > R + 30 && B >= G && (mx - mn) / mx > 0.28) { t = [L * 0.36, L * 0.4, L * 0.5]; k = 0.86; f = 0.8; }      // glass: dead and dusty
+    else if (G > R * 1.06 && G > B * 1.02) { t = [L * 1.04, L * 0.93, L * 0.56]; k = 0.74; f = 0.84 + n * 0.16; }                     // grass and leaves: straw
+    else { t = [L * 1.0, L * 0.93, L * 0.83]; k = 0.62; f = (wall ? 0.7 : 0.76) + n * (wall ? 0.3 : 0.2); }                          // paint, brick, tiles: dust
+    R = (R + (t[0] - R) * k) * f; G = (G + (t[1] - G) * k) * f; B = (B + (t[2] - B) * k) * f;
+    if (pane[p] === 1) { const lit = (nd[i] < 128 ? 1 : 0.78) * (seam[p] ? 0.68 : 0.9 + n * 0.2); R = 164 * lit; G = 130 * lit; B = 90 * lit; }
+    else if (pane[p] === 2) { R = 15; G = 16; B = 25; }
+    else if (pane[p] === 3) { R += (150 - R) * 0.45; G += (146 - G) * 0.45; B += (138 - B) * 0.45; }
+    if (wall && n > 0.66) { const m = Math.min(1, (n - 0.66) * 5) * 0.4; R += (58 - R) * m; G += (64 - G) * m; B += (48 - B) * m; } // mould where the stain is worst
+    if (hd[i + 3] && kind[p] === 2) { const a = hd[i + 3] / 255; R += (hd[i] - R) * a; G += (hd[i + 1] - G) * a; B += (hd[i + 2] - B) * a; }
+    if (gd[i + 3] && wall) { const a = gd[i + 3] / 255; R += (gd[i] - R) * a; G += (gd[i + 1] - G) * a; B += (gd[i + 2] - B) * a; }
+    d[i] = R; d[i + 1] = G; d[i + 2] = B;
+  }
+  x.putImageData(img, 0, 0);
+
+  // windows: all dark; a good share boarded up, a few broken. One hidden behind something (a tree, a wing of the
+  // building) is left alone: its middle is no longer glass in the picture.
+  const many = quads.length > 70;
+  const path = (q) => { x.beginPath(); q.forEach(([px, py], i) => x[i ? 'lineTo' : 'moveTo'](px, py)); x.closePath(); };
+  for (const q of quads) {
+    const cx = (q[0][0] + q[2][0]) / 2, cy = (q[0][1] + q[2][1]) / 2, roll = r(), shade = r(), i = (Math.round(cy) * W + Math.round(cx)) * 4;
+    if (!(cx >= 0 && cx < W && cy >= 0 && cy < H) || !(orig[i + 3] > 40 && orig[i + 2] > orig[i] + 20)) continue;
+    const lit = q[1][0] > q[0][0] ? 1 : 0.78; // the wall facing left is the brighter one
+    if (roll < (many ? 0.24 : 0.48)) {
+      const g = 1.12, big = q.map(([px, py]) => [cx + (px - cx) * g, cy + (py - cy) * g]), ply = mix('#a8855a', '#7d6344', shade);
+      x.fillStyle = tone(ply, lit); path(big); x.fill();
+      x.strokeStyle = tone(ply, lit * 0.68); x.lineWidth = 1;
+      const tall = Math.hypot(big[3][0] - big[0][0], big[3][1] - big[0][1]), planks = Math.max(2, Math.min(4, Math.round(tall / 6)));
+      for (let k = 1; k < planks; k++) { const u = k / planks; x.beginPath(); x.moveTo(big[0][0] + (big[3][0] - big[0][0]) * u, big[0][1] + (big[3][1] - big[0][1]) * u); x.lineTo(big[1][0] + (big[2][0] - big[1][0]) * u, big[1][1] + (big[2][1] - big[1][1]) * u); x.stroke(); }
+    } else {
+      x.fillStyle = roll > 0.8 ? '#0f1019' : `rgba(30,33,48,${0.72 + shade * 0.2})`; path(q); x.fill();
+      if (roll > 0.8) { // broken: what is left of the pane, in shards along the frame
+        x.fillStyle = 'rgba(176,196,214,.6)';
+        for (let k = 0; k < 2; k++) { const a = q[k * 2], e = q[k * 2 + 1], m = [(a[0] + e[0]) / 2 + (cx - (a[0] + e[0]) / 2) * (0.5 + r() * 0.4), (a[1] + e[1]) / 2 + (cy - (a[1] + e[1]) / 2) * (0.5 + r() * 0.4)]; x.beginPath(); x.moveTo(a[0], a[1]); x.lineTo(a[0] + (e[0] - a[0]) * 0.7, a[1] + (e[1] - a[1]) * 0.7); x.lineTo(m[0], m[1]); x.closePath(); x.fill(); }
+      }
+    }
+  }
+
+  // weeds: across a lawn, thick along the lot's front edges, and on the bare ground round a building with no lot slab
+  const alpha = (px, py) => (px < 0 || py < 0 || px >= W || py >= H ? 0 : orig[(py * W + px) * 4 + 3]);
+  const lawn = (px, py) => { const i = (py * W + px) * 4; return orig[i + 3] > 200 && LAWNS.some((c) => Math.abs(orig[i] - c[0]) < 9 && Math.abs(orig[i + 1] - c[1]) < 9 && Math.abs(orig[i + 2] - c[2]) < 9); };
+  for (let k = Math.round((W * H) / 700); k > 0; k--) { const px = Math.floor(r() * W), py = Math.floor(r() * H); if (lawn(px, py) && lawn(px, Math.max(0, py - 5))) tuft(x, r, px, py, 6 + r() * 8); }
+  const fx = b.foot[0] * W, fy = b.foot[1] * H, half = (W - 24) / 4; // the lot's diamond is `half` wide each way from the foot, and half that tall
+  let slab = 0; for (let k = 0; k < 40; k++) { const u = r() * 2 - 1, v = (r() * 2 - 1) * (1 - Math.abs(u)); if (alpha(Math.round(fx + u * half * 0.9), Math.round(fy + v * half * 0.45)) > 40) slab++; }
+  if (slab < 30) { // no slab: weeds on the open ground, those behind the building drawn behind it
+    const spots = [];
+    for (let k = Math.round(half * 0.5); k > 0; k--) { const u = r() * 2 - 1, v = (r() * 2 - 1) * (1 - Math.abs(u)), px = Math.round(fx + u * half * 0.86), py = Math.round(fy + v * half * 0.43); if (alpha(px, py) < 40) spots.push([px, py]); }
+    spots.sort((a, e) => a[1] - e[1]);
+    for (const [px, py] of spots) { x.globalCompositeOperation = py < fy ? 'destination-over' : 'source-over'; tuft(x, r, px, py, 7 + r() * 9); }
+    x.globalCompositeOperation = 'source-over';
+  }
+  for (let px = 3; px < W - 3; px += 4 + Math.floor(r() * 7)) { // the front outline of whatever stands here
+    let py = H - 1; while (py > 0 && alpha(px, py) < 40) py--;
+    if (py > 0 && r() < 0.8) tuft(x, r, px, py - 1 - r() * 3, 7 + r() * 11);
+  }
+  return { canvas: out, foot: b.foot, normal: b.normal };
+}
+
+// A fallen building on a lot of a by b tiles (a along the map's x): a cracked slab, heaps of broken brick and concrete,
+// stumps of wall, a few bent beams and weeds. Drawn with the kit, so it is lit and sized like the buildings.
+export function drawRubble(a = 1, b = 1, seed = 1) {
+  const fu = Math.max(a, b), fv = Math.min(a, b), K = kit(fu, fv, b > a, 40), r = rng((seed | 0) * 7919 + a * 31 + b * 57 + 3);
+  const hu = fu / 2, hv = fv / 2, x = K.ctx, area = fu * fv;
+  const slabCol = mix(C.concrete, '#8f8a86', 0.55), dirt = mix(C.dirt, '#7d6a58', 0.5);
+  K.pad(0, dirt, mix(C.stone, '#7a746f', 0.5));
+  // what is left of the floor slab: a few big plates with dirt showing between them
+  const nu = Math.max(2, Math.round(fu * 2)), nv = Math.max(2, Math.round(fv * 2)), m = 0.09;
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    if (r() < 0.22) continue;
+    const u0 = -hu + m + (fu - 2 * m) * i / nu, u1 = -hu + m + (fu - 2 * m) * (i + 1) / nu, v0 = -hv + m + (fv - 2 * m) * j / nv, v1 = -hv + m + (fv - 2 * m) * (j + 1) / nv, g = 0.012 + r() * 0.02, j2 = () => (r() - 0.5) * 0.05;
+    K.poly([[u0 + g + j2(), v0 + g + j2(), 1.02], [u1 - g + j2(), v0 + g + j2(), 1.02], [u1 - g + j2(), v1 - g + j2(), 1.02], [u0 + g + j2(), v1 - g + j2(), 1.02]], tone(slabCol, 0.86 + r() * 0.2));
+  }
+  // cracks
+  x.strokeStyle = 'rgba(52,44,40,.6)'; x.lineWidth = 1.4; x.lineJoin = 'round';
+  for (let k = Math.round(area * 3); k > 0; k--) {
+    let u = (r() - 0.5) * (fu - 0.3), v = (r() - 0.5) * (fv - 0.3); x.beginPath(); x.moveTo(...K.xy([u, v, 1.03]));
+    for (let s = 0; s < 4; s++) { u += (r() - 0.5) * 0.3; v += (r() - 0.5) * 0.3; x.lineTo(...K.xy([Math.max(-hu + 0.06, Math.min(hu - 0.06, u)), Math.max(-hv + 0.06, Math.min(hv - 0.06, v)), 1.03])); }
+    x.stroke();
+  }
+  const MAS = ['#a86a58', '#94949f', '#b5aa9c', '#85808c', '#9c5c4a', '#aaa39e'];
+  const items = [], put = (u, v, f) => items.push([u, v, f]), inU = (u, pad = 0.14) => Math.max(-hu + pad, Math.min(hu - pad, u)), inV = (v, pad = 0.14) => Math.max(-hv + pad, Math.min(hv - pad, v));
+  // heaps: a broad mound with a smaller one on its shoulder and loose blocks round its foot
+  for (let k = Math.max(1, Math.round(area * 1.3)); k > 0; k--) {
+    const u = inU((r() - 0.5) * (fu - 0.5), 0.3), v = inV((r() - 0.5) * (fv - 0.5), 0.3), rad = 0.2 + r() * 0.13, h = 4.5 + r() * 5, col = MAS[Math.floor(r() * MAS.length)], col2 = MAS[Math.floor(r() * MAS.length)], du = (r() - 0.5) * 0.2, dv = (r() - 0.5) * 0.2;
+    put(u, v, () => { K.pile(u, v, rad, 1, h, col); });
+    put(u + du + 0.01, v + dv + 0.01, () => { K.pile(inU(u + du), inV(v + dv), rad * 0.6, 1, h * 0.7, col2); });
+  }
+  // loose blocks and slabs of wall lying about
+  for (let k = Math.round(area * 6); k > 0; k--) {
+    const u = inU((r() - 0.5) * (fu - 0.2)), v = inV((r() - 0.5) * (fv - 0.2)), w = 0.025 + r() * 0.05, dd = 0.025 + r() * 0.05, h = 1.5 + r() * 4, col = MAS[Math.floor(r() * MAS.length)];
+    put(u, v, () => K.box(u - w, u + w, v - dd, v + dd, 1, 1 + h, col, mix(col, '#ffffff', 0.12)));
+  }
+  // stumps of wall along the two back edges, their tops stepped where they broke
+  for (const side of ['u', 'v']) {
+    if (r() < 0.2) continue;
+    const len = side === 'u' ? fu : fv, n = 2 + Math.floor(r() * 3 * Math.max(1, len * 0.7)), s0 = -len / 2 + 0.12 + r() * (len * 0.35), step = 0.09 + r() * 0.05, col = MAS[Math.floor(r() * MAS.length)], back = (side === 'u' ? -hv : -hu) + 0.1;
+    for (let i = 0; i < n; i++) {
+      const s = s0 + i * step, h = 4 + r() * 13; if (s + step > len / 2 - 0.1) break;
+      if (side === 'u') put(s, back, () => K.box(s, s + step, back, back + 0.07, 1, 1 + h, col)); else put(back, s, () => K.box(back, back + 0.07, s, s + step, 1, 1 + h, col));
+    }
+  }
+  // bent beams: rusty steel sticking up out of the heaps
+  for (let k = Math.max(1, Math.round(area * 0.8)); k > 0; k--) {
+    const u = inU((r() - 0.5) * (fu - 0.5), 0.25), v = inV((r() - 0.5) * (fv - 0.5), 0.25), h = 9 + r() * 14, lu = (r() - 0.5) * 0.3, lv = (r() - 0.5) * 0.3;
+    put(u, v, () => {
+      const p0 = K.xy([u, v, 1]), p1 = K.xy([u + lu * 0.4, v + lv * 0.4, 1 + h * 0.7]), p2 = K.xy([u + lu, v + lv, 1 + h]);
+      x.lineCap = 'round'; x.strokeStyle = '#5a3a30'; x.lineWidth = 2.8; x.beginPath(); x.moveTo(...p0); x.lineTo(...p1); x.lineTo(...p2); x.stroke();
+      x.strokeStyle = '#9a5a42'; x.lineWidth = 1.2; x.beginPath(); x.moveTo(p0[0] - 0.6, p0[1]); x.lineTo(p1[0] - 0.6, p1[1]); x.lineTo(p2[0] - 0.6, p2[1]); x.stroke();
+    });
+  }
+  // weeds, thickest round the edges
+  for (let k = Math.round(area * 7 + 6); k > 0; k--) {
+    const edge = r() < 0.55, u = edge ? (r() < 0.5 ? hu - 0.06 - r() * 0.1 : (r() - 0.5) * fu * 0.94) : (r() - 0.5) * (fu - 0.2), v = edge && Math.abs(u) < hu - 0.17 ? hv - 0.06 - r() * 0.1 : (r() - 0.5) * (fv - 0.2), h = 6 + r() * 9;
+    put(u, v, () => { const [px, py] = K.xy([u, v, 1]); tuft(x, r, px, py, h); });
+  }
+  items.sort((p, q) => p[0] + p[1] - (q[0] + q[1])).forEach(([, , f]) => f());
+  return K.done();
+}
+//# sourceURL=slop-town/src/ruin.js
+// Now and then, out on the sea (big water that runs off the map's edge, not a lake, pond or river): a cargo ship
+// sails in from one edge of the map and round the coast to another, leaving a wake; a pod of dolphins leaps past; or
+// a whale surfaces, blows and dives with its tail up. One at a time, about as often as an aircraft goes over.
+// Each is a little 3D model like the aircraft (see air.js); the dolphins and whale are drawn cut off at the water line
+// for every frame of their leap or dive, so they rise out of the sea and sink back into it.
+import { MAP } from 'slop/config.js';
+import { rng, toScreen, edge } from 'slop/iso.js';
+import { part, loft, plate, mirror, shift, drawModel } from 'slop/air.js';
+
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const add = (scene, key, c) => { if (!scene.textures.exists(key)) scene.textures.addCanvas(key, c); };
+const NAVY = '#2b2f63', WHITE = '#f4f1ff', ORANGE = '#ff8a3d', GLASS = '#7fd6ff';
+const BOXES = ['#ff6b5e', '#3fb6ff', '#46d39a', '#ffc94a', '#ff8a3d', '#a98bff', '#f4f1ff'];
+
+// a straight-sided solid: outline pts (x, y) from z0 up to z1, its deck (top) in its own colour
+function prism(pts, z0, z1, col, top = col, layer = 0) {
+  const A = pts.map(([x, y]) => [x, y, z1]), B = pts.map(([x, y]) => [x, y, z0]), faces = [{ P: A, col: top }, { P: B, col }];
+  for (let i = 0; i < pts.length; i++) faces.push({ P: [A[i], A[(i + 1) % pts.length], B[(i + 1) % pts.length], B[i]], col });
+  return part(faces, { layer });
+}
+// layer: what is drawn over what, whatever the depth sort says (a hull is one big part whose centre sits among the boxes on it)
+const box = (x0, x1, y0, y1, z0, z1, col, top, layer = 1) => prism([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], z0, z1, col, top, layer);
+
+// model units: x forward, y right, z up, the water at z = 0
+function ship() {
+  const hull = [[-1.1, -0.2], [0.7, -0.21], [1.05, -0.08], [1.15, 0], [1.05, 0.08], [0.7, 0.21], [-1.1, 0.2]];
+  const parts = [prism(hull, 0, 0.05, '#d9534f'), prism(hull, 0.05, 0.17, NAVY, '#5a6396'),
+    box(-1.02, -0.72, -0.18, 0.18, 0.17, 0.46, WHITE), box(-0.725, -0.705, -0.16, 0.16, 0.38, 0.43, GLASS, undefined, 2), // bridge, its windows
+    box(-0.98, -0.84, -0.06, 0.06, 0.46, 0.6, ORANGE), box(-0.98, -0.84, -0.06, 0.06, 0.6, 0.63, NAVY, undefined, 2)]; // funnel
+  let n = 0;
+  for (let i = 0; i < 5; i++) for (const [y0, y1] of [[-0.17, -0.005], [0.005, 0.17]]) { // containers, two stacks a bay
+    const x0 = -0.62 + i * 0.3, w = i === 4 ? 0.7 : 1, tiers = 1 + ((i * 3 + (y0 > 0)) % 3 > 0);
+    for (let t = 0; t < tiers; t++) parts.push(box(x0, x0 + 0.27, y0 * w, y1 * w, 0.17 + t * 0.08, 0.245 + t * 0.08, BOXES[(n++ * 5 + i) % BOXES.length]));
+  }
+  return parts;
+}
+// belly paler than the back: j runs round the body from the right side, up over the back and under
+const shade = (back, belly) => (i, j) => (j < 0 ? back : j >= 7 && j <= 11 ? belly : back);
+function dolphin() {
+  const parts = [loft([[-0.5, 0.02, 0.02, 0.01], [-0.35, 0.055, 0.065, 0.01], [-0.05, 0.1, 0.115, 0.02], [0.22, 0.085, 0.1, 0.01], [0.36, 0.04, 0.045, -0.01], [0.5, 0.015, 0.015, -0.02]], shade('#5b72b8', '#cfd8f2')),
+    plate([[0.02, 0.1], [-0.12, 0.26], [-0.17, 0.25], [-0.2, 0.1]], 'xz', 0, 0.02, '#4a5fa3'), // dorsal fin
+    plate([[-0.46, 0.02], [-0.6, 0.16], [-0.64, 0.13], [-0.58, 0], [-0.64, -0.13], [-0.6, -0.16], [-0.46, -0.02]], 'xy', 0.01, 0.018, '#4a5fa3')]; // flukes
+  for (const sd of [1, -1]) parts.push(plate((sd > 0 ? (p) => p : mirror)([[0.15, 0.08], [0.02, 0.2], [-0.02, 0.19], [0.05, 0.08]]), 'xy', -0.05, 0.015, '#4a5fa3'));
+  return parts;
+}
+function whale() {
+  const parts = [loft([[-0.52, 0.03, 0.025, 0.02], [-0.35, 0.07, 0.06, 0.01], [-0.05, 0.15, 0.12, 0], [0.28, 0.15, 0.12, 0], [0.45, 0.1, 0.085, -0.01], [0.53, 0.03, 0.03, -0.03]], shade('#3c4378', '#9aa6d6'), 14),
+    plate([[-0.18, 0.1], [-0.25, 0.16], [-0.3, 0.15], [-0.33, 0.08]], 'xz', 0, 0.03, '#323866'), // a little hump of a fin
+    plate([[-0.48, 0.02], [-0.66, 0.3], [-0.74, 0.26], [-0.66, 0.02], [-0.66, -0.02], [-0.74, -0.26], [-0.66, -0.3], [-0.48, -0.02]], 'xy', 0.02, 0.025, '#323866')]; // flukes
+  for (const sd of [1, -1]) parts.push(plate((sd > 0 ? (p) => p : mirror)([[0.22, 0.13], [0.02, 0.36], [-0.05, 0.34], [0.1, 0.13]]), 'xy', -0.08, 0.02, '#323866'));
+  return parts;
+}
+
+// size: tiles per model unit; frames: how a leap (dolphin) or a surfacing (whale) goes, as [lift, pitch] over its
+// course, eased between. The ship sails in 16 headings; the dolphins and whale swim straight, along one of 8.
+const ease = (t) => t * t * (3 - 2 * t);
+const keyed = (keys, s) => { let i = 0; while (i + 2 < keys.length && keys[i + 1][0] <= s) i++; const [a, b] = [keys[i], keys[i + 1]], t = ease(Math.min(1, Math.max(0, (s - a[0]) / (b[0] - a[0])))); return [a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; };
+export const SEA = {
+  ship: { name: 'cargo ship', model: ship, size: 1.2, dirs: 16, frames: 1, speed: 1 },
+  dolphin: { name: 'dolphin', model: dolphin, size: 0.7, dirs: 8, frames: 12, leap: 1, gap: 0.7, leaps: 4, speed: 1.5,
+    pose: (s) => [-0.26 + 0.7 * Math.sin(Math.PI * s), (0.5 - s) * 1.9] },
+  whale: { name: 'whale', model: whale, size: 1.5, dirs: 8, frames: 24, time: 12, speed: 0.22, blow: [0.24, 0.44],
+    pose: (s) => keyed([[0, -0.32, 0.12], [0.22, -0.085, 0.02], [0.5, -0.08, -0.06], [0.64, -0.13, -0.45], [0.78, -0.2, -1.15], [0.9, -0.42, -1.4], [1, -0.95, -1.45]], s) },
+};
+export const SEA_FEET = {};
+// draws a sea creature or ship at heading k and frame f (the step of its leap or dive)
+export function drawSea(kind, k, f = 0) {
+  const o = SEA[kind], [lift, pitch] = o.pose ? o.pose(f / (o.frames - 1)) : [0, 0];
+  return drawModel(o.model(), k * Math.PI * 2 / o.dirs, o.size, false, { lift, pitch, wet: !!o.pose });
+}
+// textures: ship<k>, dolphin<k>f<f>, whale<k>f<f>
+export function makeSeaArt(scene) {
+  for (const [kind, o] of Object.entries(SEA)) for (let k = 0; k < o.dirs; k++) for (let f = 0; f < o.frames; f++) {
+    const b = drawSea(kind, k, f), key = `${kind}${k}f${f}`; SEA_FEET[key] = b.foot; add(scene, key, b.canvas);
+  }
+}
+// where the whale's blowhole is, in game px from its middle, at step s of its dive
+export function blowhole(k, s) {
+  const o = SEA.whale, [lift, pitch] = o.pose(s), [x, z] = [0.3, 0.12], a = k * Math.PI / 4;
+  const X = (x * Math.cos(pitch) - z * Math.sin(pitch)) * o.size, Z = (x * Math.sin(pitch) + z * Math.cos(pitch) + lift) * o.size, u = X * Math.cos(a), v = X * Math.sin(a);
+  return [(u - v) * 32, (u + v) * 16 - Z * 26];
+}
+
+// Foam, drawn each frame into a Graphics (or the catalog page's stand-in): rings spreading where something broke the
+// surface, the ship's wake (a V of two lines that spread and fade behind it) and the whale's spout.
+export function drawFoam(g, sea, now) {
+  for (const r of sea.rings) {
+    const k = (now - r.t) / r.life; if (k < 0 || k >= 1) continue;
+    const p = toScreen(r.u, r.v), R = (r.r + k * r.grow) * 32;
+    g.lineStyle(2.2 * (1 - k) + 0.6, 0xe8f6ff, 0.75 * (1 - k)); g.strokeEllipse(p.x, p.y, R * 2, R);
+  }
+  for (const side of [1, -1]) for (let i = 1; i < sea.wake.length; i++) {
+    const a = sea.wake[i - 1], b = sea.wake[i], k = (now - b.t) / 6; if (k >= 1) continue;
+    const at = (w, kk) => { const spread = side * (0.12 + kk * 1.1); return toScreen(w.u - w.dv * spread, w.v + w.du * spread); };
+    const pa = at(a, (now - a.t) / 6), pb = at(b, k);
+    g.lineStyle(1.2 + k * 3, 0xe8f6ff, 0.6 * (1 - k) ** 1.6 * (sea.fade ? edge(pb.x, pb.y, 0.5) : 1)); g.beginPath(); g.moveTo(pa.x, pa.y); g.lineTo(pb.x, pb.y); g.strokePath();
+  }
+  for (const d of sea.spray) {
+    const k = (now - d.t) / d.life; if (k < 0 || k >= 1) continue;
+    const t = now - d.t; g.fillStyle(0xffffff, 0.8 * (1 - k)); g.fillCircle(d.x + d.vx * t, d.y + d.vy * t + 30 * t * t, d.r * (1 + k * 1.5));
+  }
+}
+
+export class Sea {
+  constructor(scene, seed = 1) {
+    this.scene = scene; this.r = rng(seed * 13 + 5); this.now = 0; this.it = null; this.rings = []; this.wake = []; this.spray = [];
+    this.g = scene.add.graphics().setDepth(0.6); this.top = scene.add.graphics().setDepth(4.4); // foam on the water; the spout over the whale
+    // ?sea=ship|dolphin|whale sends one straight away (dolphins and whales where you are looking)
+    const want = new URLSearchParams(location.search).get('sea');
+    this.first = SEA[want] ? want : null;
+  }
+
+  // Finds the sea: water joined to the map's edge, big enough to count. dist: tiles to the nearest land, so ships
+  // keep two tiles off the coast and whales three. The ship's routes start on edge tiles of open water.
+  build(terrain) {
+    this.stop(); this.next = this.now + (this.first ? 1 : 15 + this.r() * 20);
+    const n = terrain.length, wet = (x, y) => terrain[y][x] === 'w', seen = new Int32Array(n * n).fill(-1), bodies = [];
+    for (let i = 0; i < n * n; i++) {
+      if (seen[i] >= 0 || !wet(i % n, (i / n) | 0)) continue;
+      const body = { tiles: [], edge: false }, stack = [i]; seen[i] = bodies.length;
+      while (stack.length) {
+        const k = stack.pop(), x = k % n, y = (k / n) | 0; body.tiles.push(k); if (!x || !y || x === n - 1 || y === n - 1) body.edge = true;
+        for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < n && Y < n && seen[Y * n + X] < 0 && wet(X, Y)) { seen[Y * n + X] = bodies.length; stack.push(Y * n + X); } }
+      }
+      bodies.push(body);
+    }
+    const dist = new Int32Array(n * n).fill(1e9), q = [];
+    for (let i = 0; i < n * n; i++) if (!wet(i % n, (i / n) | 0)) { dist[i] = 0; q.push(i); }
+    for (let h = 0; h < q.length; h++) { const k = q[h], x = k % n, y = (k / n) | 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < n && Y < n && dist[Y * n + X] > dist[k] + 1) { dist[Y * n + X] = dist[k] + 1; q.push(Y * n + X); } } }
+    const sea = new Uint8Array(n * n);
+    for (const b of bodies) if (b.edge && b.tiles.length >= 150) for (const k of b.tiles) sea[k] = 1;
+    this.map = { n, dist, sea, ok: (x, y, d) => x >= 0 && y >= 0 && x < n && y < n && sea[y * n + x] && dist[y * n + x] >= d };
+    this.ports = []; for (let i = 0; i < n; i++) for (const [x, y] of [[i, 0], [i, n - 1], [0, i], [n - 1, i]]) if (this.map.ok(x, y, 2)) this.ports.push([x, y]);
+    this.open = []; for (let i = 0; i < n * n; i++) if (this.map.ok(i % n, (i / n) | 0, 3)) this.open.push([i % n, (i / n) | 0]);
+  }
+
+  stop() {
+    if (this.it) for (const s of this.it.sprites) s.destroy();
+    this.it = null; this.rings = []; this.wake = []; this.spray = [];
+  }
+
+  // The ship's route: in from off the map at one edge tile, the cheapest way through open sea to an edge tile on
+  // another side (open water costs less than water near the coast or the map's edge), and out again. Rounded off into a smooth line.
+  route() {
+    const { n, dist, ok } = this.map, r = this.r;
+    if (!this.ports.length) return null;
+    const side = ([x, y]) => (y === 0 ? 1 : 0) | (y === n - 1 ? 2 : 0) | (x === 0 ? 4 : 0) | (x === n - 1 ? 8 : 0);
+    for (let tries = 0; tries < 6; tries++) {
+      const s = this.ports[Math.floor(r() * this.ports.length)], cost = new Float64Array(n * n).fill(Infinity), from = new Int32Array(n * n).fill(-1), open = [[0, s[1] * n + s[0]]];
+      cost[s[1] * n + s[0]] = 0;
+      while (open.length) { // a small Dijkstra; a sorted list is plenty at this size
+        let bi = 0; for (let i = 1; i < open.length; i++) if (open[i][0] < open[bi][0]) bi = i;
+        const [c, k] = open[bi]; open[bi] = open[open.length - 1]; open.pop(); if (c > cost[k]) continue;
+        const x = k % n, y = (k / n) | 0;
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+          const X = x + a, Y = y + b; if ((!a && !b) || !ok(X, Y, 2) || (a && b && (!ok(x + a, y, 2) || !ok(x, y + b, 2)))) continue;
+          const K = Y * n + X, nc = c + Math.hypot(a, b) * (1 + 4 / Math.min(dist[K], Math.min(X, Y, n - 1 - X, n - 1 - Y) + 0.5));
+          if (nc < cost[K]) { cost[K] = nc; from[K] = k; open.push([nc, K]); }
+        }
+      }
+      const ends = this.ports.filter((p) => !(side(p) & side(s)) && cost[p[1] * n + p[0]] < Infinity), far = Math.max(0, ...ends.map((p) => cost[p[1] * n + p[0]]));
+      const pick = ends.filter((p) => cost[p[1] * n + p[0]] >= far * 0.6 && cost[p[1] * n + p[0]] > n * 0.4);
+      if (!pick.length) continue;
+      const e = pick[Math.floor(r() * pick.length)], path = [];
+      for (let k = e[1] * n + e[0]; k >= 0; k = from[k]) path.unshift([k % n + 0.5, ((k / n) | 0) + 0.5]);
+      const out = ([x, y]) => { const sd = side([x, y]); return [(sd & 4 ? -1 : sd & 8 ? 1 : 0) * 5, (sd & 1 ? -1 : sd & 2 ? 1 : 0) * 5]; };
+      const [ax, ay] = out(s), [bx, by] = out(e); path.unshift([path[0][0] + ax, path[0][1] + ay]); path.push([path.at(-1)[0] + bx, path.at(-1)[1] + by]);
+      let P = path; for (let it = 0; it < 4; it++) { const Q = [P[0]]; for (let i = 0; i + 1 < P.length; i++) { const [a, b] = [P[i], P[i + 1]]; Q.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); } Q.push(P.at(-1)); P = Q; }
+      const len = [0]; for (let i = 1; i < P.length; i++) len.push(len[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+      return { P, len, total: len.at(-1) };
+    }
+    return null;
+  }
+
+  // a spot of open sea, in view if any is, with water all along the way it will swim
+  spot(far) {
+    const v = this.scene.cameras.main.worldView, mx = v.width * 0.15, my = v.height * 0.15, r = this.r, list = [];
+    for (const [x, y] of this.open) { const p = toScreen(x + 0.5, y + 0.5); if (p.x > v.x + mx && p.x < v.right - mx && p.y > v.y + my && p.y < v.bottom - my) list.push([x, y]); }
+    for (let t = 0; t < 40 && list.length; t++) {
+      const [x, y] = list[Math.floor(r() * list.length)], k = Math.floor(r() * 8), dx = Math.cos(k * Math.PI / 4), dy = Math.sin(k * Math.PI / 4);
+      let clear = true; for (let s = 0; s <= far; s += 0.5) if (!this.map.ok(Math.floor(x + 0.5 + dx * s), Math.floor(y + 0.5 + dy * s), 2)) { clear = false; break; }
+      if (clear) return { u: x + 0.5, v: y + 0.5, k, dx, dy };
+    }
+    return null;
+  }
+
+  launch(kind, now) {
+    const sc = this.scene, o = SEA[kind], r = this.r, img = () => sc.add.image(0, 0, `${kind}0f0`).setScale(0.5).setVisible(false);
+    if (kind === 'ship') {
+      let path = this.route(), t0 = now; if (!path) return false;
+      if (this.near) { // the splash screen's town: of a few routes take the one that passes closest, and join the first ship a little way short of it
+        const gap = (q) => { let best = [1e9, 0]; q.P.forEach(([x, y], i) => { const d = Math.hypot(x - this.near[0], y - this.near[1]); if (d < best[0]) best = [d, q.len[i]]; }); return best; };
+        for (let i = 0; i < 6; i++) { const q = this.route(); if (q && gap(q)[0] < gap(path)[0]) path = q; }
+        if (this.jump) { t0 = now - Math.max(0, gap(path)[1] - 16) / o.speed; this.jump = false; }
+      }
+      this.it = { kind, o, path, t0, sprites: [img()], last: 0 }; return true;
+    }
+    const len = kind === 'dolphin' ? o.leaps * (o.leap + o.gap) + 0.6 : o.time, at = this.spot(len * o.speed + 1.5); if (!at) return false;
+    const pod = kind === 'dolphin' ? Array.from({ length: 2 + (r() < 0.5) }, (_, i) => ({ side: i ? (i % 2 ? 0.45 : -0.45) : 0, back: i ? 0.25 + r() * 0.3 : 0, late: i ? 0.15 + r() * 0.25 : 0, splash: -1 })) : [{ side: 0, back: 0, late: 0, splash: -1 }];
+    this.it = { kind, o, ...at, pod, t0: now, len, sprites: pod.map(img), blown: 0 };
+    return true;
+  }
+
+  update(now) {
+    this.now = now;
+    if (!this.it && this.map && now > this.next) {
+      const roll = this.r(), kind = this.first || (roll < 0.45 ? 'ship' : roll < 0.8 ? 'dolphin' : 'whale');
+      if (this.launch(kind, now)) this.first = null; else this.next = now + (this.first ? 2 : 20 + this.r() * 25); // nothing fit (or no sea in view): wait for the next turn
+    }
+    const it = this.it;
+    if (it?.kind === 'ship') {
+      const { P, len, total } = it.path, d = (now - it.t0) * it.o.speed, at = (s) => { s = Math.max(0, Math.min(total, s)); let i = 1; while (i < len.length - 1 && len[i] < s) i++; const t = (s - len[i - 1]) / (len[i] - len[i - 1] || 1); return [P[i - 1][0] + (P[i][0] - P[i - 1][0]) * t, P[i - 1][1] + (P[i][1] - P[i - 1][1]) * t]; };
+      const [u, v] = at(d), [u0, v0] = at(d - 0.8), [u1, v1] = at(d + 0.8), m = Math.hypot(u1 - u0, v1 - v0) || 1, du = (u1 - u0) / m, dv = (v1 - v0) / m;
+      const k = ((Math.round(Math.atan2(dv, du) / (Math.PI / 8)) % 16) + 16) % 16, key = `ship${k}f0`, p = toScreen(u, v), s = it.sprites[0];
+      s.setTexture(key).setOrigin(...SEA_FEET[key]).setPosition(p.x, p.y + Math.sin(now * 1.3) * 0.8).setDepth(3.5 + p.y / 1e5).setAlpha(edge(p.x, p.y, 0.5)).setVisible(true);
+      if (now - it.last > 0.15) { it.last = now; const back = 1.05 * it.o.size; this.wake.push({ u: u - du * back, v: v - dv * back, du, dv, t: now }); }
+      if (d > total) { s.destroy(); this.it = null; this.next = now + 20 + this.r() * 25; }
+    } else if (it) {
+      const o = it.o, T = now - it.t0;
+      it.pod.forEach((m, i) => {
+        const s = it.sprites[i], t = T - m.late, dist = Math.max(0, t) * o.speed - m.back, u = it.u + it.dx * dist - it.dy * m.side, v = it.v + it.dy * dist + it.dx * m.side;
+        let f = -1;
+        if (it.kind === 'dolphin') { const c = t / (o.leap + o.gap), ph = (c % 1) * (o.leap + o.gap) / o.leap; if (t >= 0 && c < o.leaps && ph < 1) { f = Math.min(o.frames - 1, Math.floor(ph * o.frames)); if (Math.floor(c) !== m.splash) { m.splash = Math.floor(c); this.ring(u, v, now, 0.1, 0.6, 0.9); } if (f >= o.frames - 2 && m.in !== m.splash) { m.in = m.splash; this.ring(u + it.dx * 0.1, v + it.dy * 0.1, now, 0.08, 0.7, 1); } } }
+        else if (t >= 0 && t < o.time) { const sp = t / o.time; f = Math.min(o.frames - 1, Math.floor(sp * o.frames)); if (it.blown === 0 && sp > 0.1) { it.blown = 1; this.ring(u, v, now, 0.3, 1, 2.5); } if (it.blown === 1 && sp > 0.82) { it.blown = 2; this.ring(u, v, now, 0.25, 0.9, 2.5); } if (sp > o.blow[0] && sp < o.blow[1] && this.r() < 0.8) this.blow(u, v, it.k, sp, now); }
+        if (f < 0) { s.setVisible(false); return; }
+        const key = `${it.kind}${it.k}f${f}`, p = toScreen(u, v);
+        s.setTexture(key).setOrigin(...SEA_FEET[key]).setPosition(p.x, p.y).setDepth(3.5 + p.y / 1e5).setVisible(true);
+      });
+      if (T > it.len + 0.6) { this.stop(); this.next = now + 20 + this.r() * 25; }
+    }
+    this.rings = this.rings.filter((r) => now - r.t < r.life); this.wake = this.wake.filter((w) => now - w.t < 6); this.spray = this.spray.filter((d) => now - d.t < d.life);
+    this.g.clear(); drawFoam(this.g, { rings: this.rings, wake: this.wake, spray: [], fade: true }, now);
+    this.top.clear(); drawFoam(this.top, { rings: [], wake: [], spray: this.spray }, now);
+  }
+  ring(u, v, t, r, grow, life) { this.rings.push({ u, v, t, r, grow, life }); }
+  blow(u, v, k, s, now) { // the spout: puffs of spray thrown up from the blowhole, falling back as they fade
+    const p = toScreen(u, v), [ox, oy] = blowhole(k, s), r = this.r;
+    for (let i = 0; i < 2; i++) this.spray.push({ x: p.x + ox, y: p.y + oy, vx: (r() - 0.5) * 14, vy: -38 - r() * 22, t: now, life: 1 + r() * 0.5, r: 1.6 + r() * 1.6 });
+  }
+}
+//# sourceURL=slop-town/src/sea.js
+// The town's rules. No drawing and no browser here: a City holds the map's zones, roads, power lines, pipes, civic
+// buildings and lots, and tick() moves it on a quarter of a week. Every number comes from economy.json (E).
+//
+//   const city = new City(E, terrain, { seed, mode });
+//   city.apply('r', [[10, 10], [11, 10]]);       // zone two tiles (plan() gives the cost without doing it)
+//   city.apply('road', tiles); city.apply('powerstation', [[20, 12]]); city.apply('demolish', tiles);
+//   city.advance(40);                            // a year
+//   city.f.value / .pollution / .crime / .edu ...  one number per tile: the maps the player can look at
+//
+// What drives what:
+//   road, power, water     a lot grows only within reach of a road and of power; bigger buildings also need water
+//   services (cover 0..1)  school -> education, hospital -> health, police, fire: they unlock the better buildings,
+//                          lift land value, cut crime and fires
+//   pollution              from industry and power stations; lowers land value, drives people from homes
+//   crime                  from crowding, empty jobs and derelict buildings; police and schools cut it
+//   land value             picks which building a 2x2 lot gets and whether a 3x3 can be built; speeds growth
+//   demand (r, c, i)       jobs against workers, shops and factories against residents, moved by tax
+//   stress                 each building's troubles added up: its chance of being abandoned
+//   fire                   a building catches fire and burns for a while. Close to a fire station the fire is put
+//                          out and the building saved; further out (the station's second, wider ring) the building
+//                          is lost but the fire is held there; beyond that it may jump to the buildings beside it
+import { packLots, makeLot, lotKey, flatEnough, span, hash } from 'slop/lots.js';
+
+export const ZONES = ['r', 'c', 'i'];
+export const SERVICES = { school: 'edu', police: 'police', fire: 'fire', hospital: 'health' }; // civic kind -> its cover map
+export const FIELDS = ['value', 'pollution', 'crime', 'edu', 'health', 'police', 'fire', 'power', 'water', 'road'];
+const K = (x, y) => `${x},${y}`, XY = (k) => k.split(',').map(Number);
+const clamp = (v, a = -1, b = 1) => Math.max(a, Math.min(b, v));
+const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const BUILT = new Set(['building', 'built', 'abandoned', 'rubble']); // a lot in one of these has something standing on it
+
+export class City {
+  constructor(E, terrain, { seed = 1, mode = 'normal' } = {}) {
+    const n = terrain.length, n2 = n * n;
+    Object.assign(this, { E, t: terrain, n, seed, mode, ticks: 0, lost: false, low: 0, yearNet: 0, spent: 0, nextId: 1, accrued: 0, lastMonth: 0, refunded: 0 });
+    this.rs = (Math.imul(seed | 0, 2654435761) + 12345) >>> 0;
+    this.coins = E.start.coins[mode] ?? E.start.coins.normal;
+    this.tax = { r: E.tax.rate.default, c: E.tax.rate.default, i: E.tax.rate.default };
+    this.funding = Object.fromEntries(Object.keys(SERVICES).map((k) => [k, E.services.funding.default]));
+    this.zones = new Map(); this.roads = new Set(); this.lines = new Set(); this.pipes = new Set();
+    this.civics = new Map(); this.civicAt = new Map(); this.lots = new Map(); this.lotAt = new Map(); this.caps = new Map();
+    this.dem = { r: 0, c: 0, i: 0 }; this.raw = { r: 0, c: 0, i: 0 }; this.history = []; this.trends = []; this.events = [];
+    this.f = { road: new Uint8Array(n2).fill(255), power: new Uint8Array(n2), water: new Uint8Array(n2) };
+    for (const k of ['value', 'pollution', 'crime', 'edu', 'health', 'police', 'fire', 'contain', 'park', 'ind']) this.f[k] = new Float32Array(n2);
+    this.kinds = Object.fromEntries(Object.entries(E.buildings).filter(([k]) => k[0] !== '$'));
+    this.kindFor = { r: {}, c: {}, i: {} };
+    for (const [k, b] of Object.entries(this.kinds)) this.kindFor[b.zone][b.size === '2x2' ? b.value : b.size] = k;
+    // what never changes: which tiles are near water, and how high each stands
+    this.shore = new Uint8Array(n2); this.height = new Uint8Array(n2);
+    const w = E.land_value.waterfront.within_tiles;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      this.height[y * n + x] = span(terrain, x, y, 1, 1)[0];
+      if (this.water(x, y)) this.stamp(x, y, w, (j) => { this.shore[j] = 1; });
+    }
+    this.supply = { power: 0, water: 0 }; this.settle(0);
+  }
+
+  // --- small helpers ---
+  water(x, y) { return this.t[y]?.[x] === 'w'; }
+  inb(x, y) { return x >= 0 && y >= 0 && x < this.n && y < this.n; }
+  rand() { let s = this.rs = (this.rs + 0x6d2b79f5) >>> 0; s = Math.imul(s ^ (s >>> 15), s | 1); s ^= s + Math.imul(s ^ (s >>> 7), s | 61); return ((s ^ (s >>> 14)) >>> 0) / 4294967296; }
+  get tpw() { return this.E.time.ticks_per_week; }
+  get week() { return this.ticks / this.tpw; }
+  get year() { return Math.floor(this.week / this.E.time.weeks_per_year) + 1; }
+  // every tile within r of (x, y), as a square
+  stamp(x, y, r, fn) { const n = this.n; for (let j = Math.max(0, y - r); j <= Math.min(n - 1, y + r); j++) for (let i = Math.max(0, x - r); i <= Math.min(n - 1, x + r); i++) fn(j * n + i, i, j); }
+  // every tile within r of the point (cx, cy), as a disc: fn(index, distance)
+  disc(cx, cy, r, fn) { const n = this.n; for (let j = Math.max(0, Math.floor(cy - r)); j <= Math.min(n - 1, Math.ceil(cy + r)); j++) for (let i = Math.max(0, Math.floor(cx - r)); i <= Math.min(n - 1, Math.ceil(cx + r)); i++) { const d = Math.hypot(i - cx, j - cy); if (d <= r) fn(j * n + i, d); } }
+  tiles(o, fn) { for (let j = 0; j < o.b; j++) for (let i = 0; i < o.a; i++) fn((o.y + j) * this.n + o.x + i, o.x + i, o.y + j); }
+  max(f, o) { let m = -Infinity; this.tiles(o, (i) => { if (f[i] > m) m = f[i]; }); return m; }
+  min(f, o) { let m = Infinity; this.tiles(o, (i) => { if (f[i] < m) m = f[i]; }); return m; }
+  avg(f, o) { let s = 0; this.tiles(o, (i) => { s += f[i]; }); return s / (o.a * o.b); }
+  // Land value as this lot's own zone sees it: industry does not mind its own smoke and neighbours.
+  lotValue(L) {
+    if (L.zone !== 'i') return this.avg(this.f.value, L);
+    const V = this.E.land_value; let s = 0;
+    this.tiles(L, (i) => { s += this.f.value[i] - this.f.pollution[i] * V.pollution_per_point - this.f.ind[i] * V.industry_next_to_homes.value; });
+    return Math.min(100, s / (L.a * L.b));
+  }
+  nearRoad(o) { return this.min(this.f.road, o) <= this.E.zoning.road_reach_tiles; }
+  spec(kind) { const E = this.E; return E.utilities[kind] ?? E.services[kind] ?? E.decor[kind]; }
+  pop(L) { return L.state === 'built' ? this.kinds[L.kind].pop * L.occ : 0; }
+  say(type, text, o) { this.events.push({ type, text, week: this.week, x: o ? o.x + o.a / 2 : undefined, y: o ? o.y + o.b / 2 : undefined }); if (this.events.length > 40) this.events.shift(); }
+
+  // --- the maps: who has a road, power and water, what each service covers, pollution, crime, land value ---
+  survey() {
+    const { n, f, E } = this, n2 = n * n, reach = E.zoning.road_reach_tiles;
+    // roads: steps over land from the nearest road tile
+    f.road.fill(255); let q = [];
+    for (const k of this.roads) { const [x, y] = XY(k); f.road[y * n + x] = 0; q.push(y * n + x); }
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h], d = f.road[i], x = i % n, y = (i - x) / n; if (d >= reach) continue;
+      for (const [dx, dy] of D4) { const X = x + dx, Y = y + dy, j = Y * n + X; if (this.inb(X, Y) && !this.water(X, Y) && f.road[j] === 255) { f.road[j] = d + 1; q.push(j); } }
+    }
+    // power: starts at the plants, runs along lines tile to tile, and hops up to reach tiles between zoned land and
+    // civic buildings; everything within reach of a live tile has power
+    f.power.fill(0);
+    const cond = new Uint8Array(n2), on = new Uint8Array(n2), pr = E.networks.power.reach_tiles; q = [];
+    for (const k of this.zones.keys()) { const [x, y] = XY(k); cond[y * n + x] = 1; }
+    for (const k of this.lines) { const [x, y] = XY(k); cond[y * n + x] = 2; }
+    let pHave = 0;
+    for (const c of this.civics.values()) {
+      const u = E.utilities[c.kind], plant = u?.makes === 'power';
+      if (plant) pHave += u.units;
+      this.tiles(c, (i) => { cond[i] = 1; if (plant) { on[i] = 1; q.push(i); } });
+    }
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h], x = i % n, y = (i - x) / n;
+      this.stamp(x, y, pr, (j) => { f.power[j] = 1; if (!on[j] && (cond[j] === 1 || (cond[j] === 2 && cond[i] === 1))) { on[j] = 1; q.push(j); } }); // land and buildings carry power on to the next land, and on to a line beyond them
+      for (const [dx, dy] of D4) { const X = x + dx, Y = y + dy, j = Y * n + X; if (this.inb(X, Y) && cond[j] === 2 && !on[j]) { on[j] = 1; q.push(j); } }
+    }
+    // water: from working pumps and towers, along pipes tile to tile; everything within reach of a wet pipe has water
+    f.water.fill(0);
+    const wet = new Uint8Array(n2), wr = E.networks.pipe.reach_tiles; let wHave = 0; q = [];
+    const pipe = (x, y) => { const j = y * n + x; if (this.inb(x, y) && !wet[j] && this.pipes.has(K(x, y))) { wet[j] = 1; q.push(j); } };
+    for (const c of this.civics.values()) {
+      const u = E.utilities[c.kind]; if (u?.makes !== 'water') continue;
+      c.works = !u.needs_power || this.max(f.power, c) > 0; if (!c.works) continue;
+      wHave += u.units;
+      this.tiles(c, (i, x, y) => { this.stamp(x, y, wr, (j) => { f.water[j] = 1; }); pipe(x, y); for (const [dx, dy] of D4) pipe(x + dx, y + dy); });
+    }
+    for (let h = 0; h < q.length; h++) { const i = q[h], x = i % n, y = (i - x) / n; this.stamp(x, y, wr, (j) => { f.water[j] = 1; }); for (const [dx, dy] of D4) pipe(x + dx, y + dy); }
+    this.supply = { power: pHave, water: wHave }; this.wet = wet; // wet: the pipes that carry water
+    // services: each working one covers a disc, strongest at its door; short of room for everyone, it covers less well
+    const S = E.services, res = this.stats?.residents ?? 0, room = {};
+    for (const c of this.civics.values()) if (c.kind in SERVICES) { c.works = this.nearRoad(c) && this.max(f.power, c) > 0; if (c.works) room[c.kind] = (room[c.kind] || 0) + (S[c.kind].capacity_residents || Infinity); }
+    for (const k of Object.values(SERVICES)) f[k].fill(0);
+    f.park.fill(0); f.contain.fill(0);
+    for (const c of this.civics.values()) {
+      const cx = c.x + c.a / 2 - 0.5, cy = c.y + c.b / 2 - 0.5;
+      if (c.kind in SERVICES) {
+        if (!c.works) continue;
+        const s = this.funding[c.kind] ** S.funding.strength_exponent * Math.min(1, room[c.kind] / Math.max(1, res)), m = f[SERVICES[c.kind]], r = S[c.kind].radius;
+        this.disc(cx, cy, r, (j, d) => { const v = s * (1 - 0.5 * (d / r) ** 2); if (v > m[j]) m[j] = v; });
+        if (c.kind === 'fire') { const R = S.fire.contain_radius, h = f.contain; this.disc(cx, cy, R, (j, d) => { const v = s * (1 - 0.5 * (d / R) ** 2); if (v > h[j]) h[j] = v; }); } // the wider ring: too far to save a building, near enough to stop the fire there
+      } else if (E.decor[c.kind]) { const p = E.decor[c.kind]; this.disc(cx, cy, p.radius, (j, d) => { f.park[j] += p.land_value * (1 - d / (p.radius + 1)); }); }
+    }
+    // pollution: from every working factory and power station, thinning out with distance
+    const P = E.pollution; f.pollution.fill(0);
+    const smoke = (o, amount, r) => this.disc(o.x + o.a / 2 - 0.5, o.y + o.b / 2 - 0.5, r, (j, d) => { f.pollution[j] += amount * (1 - d / (r + 1)); });
+    for (const L of this.lots.values()) { const b = L.state === 'built' && this.kinds[L.kind]; if (b?.pollution) smoke(L, b.pollution * Math.max(0.3, L.occ), P.building_radius + (L.a > 2 ? P.big_extra_radius : 0)); }
+    for (const c of this.civics.values()) { const u = E.utilities[c.kind]; if (u?.pollution) smoke(c, u.pollution, u.pollution_radius); }
+    // crime: where people and jobs are crowded together and around derelict buildings; police and schooling cut it
+    const C = E.crime, near = new Float32Array(n2), ind = f.ind.fill(0), ab = new Float32Array(n2), A = E.decay.abandoned, LV = E.land_value;
+    for (const L of this.lots.values()) {
+      const cx = L.x + L.a / 2 - 0.5, cy = L.y + L.b / 2 - 0.5;
+      const pts = L.state === 'built' ? this.pop(L) * (L.zone === 'r' ? C.per_resident : C.per_job) : L.state === 'abandoned' ? A.crime : L.state === 'rubble' ? A.crime / 2 : 0;
+      if (pts) this.disc(cx, cy, C.radius, (j, d) => { near[j] += pts * (1 - d / (C.radius + 1)); });
+      if (L.state === 'abandoned') this.disc(cx, cy, A.radius + L.a / 2, (j) => { ab[j] += A.land_value_hit; });
+      if (L.zone === 'i' && L.state === 'built') this.tiles(L, (_, x, y) => this.stamp(x, y, LV.industry_next_to_homes.radius, (j) => { ind[j] = 1; }));
+    }
+    const idle = 1 + C.unemployment_weight * (this.stats?.unemployment ?? 0), cut = S.police.crime_cut;
+    for (let i = 0; i < n2; i++) {
+      f.pollution[i] = Math.min(100, f.pollution[i]);
+      f.crime[i] = Math.min(100, near[i] * idle * (1 - C.education_cut * f.edu[i]) * (1 - cut * f.police[i]));
+    }
+    // land value
+    for (let i = 0; i < n2; i++) {
+      const x = i % n, y = (i - x) / n;
+      if (this.water(x, y)) { f.value[i] = 0; continue; }
+      f.value[i] = clamp(LV.base + this.shore[i] * LV.waterfront.value + this.height[i] * LV.height_per_level + (f.road[i] <= 1 ? LV.road_within_1 : 0)
+        + f.edu[i] * S.school.land_value + f.police[i] * S.police.land_value + f.fire[i] * S.fire.land_value + f.health[i] * S.hospital.land_value
+        + Math.min(LV.parks_max, f.park[i]) + f.pollution[i] * LV.pollution_per_point + f.crime[i] * LV.crime_per_point
+        + ind[i] * LV.industry_next_to_homes.value + Math.max(LV.abandoned_max, ab[i]), 0, 100);
+    }
+  }
+
+  // --- head counts ---
+  census() {
+    const s = { residents: 0, jobs: { c: 0, i: 0 }, lots: { empty: 0, building: 0, built: 0, abandoned: 0, rubble: 0 }, need: { power: 0, water: 0 }, tiles: { r: 0, c: 0, i: 0 } };
+    const sum = { value: 0, pollution: 0, crime: 0, cover: 0, edu: 0, health: 0, police: 0, fire: 0 }; let homes = 0, calm = 0, standing = 0;
+    for (const z of this.zones.values()) s.tiles[z]++;
+    for (const L of this.lots.values()) {
+      s.lots[L.state]++;
+      if (L.state === 'abandoned') standing++; // an empty building counts against the town's mood in full
+      if (L.state !== 'built') continue;
+      standing++; calm += Math.min(1, L.stress / 0.9);
+      const b = this.kinds[L.kind], p = b.pop * L.occ;
+      if (L.zone === 'r') { s.residents += p; homes += p; sum.value += this.avg(this.f.value, L) * p; sum.pollution += this.avg(this.f.pollution, L) * p; sum.crime += this.avg(this.f.crime, L) * p; for (const [kind, k] of Object.entries(SERVICES)) { const v = Math.min(1, this.max(this.f[k], L)); sum[k] += v * p; sum.cover += v / 4 * p; } }
+      else s.jobs[L.zone] += p;
+      if (this.max(this.f.power, L) > 0) s.need.power += b.power;
+      if (this.max(this.f.water, L) > 0) s.need.water += b.water;
+    }
+    s.workers = s.residents * this.E.demand.participation; s.jobsAll = s.jobs.c + s.jobs.i;
+    s.unemployment = s.workers > this.E.decay.stress.no_jobs.min_people ? Math.max(0, (s.workers - s.jobsAll) / s.workers) : 0;
+    s.vacancy = s.jobsAll > this.E.decay.stress.no_jobs.min_people ? Math.max(0, (s.jobsAll - s.workers) / s.jobsAll) : 0;
+    s.served = { power: s.need.power ? Math.min(1, this.supply.power / s.need.power) : 1, water: s.need.water ? Math.min(1, this.supply.water / s.need.water) : 1 };
+    s.homes = Object.fromEntries(Object.entries(sum).map(([k, v]) => [k, homes ? v / homes : 0])); // what the average resident lives with
+    s.mood = standing ? 1 - (calm + s.lots.abandoned) / standing : null; // 1 is content, 0 is leaving; nothing to say before there is a town
+    s.abandoned = s.lots.abandoned / Math.max(1, s.lots.built + s.lots.abandoned);
+    this.stats = s;
+  }
+
+  // --- demand: what the town wants more of, eased so it never jumps ---
+  demand(dw) {
+    const { E, stats: s } = this, D = E.demand, T = E.tax, W = E.time.weeks_per_year;
+    const tax = (z) => (this.tax[z] - T.rate.neutral) * T.demand_per_point * T.zone_sensitivity[z];
+    const parks = [...this.civics.values()].filter((c) => E.decor[c.kind]).length;
+    const cWant = D.c.per_resident * s.residents, iWant = D.i.per_resident * s.residents + D.i.export_jobs + D.i.export_growth_per_year * this.week / W;
+    this.raw = {
+      r: Math.max(D.r.floor, D.r.base * Math.max(0, 1 - s.residents / D.r.base_fades_by_residents)) + D.r.jobs_weight * (s.jobsAll - s.workers) / Math.max(s.workers, 40) + tax('r')
+        + D.services.per_covered_share * s.homes.cover + Math.min(D.parks.max, parks * D.parks.per_park_per_100_residents * 100 / Math.max(100, s.residents))
+        + D.r.pollution_per_point * s.homes.pollution + D.r.crime_per_point * s.homes.crime,
+      c: (cWant - s.jobs.c) / Math.max(cWant, 10) + tax('c') + D.c.crime_per_point * s.homes.crime,
+      i: (iWant - s.jobs.i) / Math.max(iWant, 20) + tax('i'),
+    };
+    const ease = 1 - 0.5 ** (dw / D.ease_half_life_weeks);
+    for (const z of ZONES) this.dem[z] += (clamp(this.raw[z]) - this.dem[z]) * ease;
+  }
+
+  // what this lot is short of to hold a building of this kind
+  missing(kind, L) {
+    const { f, E } = this, out = [];
+    for (const need of this.kinds[kind].needs) {
+      const m = need === 'power' ? f.power : need === 'water' ? f.water : f[SERVICES[need]];
+      if (!(this.max(m, L) >= (need in SERVICES ? E.services.cover_min : 1))) out.push(need);
+    }
+    return out;
+  }
+  band(v) { const B = this.E.land_value.bands; return v >= B.high[0] ? 'high' : v >= B.medium[0] ? 'medium' : 'low'; }
+  // The building for a lot now: { kind, value } or, if nothing its size can be built here, { cap, want } (cut the lot
+  // into smaller ones no bigger than cap)
+  choose(L, lv = this.lotValue(L)) {
+    const kf = this.kindFor[L.zone];
+    if (L.size === '3x3') { const k = kf['3x3'], m = this.missing(k, L); if (lv < (this.kinds[k].min_land_value || 0)) m.push('value'); return m.length ? { cap: 2, want: m } : { kind: k }; }
+    if (L.size !== '2x2') return { kind: kf[L.size] };
+    const order = ['high', 'medium', 'low'], from = order.indexOf(this.band(lv)); let want = [];
+    for (const v of order.slice(from)) {
+      const b = this.kinds[kf[v]], m = this.missing(kf[v], L);
+      if (b.share && hash(this.seed, L.x, L.y, 41) >= b.share) continue; // only some lots take this kind (one gas station, not a street of them)
+      if (!m.length) return { kind: kf[v], value: v, want }; want = want.length ? want : m;
+    }
+    return { cap: 1, want };
+  }
+  // A power line under a lot that is about to be built on goes: the building carries the power itself. Its cost comes back.
+  begin(L, kind, value) {
+    const under = []; this.tiles(L, (_, x, y) => { if (this.lines.has(K(x, y))) under.push(K(x, y)); });
+    if (under.length) {
+      const N = this.E.networks.power, back = Math.round(under.length * N.build * N.refund_when_built_over * 100) / 100;
+      for (const k of under) this.lines.delete(k);
+      this.coins += back; this.refunded += back; this.say('refund', kind, L); Object.assign(this.events.at(-1), { n: under.length, coins: back });
+    }
+    this.start(L, kind, value);
+  }
+  start(L, kind, value) { Object.assign(L, { state: 'building', kind, value, t: this.kinds[kind].build_weeks, total: this.kinds[kind].build_weeks, occ: 0, dark: 0, dry: 0, why: [], stress: 0, fire: null, face: this.facing(L) }); }
+  // Which way a building going up on this lot turns its front. Of a lot's four sides the viewer sees two: 'y' (the
+  // next row down the map, on the viewer's left) and 'x' (the next column, on the right). The front goes to the one
+  // with the nearer road before it, so a building looks onto its street whenever the street is on a side that can
+  // be seen. null: no road before either, or one as near before both; the building's own look decides.
+  facing(L) {
+    const reach = this.E.zoning.road_reach_tiles;
+    const near = (dx, dy) => { for (let k = 0; k <= reach; k++) for (let i = 0; i < (dx ? L.b : L.a); i++) if (this.roads.has(K(dx ? L.x + L.a + k : L.x + i, dy ? L.y + L.b + k : L.y + i))) return k; return 99; };
+    const x = near(1, 0), y = near(0, 1);
+    return x === y ? null : x < y ? 'x' : 'y';
+  }
+
+  // --- growth: empty lots start building, sites get finished, buildings fill up ---
+  grow(dw) {
+    const G = this.E.growth; let split = false;
+    for (const L of [...this.lots.values()]) {
+      if (L.state === 'building') { L.t -= dw; if (L.t <= 0) { L.state = 'built'; L.t = 0; L.occ = G.occupancy_start; } continue; }
+      if (L.state === 'built') { L.occ = Math.min(1, L.occ + dw / G.occupancy_fill_weeks); continue; }
+      if (L.state !== 'empty' && L.state !== 'rubble') continue;
+      const d = this.dem[L.zone];
+      L.why = !this.nearRoad(L) ? ['road'] : !(this.max(this.f.power, L) > 0) ? ['power'] : d <= 0 ? ['demand'] : [];
+      if (L.why.length) continue;
+      const lv = this.lotValue(L);
+      if (this.rand() >= G.per_week * dw * d * (0.5 + lv / 100) * (L.state === 'rubble' ? G.rubble_factor : 1)) continue;
+      const pick = this.choose(L, lv);
+      if (pick.kind) this.begin(L, pick.kind, pick.value);
+      else { this.tiles(L, (_, x, y) => this.caps.set(K(x, y), pick.cap)); L.state = 'empty'; split = true; }
+    }
+    if (split) this.repack();
+  }
+
+  // a building's troubles this week: { st, why }
+  stressOf(L) {
+    const { E, f, stats: s } = this, T = E.decay.stress, b = this.kinds[L.kind], why = []; let st = 0;
+    const add = (v, w) => { st += v; why.push(w); };
+    if (!this.nearRoad(L)) add(T.no_road, 'road');
+    if (L.dark >= T.no_power_after_weeks.weeks) add(T.no_power_after_weeks.stress, 'power');
+    if (L.dry >= T.no_water_after_weeks.weeks) add(T.no_water_after_weeks.stress, 'water');
+    for (const m of this.missing(L.kind, L)) if (m in SERVICES) add(T.lost_a_need, m);
+    const d = this.dem[L.zone], nd = T.negative_demand;
+    if (d < nd.per_point_below) add((nd.per_point_below - d) * nd.stress_per_point, 'demand');
+    if (this.tax[L.zone] > T.tax_above.rate) add((this.tax[L.zone] - T.tax_above.rate) * T.tax_above.stress_per_point * E.tax.wealth_sensitivity[b.wealth], 'tax');
+    if (L.zone === 'r' && this.avg(f.pollution, L) > T.pollution_on_homes_above.level) add(T.pollution_on_homes_above.stress, 'pollution');
+    if (this.avg(f.crime, L) > T.crime_above.level) add(T.crime_above.stress, 'crime');
+    if (L.zone === 'r' && s.unemployment > T.no_jobs.unemployment_above) add(T.no_jobs.stress, 'jobs');
+    if (L.zone !== 'r' && s.vacancy > T.no_workers.vacancy_above) add(T.no_workers.stress, 'workers');
+    return { st, why };
+  }
+
+  // --- decay: stressed buildings are abandoned; abandoned ones are moved back into, or fall down; fires ---
+  decay(dw) {
+    const { E, stats: s } = this, Dc = E.decay, A = Dc.abandoned, F = E.fire;
+    for (const L of this.lots.values()) {
+      if (L.state === 'built') {
+        const b = this.kinds[L.kind];
+        L.dark = this.max(this.f.power, L) > 0 && (s.served.power >= 1 || this.rand() < s.served.power) ? 0 : L.dark + dw;
+        L.dry = !b.needs.includes('water') || (this.max(this.f.water, L) > 0 && (s.served.water >= 1 || this.rand() < s.served.water)) ? 0 : L.dry + dw;
+        const { st, why } = this.stressOf(L); L.stress = st; L.why = why;
+        if (this.rand() < (Dc.base_per_week + st * Dc.per_stress) * dw) { L.state = 'abandoned'; L.t = 0; L.occ = 0; this.say('abandoned', why[0] || 'luck', L); continue; }
+        if (!L.fire && this.rand() < F.per_week * dw * (L.zone === 'i' ? F.industry_factor : 1)) this.ignite(L);
+      } else if (L.state === 'abandoned') {
+        L.t += dw; L.dark = L.dry = 0;
+        const { st, why } = this.stressOf(L); L.stress = st; L.why = why;
+        if (!st && !L.fire && this.dem[L.zone] > A.recover_min_demand && this.rand() < A.recover_per_week * dw) { L.state = 'built'; L.t = 0; L.occ = E.growth.occupancy_start; }
+        else if (L.t >= A.rubble_after_weeks) { L.state = 'rubble'; L.t = 0; }
+      }
+    }
+  }
+
+  // --- fire ---
+  // A building catches fire. What becomes of it is settled here, by how well the fire service reaches it: 'saved' (an
+  // engine gets there in time), 'contained' (too late for this building, but the fire goes no further) or 'wild' (nobody
+  // comes). by: the station that answers, for the picture. from: the building it jumped from, if it did.
+  ignite(L, from = null) {
+    const F = this.E.fire, odds = (m) => Math.min(1, this.max(m, L)) / F.full_at_cover, roll = this.rand();
+    const fate = roll < odds(this.f.fire) ? 'saved' : roll < odds(this.f.contain) ? 'contained' : 'wild';
+    L.fire = { t: 0, fate, by: fate === 'wild' ? null : this.station(L) };
+    this.say('fire-start', L.kind, L); Object.assign(this.events.at(-1), { key: L.key, fate, spread: !!from });
+  }
+  // the working fire station nearest a lot (its id), or null
+  station(L) {
+    let best = null, at = Infinity;
+    for (const c of this.civics.values()) if (c.kind === 'fire' && c.works) { const d = Math.hypot(c.x + c.a / 2 - L.x - L.a / 2, c.y + c.b / 2 - L.y - L.b / 2); if (d < at) { at = d; best = c.id; } }
+    return best;
+  }
+  // the buildings a fire could jump to: those standing on lots that touch this one (a road between them stops it)
+  beside(L) {
+    const out = new Set();
+    for (let j = -1; j <= L.b; j++) for (let i = -1; i <= L.a; i++) { const N = this.lotAt.get(K(L.x + i, L.y + j)); if (N && N !== L && !N.fire && (N.state === 'built' || N.state === 'abandoned')) out.add(N); }
+    return out;
+  }
+  // Fires burn on: a saved building is put out (and half emptied), the others burn down; a wild one may jump first.
+  burn(dw) {
+    const F = this.E.fire;
+    for (const L of [...this.lots.values()]) {
+      const fi = L.fire; if (!fi) continue;
+      if (this.lots.get(L.key) !== L || (L.state !== 'built' && L.state !== 'abandoned')) { L.fire = null; continue; }
+      fi.t += dw;
+      if (fi.fate === 'saved') {
+        if (fi.t >= F.put_out_weeks) { L.fire = null; if (L.state === 'built') L.occ = Math.max(Math.min(L.occ, this.E.growth.occupancy_start), L.occ * F.saved_occupancy); this.say('fire-out', L.kind, L); }
+        continue;
+      }
+      if (fi.fate === 'wild') for (const N of this.beside(L)) if (this.rand() < F.spread_per_week * dw) this.ignite(N, L);
+      if (fi.t >= F.burn_weeks) { L.fire = null; L.state = 'rubble'; L.t = 0; L.occ = 0; this.say('fire', L.kind, L); }
+    }
+  }
+
+  // --- redevelopment: when demand is strong, small buildings give way to one bigger one, and a 2x2 on land that has
+  // gone up in value is rebuilt as the better building ---
+  upgrade(dw) {
+    const G = this.E.growth;
+    for (const L of [...this.lots.values()]) {
+      if (L.state !== 'built' || L.fire || L.occ < 1 || this.dem[L.zone] < G.upgrade_min_demand || this.rand() >= G.upgrade_per_week * dw || this.lots.get(L.key) !== L) continue;
+      if (this.merge(L, 3) || this.merge(L, 2) || L.size !== '2x2') continue;
+      const pick = this.choose(L), worth = (k) => this.kinds[k].pop * this.E.wealth[this.kinds[k].wealth];
+      if (pick.kind && pick.kind !== L.kind && worth(pick.kind) > worth(L.kind)) this.begin(L, pick.kind, pick.value);
+    }
+  }
+  merge(L, side) {
+    if (L.a * L.b >= side * side) return false;
+    const x0 = L.x - (L.x % side), y0 = L.y - (L.y % side), old = new Set(); let was = 0;
+    for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) {
+      const o = this.lotAt.get(K(x0 + i, y0 + j));
+      if (!o || o.fire || o.zone !== L.zone || o.a * o.b >= side * side || !['built', 'empty', 'rubble'].includes(o.state) || o.x < x0 || o.y < y0 || o.x + o.a > x0 + side || o.y + o.b > y0 + side) return false;
+      old.add(o);
+    }
+    if (!flatEnough(this.t, x0, y0, side, side)) return false;
+    const M = { ...makeLot(this.t, this.seed, x0, y0, side, side, L.zone), state: 'empty' }, pick = this.choose(M);
+    for (const o of old) was += o.state === 'built' ? this.kinds[o.kind].pop * this.E.wealth[this.kinds[o.kind].wealth] : 0;
+    if (!pick.kind || this.kinds[pick.kind].pop * this.E.wealth[this.kinds[pick.kind].wealth] <= was) return false;
+    for (const o of old) this.lots.delete(o.key);
+    M.key = lotKey(M); this.lots.set(M.key, M); this.tiles(M, (_, x, y) => { this.lotAt.set(K(x, y), M); this.caps.delete(K(x, y)); });
+    this.begin(M, pick.kind, pick.value); this.sortLots();
+    return true;
+  }
+
+  // --- money: a share of the year's taxes and upkeep builds up every tick and is banked at the end of each month ---
+  money(dw) {
+    const { E } = this, W = E.time.weeks_per_year, N = E.networks, income = { r: 0, c: 0, i: 0 }, upkeep = { roads: this.roads.size * N.road.upkeep, power: this.lines.size * N.power.upkeep, water: this.pipes.size * N.pipe.upkeep, services: 0, parks: 0 };
+    for (const L of this.lots.values()) if (L.state === 'built') { const b = this.kinds[L.kind]; income[L.zone] += b.pop * L.occ * E.tax.per_capita[L.zone] * E.wealth[b.wealth] * this.tax[L.zone] / 100; }
+    for (const c of this.civics.values()) {
+      const u = this.spec(c.kind);
+      if (E.utilities[c.kind]) upkeep[u.makes] += u.upkeep; else if (E.decor[c.kind]) upkeep.parks += u.upkeep; else upkeep.services += u.upkeep * this.funding[c.kind];
+    }
+    const interest = this.coins < 0 ? -this.coins * E.start.debt.interest_per_year : 0, tot = (o) => Object.values(o).reduce((a, v) => a + v, 0);
+    const net = tot(income) - tot(upkeep) - interest;
+    this.budget = { income, upkeep, interest, net, in: tot(income), out: tot(upkeep) + interest };
+    this.accrued += net * dw / W; this.yearNet += net * dw / W; // banked at the end of the month
+    const debt = E.start.debt;
+    this.low = this.coins < debt.bankrupt_at ? this.low + dw : 0;
+    if (dw && this.low >= debt.bankrupt_after_weeks_below && !this.lost) { this.lost = true; this.say('bankrupt', ''); }
+  }
+
+  // Every empty lot gets its building at once, full, a 2x2's kind picked by the map seed: the splash screen's town.
+  fill() { for (const L of this.lots.values()) if (L.state === 'empty') Object.assign(L, { state: 'built', kind: this.kindFor[L.zone][L.size === '2x2' ? L.value : L.size], occ: 1, t: 0, face: this.facing(L) }); this.refresh(); }
+
+  // --- time ---
+  tick() {
+    if (this.lost) return;
+    const tpw = this.tpw, dw = 1 / tpw, W = this.E.time.weeks_per_year;
+    this.ticks++;
+    this.demand(dw); this.grow(dw); this.decay(dw); this.burn(dw); this.upgrade(dw); this.settle(dw);
+    if (this.ticks % (tpw * this.E.time.weeks_per_month) === 0) { this.bank(); this.sample(); }
+    if (this.ticks % (tpw * W) === 0) { this.history.push({ year: this.year - 1, coins: Math.round(this.coins), net: Math.round(this.yearNet), residents: Math.round(this.stats.residents), jobs: Math.round(this.stats.jobsAll) }); this.yearNet = 0; }
+  }
+  // The month ends: what the town earned and owed through it is paid in or out.
+  bank() { this.coins += this.accrued; this.lastMonth = this.accrued; this.accrued = 0; }
+  // Each month's reading of the town, kept for the graphs: one number per line, rounded so a long game stays small.
+  sample() {
+    const s = this.stats, h = s.homes, T = this.E.trends, r = (v, d = 1) => Math.round(v * 10 ** d) / 10 ** d;
+    this.trends.push({ m: Math.round(this.week / this.E.time.weeks_per_month), res: Math.round(s.residents), jobs: Math.round(s.jobsAll), coins: Math.round(this.coins), net: Math.round(this.lastMonth),
+      r: r(this.dem.r * 100, 0), c: r(this.dem.c * 100, 0), i: r(this.dem.i * 100, 0), mood: s.mood === null ? null : r(s.mood * 100), aband: r(s.abandoned * 100),
+      crime: r(h.crime), poll: r(h.pollution), value: r(h.value), out: r(s.unemployment * 100), open: r(s.vacancy * 100),
+      edu: r(h.edu * 100, 0), health: r(h.health * 100, 0), police: r(h.police * 100, 0), fire: r(h.fire * 100, 0), power: r(s.served.power * 100, 0), water: r(s.served.water * 100, 0) });
+    if (this.trends.length > T.keep_months) this.trends.shift();
+  }
+  get weeksToPayday() { const M = this.E.time.weeks_per_month; return M - (this.week % M); }
+  // Bring the counts, the maps and the budget up to date with what stands on the map now (and take dw weeks' money).
+  // The maps use the head counts and the head counts use the maps, so: count, survey, count again.
+  settle(dw = 0) { this.census(); this.survey(); this.census(); this.money(dw); }
+  advance(weeks) { for (let i = 0, n = Math.round(weeks * this.tpw); i < n; i++) this.tick(); return this; }
+
+  // Regroup the zoned tiles into lots. A lot with anything standing on it stays as it is.
+  repack() {
+    const keep = [...this.lots.values()].filter((L) => BUILT.has(L.state));
+    const cap = this.caps.size ? (x, y) => this.caps.get(K(x, y)) ?? 3 : undefined;
+    const next = new Map();
+    const front = this.roads.size ? (x, y, a, b) => this.facing({ x, y, a, b }) : undefined; // a pair of tiles is laid the way that looks onto its street
+    for (const L of packLots(this.zones, this.t, this.seed, { keep, cap, front })) {
+      const key = L.key ?? lotKey(L), was = this.lots.get(key);
+      next.set(key, was ?? Object.assign(L, { key, state: 'empty', kind: null, t: 0, occ: 0, dark: 0, dry: 0, stress: 0, why: [] }));
+    }
+    this.lots = next; this.sortLots(); this.lotAt.clear();
+    for (const L of next.values()) this.tiles(L, (_, x, y) => this.lotAt.set(K(x, y), L));
+  }
+  // lots are always gone through in map order, so a town plays on the same whether or not it was saved and loaded
+  sortLots() { this.lots = new Map([...this.lots].sort(([, a], [, b]) => a.y - b.y || a.x - b.x)); }
+  // after the player changes anything: the maps and counts are brought up to date at once
+  refresh() { this.settle(0); }
+
+  // --- what the player may do. plan() says what it would do and cost; apply() does it if there are the coins. ---
+  // tiles: [[x, y], ...]. Returns { ok: tiles it applies to, cost, why: the first reason a tile was left out }
+  plan(tool, tiles, o = {}) {
+    const seen = new Set(), list = tiles.filter(([x, y]) => !seen.has(K(x, y)) && seen.add(K(x, y)));
+    if (ZONES.includes(tool)) return this.planZone(tool, list);
+    if (tool === 'road' || tool === 'power' || tool === 'pipe') return this.planNet(tool, list);
+    if (tool === 'demolish') return this.planDemolish(list, o);
+    if (this.spec(tool)) return this.planCivic(tool, list[0], o);
+    return { ok: [], cost: 0, why: 'Unknown tool' };
+  }
+  apply(tool, tiles, o = {}) {
+    const p = this.plan(tool, tiles, o);
+    if (!p.ok.length) return { ...p, done: false };
+    if (p.cost > this.coins) return { ...p, done: false, why: 'Not enough Slop Coins' };
+    this.coins -= p.cost; this.spent += p.cost; p.do(); delete p.do;
+    this.refresh();
+    return { ...p, done: true };
+  }
+  free(x, y) { const L = this.lotAt.get(K(x, y)); return !L || L.state === 'empty'; } // nothing built on this tile's lot
+  slope(x, y) { const [lo, hi] = span(this.t, x, y, 1, 1); return hi - lo; }
+  unzone(list) { let n = 0; for (const [x, y] of list) if (this.zones.delete(K(x, y))) { this.caps.delete(K(x, y)); n++; } if (n) this.repack(); }
+
+  planZone(z, list) {
+    const Z = this.E.zoning, ok = []; let cost = 0, why = '';
+    for (const [x, y] of list) {
+      const k = K(x, y);
+      const bad = !this.inb(x, y) ? 'Off the map' : this.water(x, y) ? "Can't zone on water" : this.roads.has(k) ? 'A road is here' : this.civicAt.has(k) ? 'A building is here' : this.zones.get(k) === z ? 'Already zoned' : !this.free(x, y) ? 'Demolish the building first' : '';
+      if (bad) { why ||= bad; continue; }
+      ok.push([x, y]); cost += Z.permit_per_tile[z] + Z.slope_extra_per_level * this.slope(x, y);
+    }
+    return { ok, cost, why, do: () => { for (const [x, y] of ok) { this.zones.set(K(x, y), z); this.caps.delete(K(x, y)); } this.repack(); } };
+  }
+
+  // a channel a power line may cross: at most max tiles of water with land at both ends, along either axis
+  narrow(x0, y0, max = this.E.networks.power.max_water_tiles) {
+    for (const [dx, dy] of [[1, 0], [0, 1]]) {
+      let a = 0, b = 0, x = x0, y = y0;
+      while (this.inb(x - dx, y - dy) && this.water(x - dx, y - dy)) { x -= dx; y -= dy; a++; }
+      const landA = this.inb(x - dx, y - dy); x = x0; y = y0;
+      while (this.inb(x + dx, y + dy) && this.water(x + dx, y + dy)) { x += dx; y += dy; b++; }
+      if (landA && this.inb(x + dx, y + dy) && a + b + 1 <= max) return true;
+    }
+    return false;
+  }
+  planNet(kind, list) {
+    const N = this.E.networks, ok = [], bridged = new Set(); let cost = 0, why = '';
+    const set = kind === 'road' ? this.roads : kind === 'power' ? this.lines : this.pipes, other = kind === 'road' ? this.lines : this.roads, mine = new Set(list.map(([x, y]) => K(x, y)));
+    const both = (x, y) => { const k = K(x, y); return (set.has(k) || mine.has(k)) && other.has(k); }; // a road with a line over it
+    for (const [x, y] of list) {
+      const k = K(x, y), wet = this.inb(x, y) && this.water(x, y);
+      let bad = !this.inb(x, y) ? 'Off the map' : set.has(k) ? 'Already here' : '';
+      if (!bad && kind === 'power' && !wet && (this.civicAt.has(k) || !this.free(x, y))) { ok.push([x, y]); bridged.add(k); continue; } // across a standing building: the building carries the power, so no line and no charge
+      if (!bad && kind === 'pipe') bad = wet ? 'Pipes need ground' : '';
+      else if (!bad) {
+        bad = wet ? (kind === 'road' ? 'Roads need ground. No bridges' : this.narrow(x, y) ? '' : 'Too wide for a power line to cross') : this.civicAt.has(k) ? 'A building is here' : !this.free(x, y) ? 'Demolish the building first' : '';
+        if (!bad && other.has(k) && D4.some(([dx, dy]) => both(x + dx, y + dy))) bad = 'Power lines cross a road, they do not run along it';
+      }
+      if (bad) { why ||= bad; mine.delete(k); continue; }
+      ok.push([x, y]);
+      cost += kind === 'power' ? (wet ? N.power.over_water : N.power.build) : N[kind].build + N[kind].slope_extra_per_level * this.slope(x, y);
+    }
+    return { ok, cost, why, bridged: bridged.size, do: () => { for (const [x, y] of ok) if (!bridged.has(K(x, y))) set.add(K(x, y)); if (kind === 'road') { this.unzone(ok); this.repack(); } } }; // a new street may turn the empty lots beside it
+  }
+
+  // a civic building's footprint when the pointer is on (x, y): that tile is its front corner
+  footprint(kind, x, y, turn = false) { const [a, b] = turn ? [...this.spec(kind).size].reverse() : this.spec(kind).size; return { x: x - a + 1, y: y - b + 1, a, b }; }
+  planCivic(kind, at, o = {}) {
+    const u = this.spec(kind), fp = this.footprint(kind, at[0], at[1], o.turn), cells = []; let why = '', shore = false;
+    for (let j = 0; j < fp.b; j++) for (let i = 0; i < fp.a; i++) cells.push([fp.x + i, fp.y + j]);
+    for (const [x, y] of cells) {
+      const k = K(x, y);
+      why ||= !this.inb(x, y) ? 'Off the map' : this.water(x, y) ? 'That needs ground' : this.roads.has(k) || this.lines.has(k) ? 'A road or power line is in the way' : this.civicAt.has(k) || !this.free(x, y) ? 'A building is in the way' : '';
+      if (D4.some(([dx, dy]) => this.inb(x + dx, y + dy) && this.water(x + dx, y + dy))) shore = true;
+    }
+    why ||= !flatEnough(this.t, fp.x, fp.y, fp.a, fp.b) ? 'Too steep here' : u.where === 'shore' && !shore ? 'A water pump must stand beside water' : '';
+    return {
+      ok: why ? [] : cells, cost: u.build, why, footprint: fp,
+      do: () => { const c = { id: this.nextId++, kind, ...fp, turn: !!o.turn, seed: 1 + Math.floor(this.rand() * 1e6) }; this.civics.set(c.id, c); for (const [x, y] of cells) this.civicAt.set(K(x, y), c.id); this.unzone(cells); },
+    };
+  }
+
+  // Demolish: everything on the tile goes, down to bare land. A pipe goes only if nothing else was there, or pipes: true.
+  planDemolish(list, o = {}) {
+    const B = this.E.bulldoze, N = this.E.networks, ok = [], lots = new Set(), civ = new Set(), roads = [], lines = [], pipes = [], zoned = []; let cost = 0;
+    for (const [x, y] of list) {
+      const k = K(x, y), L = this.lotAt.get(k); let hit = false;
+      if (o.pipes) { if (this.pipes.has(k)) { pipes.push(k); cost += N.pipe.remove; ok.push([x, y]); } continue; }
+      if (this.civicAt.has(k)) { civ.add(this.civicAt.get(k)); hit = true; }
+      if (L && L.state !== 'empty') { if (!lots.has(L)) { lots.add(L); cost += L.a * L.b * (L.state === 'abandoned' ? B.abandoned_per_tile : L.state === 'rubble' ? B.rubble_per_tile : B.building_per_tile); } hit = true; }
+      else if (this.zones.has(k)) { zoned.push([x, y]); hit = true; }
+      if (this.roads.has(k)) { roads.push(k); cost += N.road.remove; hit = true; }
+      if (this.lines.has(k)) { lines.push(k); cost += N.power.remove; hit = true; }
+      if (!hit && this.pipes.has(k)) { pipes.push(k); cost += N.pipe.remove; hit = true; }
+      if (hit) ok.push([x, y]);
+    }
+    cost += civ.size * B.civic;
+    return {
+      ok, cost, why: ok.length ? '' : 'Nothing to demolish here', lots: lots.size, civics: civ.size,
+      do: () => {
+        for (const id of civ) { const c = this.civics.get(id); this.tiles(c, (_, x, y) => this.civicAt.delete(K(x, y))); this.civics.delete(id); }
+        for (const L of lots) { this.lots.delete(L.key); this.tiles(L, (_, x, y) => zoned.push([x, y])); }
+        for (const k of roads) this.roads.delete(k); for (const k of lines) this.lines.delete(k); for (const k of pipes) this.pipes.delete(k);
+        for (const [x, y] of zoned) { this.zones.delete(K(x, y)); this.caps.delete(K(x, y)); }
+        this.repack();
+      },
+    };
+  }
+
+  setTax(z, v) { const R = this.E.tax.rate; this.tax[z] = clamp(Math.round(v), R.min, R.max); this.money(0); }
+  setFunding(k, v) { const F = this.E.services.funding; this.funding[k] = clamp(v, F.min, F.max); this.refresh(); }
+
+  // everything about one tile, for the inspector
+  at(x, y) {
+    const i = y * this.n + x, k = K(x, y), f = this.f;
+    return {
+      x, y, water: this.water(x, y), zone: this.zones.get(k), lot: this.lotAt.get(k), civic: this.civics.get(this.civicAt.get(k)), road: this.roads.has(k), line: this.lines.has(k), pipe: this.pipes.has(k),
+      value: f.value[i], pollution: f.pollution[i], crime: f.crime[i], edu: f.edu[i], health: f.health[i], police: f.police[i], fire: f.fire[i], power: !!f.power[i], wet: !!f.water[i], roadDist: f.road[i],
+    };
+  }
+
+  // what most needs the player's attention, worst first: [{ code, n }]
+  alerts() {
+    const s = this.stats, out = [], lots = [...this.lots.values()], empty = lots.filter((L) => L.state === 'empty');
+    const add = (code, on, n, at) => { if (on) out.push({ code, n, at }); }; // at: a tile to go and look at
+    add('bankrupt', this.lost); add('debt', this.coins < 0 && !this.lost);
+    const burning = lots.filter((L) => L.fire); add('fire', burning.length > 0, burning.length, burning[0] && [burning[0].x + burning[0].a / 2, burning[0].y + burning[0].b / 2]);
+    add('noplant', this.zones.size > 0 && !this.supply.power);
+    add('power', this.supply.power > 0 && s.served.power < 1, Math.round((1 - s.served.power) * 100));
+    add('unpowered', this.supply.power > 0 && empty.some((L) => L.why?.[0] === 'power'));
+    add('noroad', empty.filter((L) => L.why?.[0] === 'road').length > 0, empty.filter((L) => L.why?.[0] === 'road').length);
+    add('water', s.served.water < 1 && s.need.water > 0, Math.round((1 - s.served.water) * 100));
+    add('nowater', lots.some((L) => L.state === 'built' && L.why?.includes('water')));
+    add('abandoned', s.abandoned > 0.05, Math.round(s.abandoned * 100));
+    add('tax', ZONES.some((z) => this.tax[z] > this.E.decay.stress.tax_above.rate));
+    add('jobs', s.unemployment > this.E.decay.stress.no_jobs.unemployment_above, Math.round(s.unemployment * 100));
+    add('workers', s.vacancy > this.E.decay.stress.no_workers.vacancy_above, Math.round(s.vacancy * 100));
+    add('crime', s.homes.crime > 30); add('pollution', s.homes.pollution > 25);
+    add('losing', this.budget.net < 0 && s.residents > 0);
+    for (const z of ZONES) add('want-' + z, this.dem[z] > 0.35 && !empty.some((L) => L.zone === z && !L.why?.length));
+    return out;
+  }
+
+  // --- keeping a town: plain data out, a City back ---
+  toJSON() {
+    const lots = [...this.lots.values()].filter((L) => L.state !== 'empty').map(({ x, y, a, b, zone, state, kind, value, t, total, occ, dark, dry, face, fire }) => ({ x, y, a, b, zone, state, kind, value, t, total, occ, dark, dry, face: face ?? undefined, fire: fire ? { ...fire } : undefined }));
+    return { v: 1, seed: this.seed, mode: this.mode, ticks: this.ticks, rs: this.rs, coins: this.coins, tax: this.tax, funding: this.funding, dem: this.dem, low: this.low, lost: this.lost, yearNet: this.yearNet, spent: this.spent, nextId: this.nextId, accrued: this.accrued, lastMonth: this.lastMonth, refunded: this.refunded,
+      zones: [...this.zones], roads: [...this.roads], lines: [...this.lines], pipes: [...this.pipes], civics: [...this.civics.values()].map(({ works, ...c }) => c), caps: [...this.caps], lots, history: this.history, trends: this.trends };
+  }
+  clone() { return City.from(this.E, this.t, JSON.parse(JSON.stringify(this.toJSON()))); } // through the saved form, as a reload would
+  static from(E, terrain, d) {
+    const c = new City(E, terrain, { seed: d.seed, mode: d.mode });
+    Object.assign(c, { ticks: d.ticks, rs: d.rs, coins: d.coins, tax: { ...d.tax }, funding: { ...d.funding }, dem: { ...d.dem }, low: d.low, lost: d.lost, yearNet: d.yearNet, spent: d.spent, nextId: d.nextId, accrued: d.accrued ?? 0, lastMonth: d.lastMonth ?? 0, refunded: d.refunded ?? 0, history: d.history.slice(), trends: (d.trends ?? []).slice() });
+    c.zones = new Map(d.zones); c.roads = new Set(d.roads); c.lines = new Set(d.lines); c.pipes = new Set(d.pipes); c.caps = new Map(d.caps);
+    for (const v of d.civics) { c.civics.set(v.id, { ...v }); c.tiles(v, (_, x, y) => c.civicAt.set(K(x, y), v.id)); }
+    for (const s of d.lots) { const L = { ...makeLot(terrain, d.seed, s.x, s.y, s.a, s.b, s.zone), ...s, fire: s.fire ? { ...s.fire } : null, stress: 0, why: [] }; L.key = lotKey(L); c.lots.set(L.key, L); }
+    c.repack(); c.refresh();
+    return c;
+  }
+}
+//# sourceURL=slop-town/src/sim.js
+// Building sites. A lot being built is easy to miss, so each one says so: the plot is cleared and fenced with hazard
+// dashes, the building rises out of it behind a progress bar, a builder's hammer swings on top and dust puffs off
+// with every blow. When it is finished there is a last burst of dust. All of it runs on the world's clock, so Pause
+// stops it, and only what is on screen is animated.
+
+import { corner, toScreen } from 'slop/iso.js';
+import { LH } from 'slop/config.js';
+import { progress, hammer, blows, SWING } from 'slop/bustle.js';
+
+const DIRT = 0x8a6a45, AMBER = 0xffb238, NAVY = 0x151837, MAX_PUFFS = 90;
+
+// the two little textures sites need: a soft puff and a hammer (grip at the foot)
+export function makeSiteArt(scene) {
+  if (!scene.textures.exists('puff')) {
+    const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 2, 32, 32, 30);
+    g.addColorStop(0, 'rgba(255,255,255,.95)'); g.addColorStop(0.55, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g; x.beginPath(); x.arc(32, 32, 30, 0, 7); x.fill();
+    scene.textures.addCanvas('puff', c);
+  }
+  if (!scene.textures.exists('hammer')) {
+    const c = document.createElement('canvas'); c.width = 40; c.height = 64; const x = c.getContext('2d');
+    x.fillStyle = '#b98a5a'; x.beginPath(); x.roundRect(17.5, 16, 5, 46, 2); x.fill(); x.fillStyle = '#d6a672'; x.fillRect(17.5, 16, 1.8, 46);
+    x.fillStyle = '#5b6088'; x.beginPath(); x.roundRect(5, 4, 30, 15, 3); x.fill(); x.fillStyle = '#aeb4d0'; x.beginPath(); x.roundRect(5, 4, 30, 6.5, 3); x.fill();
+    x.fillStyle = '#e6e9fb'; x.fillRect(9, 5.5, 14, 2);
+    scene.textures.addCanvas('hammer', c);
+  }
+}
+
+export class Sites {
+  constructor(scene) {
+    this.scene = scene; this.sites = new Map(); this.puffs = []; this.spare = [];
+    this.ground = scene.add.graphics().setDepth(3.05); this.bars = scene.add.graphics().setDepth(5.35);
+    this.rand = Math.random;
+  }
+  get size() { return this.sites.size; }
+  has(key) { return this.sites.has(key); }
+  // the sites there should be: one for every lot being built (called after the buildings were synced)
+  sync(city, builds) {
+    const live = new Set();
+    for (const L of city.lots.values()) {
+      if (L.state !== 'building') continue;
+      const img = builds.get(L.key)?.img; if (!img) continue;
+      live.add(L.key); let s = this.sites.get(L.key);
+      if (!s) {
+        const t = city.t, p = toScreen(L.x + L.a / 2, L.y + L.b / 2), size = Math.max(L.a, L.b);
+        s = { L, img, size, shown: progress(L), x: p.x, y: p.y - L.hi * LH, phase: this.rand(), seen: -1, hammers: [],
+          outline: [corner(t, L.x, L.y), corner(t, L.x + L.a, L.y), corner(t, L.x + L.a, L.y + L.b), corner(t, L.x, L.y + L.b)] };
+        for (let i = 0; i < (size > 2 ? 2 : 1); i++) s.hammers.push({ img: this.scene.add.image(0, 0, 'hammer').setOrigin(0.5, 0.94).setScale(0.42).setDepth(5.36).setVisible(false), phase: this.rand(), seen: -1 });
+        this.sites.set(L.key, s);
+      }
+      s.L = L; s.img = img;
+    }
+    for (const [key, s] of this.sites) if (!live.has(key)) { // done (or demolished)
+      if (city.lots.get(key)?.state === 'built') this.burst(s);
+      this.drop(s); this.sites.delete(key);
+    }
+  }
+  drop(s) { for (const h of s.hammers) h.img.destroy(); if (s.img.active) s.img.setCrop(); }
+  clear() { for (const s of this.sites.values()) this.drop(s); this.sites.clear(); for (const p of this.puffs) { p.img.setVisible(false); this.spare.push(p.img); } this.puffs = []; this.ground.clear(); this.bars.clear(); }
+
+  // a puff of dust: from (x, y) it rises by `rise` and drifts by `drift`, swelling from s0 to s1 and fading, over `dur` seconds
+  puff(x, y, { s0 = 0.2, s1 = 0.6, rise = 22, drift = 0, dur = 1.1, a = 0.85, tint = 0xf3ead6 } = {}) {
+    if (this.puffs.length >= MAX_PUFFS) return;
+    const img = this.spare.pop() ?? this.scene.add.image(0, 0, 'puff').setDepth(5.6);
+    img.setTint(tint).setPosition(x, y).setScale(s0).setAlpha(a).setVisible(true);
+    this.puffs.push({ img, x, y, s0, s1, rise, drift, dur, a, t: 0 });
+  }
+  // the last burst when a building is finished
+  burst(s, force = false) {
+    if (!force && !this.near(s.x, s.y)) return;
+    for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2 + this.rand(); this.puff(s.x + Math.cos(a) * 6 * s.size, s.y - 4 + Math.sin(a) * 3 * s.size, { s0: 0.3, s1: 0.9 + 0.1 * s.size, rise: 14 + this.rand() * 18, drift: Math.cos(a) * 26, dur: 1.4 + this.rand() * 0.5, a: 0.8 }); }
+    for (let i = 0; i < 5; i++) this.puff(s.x + (this.rand() - 0.5) * 10 * s.size, s.y - 18 * s.size, { s0: 0.2, s1: 0.7, rise: 40 + this.rand() * 30, dur: 1.8, a: 0.55, tint: 0xf4f0ff });
+  }
+  near(x, y, m = 160) { const v = this.scene.cameras.main.worldView; return x > v.x - m && x < v.right + m && y > v.y - m && y < v.bottom + m; }
+
+  // every frame: `t` the world's clock, `dt` the seconds it moved on, `town` false while a map view covers the town
+  update(t, dt, town = true) {
+    const zoom = this.scene.cameras.main.zoom, fine = town && zoom > 0.3, big = Math.min(1.8, Math.max(1, 0.8 / zoom));
+    const ground = this.ground.clear(), bars = this.bars.clear();
+    for (const s of this.sites.values()) {
+      const img = s.img, f = img.frame, goal = progress(s.L); s.shown += (goal - s.shown) * Math.min(1, 3 * Math.max(dt, 0.016));
+      const on = this.near(s.x, s.y, 220); if (!on) { for (const h of s.hammers) h.img.setVisible(false); continue; }
+      img.setCrop(0, f.height * (1 - s.shown), f.width, f.height * s.shown);
+      const bottom = img.y + (1 - img.originY) * img.displayHeight, top = bottom - s.shown * img.displayHeight;
+      if (!fine) { for (const h of s.hammers) h.img.setVisible(false); continue; }
+      // the cleared plot and its dashed fence
+      ground.fillStyle(DIRT, 0.4).beginPath().moveTo(s.outline[0].x, s.outline[0].y); for (const c of s.outline.slice(1)) ground.lineTo(c.x, c.y); ground.closePath().fillPath();
+      for (let e = 0; e < 4; e++) {
+        const a = s.outline[e], b = s.outline[(e + 1) % 4], n = Math.max(3, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / 9));
+        for (let i = 0; i < n; i += 2) { const u = i / n, v = Math.min(1, (i + 1) / n); ground.lineStyle(2.2, i % 4 ? 0x2b2f4f : AMBER, 0.95).lineBetween(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.x + (b.x - a.x) * v, a.y + (b.y - a.y) * v); }
+      }
+      // the progress bar, over the top of what has risen so far
+      const w = (26 + 11 * s.size) * big, h = 6.5 * big, x0 = s.x - w / 2, y0 = top - 30 * big - 4;
+      bars.fillStyle(NAVY, 0.92).fillRoundedRect(x0 - 2, y0 - 2, w + 4, h + 4, (h + 4) / 2);
+      bars.fillStyle(0xffffff, 0.14).fillRoundedRect(x0, y0, w, h, h / 2);
+      bars.fillStyle(AMBER, 1).fillRoundedRect(x0, y0, Math.max(h, w * s.shown), h, h / 2);
+      bars.fillStyle(0xffffff, 0.5).fillRoundedRect(x0 + 2, y0 + 1, Math.max(0, w * s.shown - 4), h * 0.28, h * 0.14);
+      // the hammers: up slowly, down hard, and dust at each blow
+      for (const hm of s.hammers) {
+        const at = (t + (hm.phase + s.phase) * SWING) / SWING, m = hammer(at), n = blows(t, hm.phase + s.phase);
+        const hx = s.x + (hm === s.hammers[0] ? -7 : 9) * s.size * 0.7, hy = top + 8;
+        hm.img.setVisible(true).setPosition(hx, hy).setRotation(m.angle);
+        if (hm.seen !== n) { if (hm.seen >= 0) { this.puff(hx + Math.sin(0.35) * 24 * 0.5 + 6, hy - 2, { s0: 0.18, s1: 0.55, rise: 14, drift: 8, dur: 0.8, a: 0.9 }); if (n % 2) this.puff(s.x + (this.rand() - 0.5) * 12 * s.size, s.y + (this.rand() - 0.2) * 5 * s.size, { s0: 0.35, s1: 1.15, rise: 30, drift: (this.rand() - 0.5) * 24, dur: 1.7, a: 0.85 }); } hm.seen = n; }
+      }
+    }
+    for (let i = this.puffs.length - 1; i >= 0; i--) {
+      const p = this.puffs[i]; p.t += dt / p.dur;
+      if (p.t >= 1) { p.img.setVisible(false); this.spare.push(p.img); this.puffs.splice(i, 1); continue; }
+      const k = 1 - (1 - p.t) * (1 - p.t);
+      p.img.setPosition(p.x + p.drift * k, p.y - p.rise * k).setScale(p.s0 + (p.s1 - p.s0) * k).setAlpha(p.a * (1 - p.t) * Math.min(1, p.t * 8)).setVisible(town);
+    }
+  }
+}
+//# sourceURL=slop-town/src/site.js
+// Time of day. phase: 0 midnight, .25 sunrise, .5 noon, .75 sunset. Returns the colour the world is multiplied by:
+// white at midday, gold at the horizon, deep blue at night. Blue is kept dark but still readable.
+const STOPS = [[-0.35, [52, 60, 120]], [-0.08, [120, 96, 136]], [0.08, [255, 190, 130]], [0.3, [255, 236, 214]], [0.6, [255, 255, 255]]];
+export function skyTint(phase) {
+  const s = Math.sin((phase - 0.25) * Math.PI * 2); // sun height, -1..1
+  if (s <= STOPS[0][0]) return pack(STOPS[0][1]);
+  for (let i = 1; i < STOPS.length; i++) if (s <= STOPS[i][0]) {
+    const [a, A] = STOPS[i - 1], [b, B] = STOPS[i], t = (s - a) / (b - a);
+    return pack(A.map((v, k) => v + (B[k] - v) * t));
+  }
+  return 0xffffff;
+}
+const pack = ([r, g, b]) => (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b);
+//# sourceURL=slop-town/src/sky.js
+// The build tools shared by the game's toolbar and the catalog: what each is called, which key picks it, the icon (the
+// real piece, drawn by infra.js) and where it may go. Roads and power lines live on the surface; pipes run underground.
+import { drawRoad, drawPipe, drawPower } from 'slop/infra.js';
+import { CIVIC, civicSpec, drawCivic } from 'slop/civic.js';
+
+export const NETS = [
+  { k: 'road', name: 'Road', arms: ['NW', 'SE'], draw: (arms) => drawRoad({ arms, tier: 'low', ground: true }) },
+  { k: 'power', name: 'Power line', arms: ['NW', 'SE'], draw: (arms) => drawPower({ arms, ground: true }) },
+  { k: 'pipe', name: 'Water pipe', arms: ['NW', 'SE'], draw: (arms) => drawPipe({ arms }) },
+];
+const cache = {};
+export const netIcon = (k) => cache[k] ||= (() => { const n = NETS.find((t) => t.k === k); return n.draw(n.arms).canvas.toDataURL(); })();
+
+// Buttons for the tools placed one piece at a time (keys 4 to 8). A group with several kinds opens a second set of
+// selectors beside the toolbar to say which one.
+export const GROUPS = [
+  { g: 'road', name: 'Road', kinds: ['road'] },
+  { g: 'power', name: 'Power', kinds: ['power', 'powerstation', 'solar'] },
+  { g: 'water', name: 'Water', kinds: ['pipe', 'watertower', 'pump'] },
+  { g: 'school', name: 'School', kinds: ['school'] },
+  { g: 'services', name: 'Services', kinds: ['police', 'fire', 'hospital'] },
+  { g: 'decor', name: 'Decor', kinds: ['park', 'bigpark', 'fountain'] },
+];
+export const isCivic = (k) => k in CIVIC && GROUPS.some((g) => g.kinds.includes(k));
+export const civicName = (k) => CIVIC[k].name[0].toUpperCase() + CIVIC[k].name.slice(1);
+const icons = {};
+export const civicIcon = (k) => icons[k] ||= drawCivic(civicSpec(k, 1)).canvas.toDataURL();
+export const toolIcon = (k) => (isCivic(k) ? civicIcon(k) : netIcon(k));
+export const toolName = (k) => (isCivic(k) ? civicName(k) : NETS.find((n) => n.k === k).name);
+
+// A water channel is "narrow" if along either axis its run is at most 2 tiles with land at both ends.
+export const NARROW = 2;
+export function narrow(water, inb, x0, y0) {
+  for (const [dx, dy] of [[1, 0], [0, 1]]) {
+    let a = 0, b = 0, x = x0, y = y0;
+    while (inb(x - dx, y - dy) && water(x - dx, y - dy)) { x -= dx; y -= dy; a++; }
+    const landA = inb(x - dx, y - dy);
+    x = x0; y = y0;
+    while (inb(x + dx, y + dy) && water(x + dx, y + dy)) { x += dx; y += dy; b++; }
+    if (landA && inb(x + dx, y + dy) && a + b + 1 <= NARROW) return true;
+  }
+  return false;
+}
+// '' if the tool may go on this tile, else why not.
+export function netProblem(k, water, inb, x, y) {
+  if (!inb(x, y)) return 'Off the map';
+  if (!water(x, y)) return '';
+  if (k === 'power') return narrow(water, inb, x, y) ? '' : 'Too wide for a power line to cross';
+  if (isCivic(k)) return `${civicName(k)} needs ground`;
+  return k === 'pipe' ? 'Pipes need ground' : 'Roads need ground. No bridges';
+}
+//# sourceURL=slop-town/src/tools.js
+// The graphs: a window of line charts, one tab for each thing worth watching (people, money, demand, mood, crime,
+// pollution, jobs, land value, services). The sim writes the town's numbers down once a month (city.trends); this file
+// only reads them. Charts are plain SVG strings, so they are crisp at any size; the window is plain DOM.
+//
+//   plot(chart, rows, w, h)   one chart's SVG, the x of every month in it, and the y of every line
+//   createTrends($, getCity)  the window: tabs, a range, a crosshair that reads the values, and a table under each tab
+import { fmt } from 'slop/hud.js';
+
+// One colour per thing it shows, the same wherever it appears. The hues are the dark-surface steps of one validated set;
+// the three zones keep the game's own colours.
+const BLUE = '#338ced', ORANGE = '#e76624', AQUA = '#00a888', YELLOW = '#d28e05', MAGENTA = '#e24d8b', GREEN = '#0aac23', VIOLET = '#9887ef', RED = '#eb6263';
+
+// min / max fix an end of the scale (left open, it follows the line, so a calm one still shows what it does); top is the least the scale may reach (so a calm line is not blown up to fill the box);
+// span is the least a left-open scale covers; zero draws the line at nothing; unit follows every value.
+export const TABS = [
+  { k: 'people', name: 'People', note: 'Residents live in homes; jobs are the shops and factories. A town grows when the two keep pace.', charts: [
+    { title: 'Residents and jobs', lines: [{ k: 'res', name: 'Residents', color: BLUE }, { k: 'jobs', name: 'Jobs', color: ORANGE }], min: 0, top: 100 }] },
+  { k: 'money', name: 'Money', note: 'The bank balance moves once a month, on payday. The second chart is what each month added or took away.', charts: [
+    { title: 'Slop Coins in the bank', lines: [{ k: 'coins', name: 'Coins', color: '#ffb238' }], zero: true, top: 1000 },
+    { title: 'Net, each month', lines: [{ k: 'net', name: 'Net', color: AQUA }], zero: true, top: 100 }] },
+  { k: 'demand', name: 'Demand', note: 'What the town is asking for. Above zero it wants more of that zone; below zero it has too much.', charts: [
+    { title: 'Demand for each zone', lines: [{ k: 'r', name: 'Residential', color: 'var(--r)' }, { k: 'c', name: 'Commercial', color: 'var(--c)' }, { k: 'i', name: 'Industrial', color: 'var(--i)' }], min: -100, max: 100, zero: true }] },
+  { k: 'mood', name: 'Mood', note: 'How close buildings are to giving up: their troubles added up. Abandoned buildings count in full against it.', charts: [
+    { title: 'Happiness', unit: '%', lines: [{ k: 'mood', name: 'Happiness', color: GREEN }], max: 100, span: 30 },
+    { title: 'Buildings abandoned', unit: '%', lines: [{ k: 'aband', name: 'Abandoned', color: MAGENTA }], min: 0, top: 10 }] },
+  { k: 'crime', name: 'Crime', note: 'The average crime where people live, 0 to 100. Police and schools cut it; crowding, unemployment and derelict buildings feed it.', charts: [
+    { title: 'Crime where people live', lines: [{ k: 'crime', name: 'Crime', color: RED }], min: 0, top: 20 }] },
+  { k: 'pollution', name: 'Pollution', note: 'The average smoke where people live, 0 to 100. It comes from industry and power stations, and empties the homes nearby.', charts: [
+    { title: 'Pollution where people live', lines: [{ k: 'poll', name: 'Pollution', color: YELLOW }], min: 0, top: 20 }] },
+  { k: 'jobs', name: 'Jobs', note: 'Workers with no job to go to, and jobs with nobody to fill them. Zone shops and factories for the first, homes for the second.', charts: [
+    { title: 'Out of work and unfilled jobs', unit: '%', lines: [{ k: 'out', name: 'Out of work', color: ORANGE }, { k: 'open', name: 'Jobs unfilled', color: BLUE }], min: 0, top: 10 }] },
+  { k: 'value', name: 'Land value', note: 'The average land value under people\'s homes, 0 to 100. Dear land grows better buildings, faster.', charts: [
+    { title: 'Land value under homes', lines: [{ k: 'value', name: 'Land value', color: AQUA }], top: 60, span: 30 }] },
+  { k: 'services', name: 'Services', note: 'The share of residents each service reaches, and of what the town uses that power and water cover.', charts: [
+    { title: 'Residents reached by', unit: '%', lines: [{ k: 'edu', name: 'School', color: BLUE }, { k: 'health', name: 'Hospital', color: AQUA }, { k: 'police', name: 'Police', color: VIOLET }, { k: 'fire', name: 'Fire', color: RED }], min: 0, max: 100 },
+    { title: 'Power and water supplied', unit: '%', lines: [{ k: 'power', name: 'Power', color: YELLOW }, { k: 'water', name: 'Water', color: BLUE }], min: 0, max: 100 }] },
+];
+export const RANGES = [{ k: 'short', name: '2 years', months: 20 }, { k: 'mid', name: '10 years', months: 100 }, { k: 'all', name: 'All', months: Infinity }];
+
+const MONTHS_A_YEAR = 10;
+// "Yr 3" at the start of a year, "Yr 3 · m4" inside one
+export const when = (m) => { const y = Math.floor(m / MONTHS_A_YEAR) + 1, mo = m % MONTHS_A_YEAR; return mo ? `Yr ${y} · m${mo}` : `Yr ${y}`; };
+const minus = (s) => s.replace('-', '−');
+const short = (v) => { const a = Math.abs(v); return minus(a >= 1e6 ? `${+(v / 1e6).toFixed(1)}M` : a >= 10000 ? `${Math.round(v / 1000)}k` : a >= 1000 ? `${+(v / 1000).toFixed(1)}k` : String(+v.toFixed(a < 10 ? 1 : 0))); };
+export const show = (v, unit = '') => (v === null || v === undefined ? '–' : minus(Math.abs(v) < 10 && v % 1 ? v.toFixed(1) : fmt(v)) + unit);
+// a round step (1, 2, 5 × a power of ten) that gives about n intervals over a span
+const niceStep = (span, n) => { const raw = span / n, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; };
+
+// The scale of one chart: where the y axis starts and ends, and the ticks on it.
+export function scale(chart, rows) {
+  const vals = []; for (const r of rows) for (const l of chart.lines) if (typeof r[l.k] === 'number') vals.push(r[l.k]);
+  let lo = chart.min ?? Math.min(...vals, chart.zero ? 0 : Infinity), hi = chart.max ?? Math.max(...vals, chart.top ?? -Infinity, chart.zero ? 0 : -Infinity);
+  if (!isFinite(lo)) lo = 0; if (!isFinite(hi)) hi = lo + 1; if (hi <= lo) hi = lo + 1;
+  if (chart.span && chart.min === undefined && hi - lo < chart.span) { if (chart.max !== undefined) lo = hi - chart.span; else hi = lo + chart.span; } // a calm line is not stretched to fill the box
+  const step = niceStep(hi - lo, 4);
+  if (chart.min === undefined) lo = Math.floor(lo / step) * step; if (chart.max === undefined) hi = Math.ceil(hi / step) * step;
+  const ticks = []; for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) ticks.push(+v.toFixed(6));
+  return { lo, hi, ticks };
+}
+
+// One chart as geometry and SVG: the width and height are those of its box (it is scaled to fit by the page).
+export function plot(chart, rows, w = 560, h = 150) {
+  const L = 40, R = 12, T = 10, B = 22, pw = w - L - R, ph = h - T - B, s = scale(chart, rows);
+  const n = rows.length, m0 = rows[0]?.m ?? 0, m1 = rows[n - 1]?.m ?? 1, span = Math.max(1, m1 - m0);
+  const X = (m) => L + (n < 2 ? pw / 2 : ((m - m0) / span) * pw), Y = (v) => T + ph - ((Math.max(s.lo, Math.min(s.hi, v)) - s.lo) / (s.hi - s.lo)) * ph;
+  const xs = rows.map((r) => +X(r.m).toFixed(1));
+  let g = '';
+  for (const t of s.ticks) g += `<line class="grid" x1="${L}" x2="${w - R}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}"/><text class="ylab" x="${L - 7}" y="${(Y(t) + 3.5).toFixed(1)}" text-anchor="end">${short(t)}</text>`;
+  if (chart.zero && s.lo < 0 && s.hi > 0) g += `<line class="zero" x1="${L}" x2="${w - R}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}"/>`;
+  // the months along the bottom: a round step, so there are about six labels
+  const ms = niceStep(span, 5), step = ms < 1 ? 1 : ms;
+  for (let m = Math.ceil(m0 / step) * step; m <= m1; m += step) g += `<text class="xlab" x="${X(m).toFixed(1)}" y="${h - 5}" text-anchor="middle">${when(m)}</text>`;
+  const ys = {}; let paths = '';
+  for (const l of chart.lines) {
+    ys[l.k] = rows.map((r) => (typeof r[l.k] === 'number' ? +Y(r[l.k]).toFixed(1) : null));
+    let d = '', pen = false;
+    rows.forEach((r, i) => { const y = ys[l.k][i]; if (y === null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${xs[i]} ${y}`; pen = true; });
+    const last = ys[l.k].findLastIndex((y) => y !== null);
+    paths += `<path class="ln" d="${d}" stroke="${l.color}"/>` + (last >= 0 ? `<circle class="end" cx="${xs[last]}" cy="${ys[l.k][last]}" r="3.5" fill="${l.color}"/>` : '');
+  }
+  return { svg: `<svg viewBox="0 0 ${w} ${h}">${g}${paths}<line class="cross" y1="${T}" y2="${T + ph}" x1="0" x2="0" hidden/></svg>`, xs, ys, scale: s, box: { w, h, L, R, T, B } };
+}
+
+// --- the window ---
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+export function createTrends($, getCity) {
+  const el = $('trends'), KEY = 'slop-town:graphs';
+  let tab = 'people', range = 'mid', drawn = -1; // drawn: how many months the window shows now
+  try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); if (TABS.some((t) => t.k === s.tab)) tab = s.tab; if (RANGES.some((r) => r.k === s.range)) range = s.range; } catch { /* nothing kept */ }
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ tab, range })); } catch { /* no room */ } };
+  const rowsOf = () => { const all = getCity()?.trends ?? [], r = RANGES.find((x) => x.k === range); return all.slice(Math.max(0, all.length - r.months)); };
+
+  el.innerHTML = `<div class="pane" role="dialog" aria-modal="true" aria-labelledby="gr-title">
+    <header><h2 id="gr-title">Graphs</h2><div class="seg" role="group" aria-label="How far back"></div><button id="gr-x" class="ghost" type="button" aria-label="Close the graphs">✕</button></header>
+    <div class="tabs" role="tablist" aria-label="What to graph"></div>
+    <div class="body" role="tabpanel" tabindex="-1"></div></div>`;
+  const tabs = el.querySelector('.tabs'), body = el.querySelector('.body'), seg = el.querySelector('.seg'), tip = document.createElement('div'); tip.className = 'tip'; tip.hidden = true; el.firstElementChild.append(tip);
+
+  const draw = () => {
+    if (el.hidden) return;
+    const rows = rowsOf(), T = TABS.find((t) => t.k === tab), W = Math.max(260, Math.round(body.clientWidth) || 560), plots = T.charts.map((c) => plot(c, rows, W)); drawn = getCity()?.trends.length ?? 0;
+    tabs.innerHTML = TABS.map((t) => `<button type="button" role="tab" id="gt-${t.k}" data-tab="${t.k}" aria-selected="${t.k === tab}" tabindex="${t.k === tab ? 0 : -1}">${t.name}</button>`).join('');
+    seg.innerHTML = RANGES.map((r) => `<button type="button" data-range="${r.k}" aria-pressed="${r.k === range}">${r.name}</button>`).join('');
+    body.setAttribute('aria-labelledby', `gt-${tab}`);
+    if (rows.length < 2) { body.innerHTML = `<p class="empty">Nothing to draw yet. The town's numbers are written down once a month, so a line appears after the second payday.</p>`; return; }
+    const last = rows[rows.length - 1];
+    body.innerHTML = `<p class="note">${esc(T.note)}</p>` + T.charts.map((c, ci) => {
+      const p = plots[ci], u = c.unit ?? '';
+      const keys = c.lines.map((l) => `<span class="key"><i style="background:${l.color}"></i>${esc(l.name)} <b>${show(last[l.k], u)}</b></span>`).join('');
+      return `<section class="chart" data-c="${ci}"><div class="ch"><h3>${esc(c.title)}</h3><div class="keys">${keys}</div></div><div class="plot" tabindex="0" role="group" aria-label="${esc(c.title)}: use the left and right arrows to read each month">${p.svg}</div></section>`;
+    }).join('') + `<details class="table"><summary>Show as a table</summary><div class="scroll"><table><thead><tr><th>When</th>${T.charts.flatMap((c) => c.lines).map((l) => `<th>${esc(l.name)}</th>`).join('')}</tr></thead><tbody>${rows.slice().reverse().map((r) => `<tr><td>${when(r.m)}</td>${T.charts.flatMap((c) => c.lines.map((l) => `<td>${show(r[l.k], c.unit ?? '')}</td>`)).join('')}</tr>`).join('')}</tbody></table></div></details>`;
+    body.querySelectorAll('.chart').forEach((sec) => { const c = T.charts[+sec.dataset.c]; sec._plot = plots[+sec.dataset.c]; sec._chart = c; sec._rows = rows; });
+  };
+
+  // the crosshair: it snaps to the nearest month and the tooltip lists every line at that month
+  const read = (sec, i) => {
+    const P = sec._plot, c = sec._chart, r = sec._rows[i], svg = sec.querySelector('svg'), cross = svg.querySelector('.cross'), box = sec.querySelector('.plot').getBoundingClientRect(), card = el.firstElementChild.getBoundingClientRect();
+    cross.setAttribute('x1', P.xs[i]); cross.setAttribute('x2', P.xs[i]); cross.hidden = false;
+    sec.querySelectorAll('.dot').forEach((d) => d.remove());
+    for (const l of c.lines) { const y = P.ys[l.k][i]; if (y !== null) svg.insertAdjacentHTML('beforeend', `<circle class="dot" cx="${P.xs[i]}" cy="${y}" r="4" fill="${l.color}"/>`); }
+    tip.innerHTML = `<small>${when(r.m)}</small>` + c.lines.map((l) => `<div><i style="background:${l.color}"></i><b>${show(r[l.k], c.unit ?? '')}</b> <span>${esc(l.name)}</span></div>`).join('');
+    tip.hidden = false;
+    const x = box.left + (P.xs[i] / P.box.w) * box.width - card.left, tw = tip.offsetWidth, flip = x + 14 + tw > card.width - 8; // beside the line, on the side with room
+    tip.style.left = `${Math.max(8, flip ? x - 14 - tw : x + 14)}px`;
+    tip.style.top = `${box.top - card.top + 8}px`; sec._at = i;
+  };
+  const unread = () => { tip.hidden = true; body.querySelectorAll('.cross').forEach((c) => { c.hidden = true; }); body.querySelectorAll('.dot').forEach((d) => d.remove()); };
+  body.addEventListener('pointermove', (e) => {
+    const sec = e.target.closest('.chart'); if (!sec || !e.target.closest('.plot')) { unread(); return; }
+    const P = sec._plot, box = sec.querySelector('.plot').getBoundingClientRect(), x = ((e.clientX - box.left) / box.width) * P.box.w;
+    let best = 0; P.xs.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(P.xs[best] - x)) best = i; });
+    body.querySelectorAll('.cross').forEach((c) => { c.hidden = true; }); read(sec, best);
+  });
+  body.addEventListener('pointerleave', unread);
+  body.addEventListener('focusout', (e) => { if (e.target.closest('.plot')) unread(); });
+  body.addEventListener('keydown', (e) => {
+    const plotEl = e.target.closest('.plot'), sec = plotEl?.closest('.chart'); if (!sec || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault(); const n = sec._rows.length, at = sec._at ?? n - 1;
+    read(sec, e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : Math.max(0, Math.min(n - 1, at + (e.key === 'ArrowRight' ? 1 : -1))));
+  });
+
+  addEventListener('resize', () => draw());
+  const pick = (k) => { tab = k; keep(); draw(); el.querySelector(`#gt-${k}`)?.focus(); };
+  tabs.addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) pick(b.dataset.tab); });
+  tabs.addEventListener('keydown', (e) => { // the arrows move along the tabs
+    const i = TABS.findIndex((t) => t.k === tab), j = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1;
+    if (j >= 0) { e.preventDefault(); pick(TABS[(j + TABS.length) % TABS.length].k); }
+  });
+  seg.addEventListener('click', (e) => { const b = e.target.closest('[data-range]'); if (b) { range = b.dataset.range; keep(); draw(); el.querySelector(`[data-range="${range}"]`)?.focus(); } });
+
+  const api = {
+    get open() { return !el.hidden; },
+    show() { el.hidden = false; draw(); el.querySelector('[role="tab"][aria-selected="true"]')?.focus(); },
+    hide() { if (el.hidden) return false; el.hidden = true; unread(); document.querySelector('#game canvas')?.focus(); return true; },
+    toggle() { if (el.hidden) api.show(); else api.hide(); },
+    // a new month: draw again (only when there is something new, so a hovering pointer is left alone)
+    refresh() { if (!el.hidden && (getCity()?.trends.length ?? 0) !== drawn) draw(); },
+  };
+  $('gr-x').addEventListener('click', api.hide);
+  el.addEventListener('pointerdown', (e) => { if (e.target === el) api.hide(); });
+  el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); api.hide(); } else if (e.key !== 'Tab') e.stopPropagation(); }); // the map's own keys stay quiet behind it
+  return api;
+}
+//# sourceURL=slop-town/src/trends.js
+// The panels around the map that explain the town: the map-view tabs and their legend, the budget (taxes, service
+// funding, the year's income and costs), the inspector (what is on a tile and what it needs), the list of things that
+// need attention, and passing messages. Plain DOM; the scene tells it what to show.
+import { VIEWS, view, css } from 'slop/overlay.js';
+import { ZONES, SERVICES } from 'slop/sim.js';
+import { NAMES } from 'slop/buildings.js';
+import { CIVIC } from 'slop/civic.js';
+import { fmt, signed, getPeriod, setPeriod, perPeriod } from 'slop/hud.js';
+import { VIEW_ICONS, BUDGET_ICON, GRAPH_ICON, MENU_ICON, LAYERS_ICON, BULLDOZER, BELL, CHEVRON, FULL_ICON, UNFULL_ICON } from 'slop/icons.js';
+import { createTrends } from 'slop/trends.js';
+import { Notes, newsOf, popsOf } from 'slop/notes.js';
+
+const ZONE = { r: 'Residential', c: 'Commercial', i: 'Industrial' };
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+// why a lot is not growing, or what is driving a building out
+export const WHY = {
+  road: 'No road within 3 tiles', power: 'No power', water: 'No water', demand: 'Nobody wants more of this zone right now', school: 'Needs a school in reach',
+  hospital: 'Needs a hospital in reach', police: 'Needs a police station in reach', fire: 'Needs a fire station in reach', value: 'Land value too low',
+  tax: 'Taxes are too high', pollution: 'Too much pollution', crime: 'Too much crime', jobs: 'Not enough jobs in town', workers: 'Not enough workers in town', luck: 'Fell out of use',
+};
+// alerts: text, the map view that shows it, and whether it is bad news, good news (a chance) or a nudge
+const ALERT = {
+  bankrupt: ['The town is bankrupt', null, 'bad'],
+  debt: ['In debt: nothing can be built until the coins are back above zero', null, 'bad'],
+  noplant: ['No power station yet: nothing will grow', 'power', 'bad'],
+  power: (n) => [`Power is ${n}% short: build another plant`, 'power', 'bad'],
+  unpowered: ['Some zoned land has no power in reach', 'power'],
+  noroad: (n) => [`${n} lot${n > 1 ? 's are' : ' is'} too far from a road`, null],
+  water: (n) => [`Water is ${n}% short: add a pump or tower`, 'water', 'bad'],
+  nowater: ['Buildings are going without water', 'water', 'bad'],
+  fire: (n) => [n > 1 ? `${n} buildings are on fire` : 'A building is on fire', null, 'bad'],
+  abandoned: (n) => [`${n}% of buildings are abandoned`, 'mood', 'bad'],
+  tax: ['Taxes above 14% are driving people out', 'mood', 'bad'],
+  jobs: (n) => [`${n}% of workers have no job: zone shops or industry`, null],
+  workers: (n) => [`${n}% of jobs are unfilled: zone more homes`, null],
+  crime: ['Crime is high where people live: build police', 'crime', 'bad'],
+  pollution: ['Homes are choking on pollution', 'pollution', 'bad'],
+  losing: ['The town is losing money each year', null, 'bad'],
+  'want-r': ['People want homes: zone more residential', null, 'good'],
+  'want-c': ['Shops are wanted: zone more commercial', null, 'good'],
+  'want-i': ['Industry is wanted: zone more industrial', null, 'good'],
+};
+const article = (s) => (/^[aeiou]/.test(s) ? 'an ' : 'a ') + s;
+
+export function createUi($, on) {
+  let city = null, cur = 'town', spot = null, peek = null, toastT = 0, lastNotes = '', sliding = false; // spot: the tile clicked on, kept open; peek: the tile the pointer is on
+  const notes = new Notes(), COLLAPSED = 'slop-town:notes-collapsed'; let folded = false, seen = new Set();
+  try { folded = localStorage.getItem(COLLAPSED) === '1'; } catch { /* no storage */ }
+
+  // --- map views ---
+  $('bud').innerHTML = BUDGET_ICON; $('gra').innerHTML = GRAPH_ICON; $('menu').innerHTML = MENU_ICON; $('vw').innerHTML = LAYERS_ICON; $('nt').insertAdjacentHTML('afterbegin', BELL); $('dozer').innerHTML = BULLDOZER;
+  // full screen: the button (or F) takes the whole screen and gives it back. Hidden where the browser can't (an iPhone).
+  { const b = $('full'), el = document.documentElement, can = !!(document.fullscreenEnabled ?? document.webkitFullscreenEnabled), now = () => !!(document.fullscreenElement ?? document.webkitFullscreenElement);
+    const paint = () => { b.innerHTML = now() ? UNFULL_ICON : FULL_ICON; b.setAttribute('aria-pressed', String(now())); b.dataset.label = now() ? 'Leave full screen' : 'Full screen'; b.title = `${b.dataset.label} (F)`; };
+    b.hidden = !can; paint();
+    b.addEventListener('click', () => { try { const p = now() ? (document.exitFullscreen ?? document.webkitExitFullscreen).call(document) : (el.requestFullscreen ?? el.webkitRequestFullscreen).call(el); p?.catch?.(() => {}); } catch { /* refused: stay as we are */ } b.blur(); });
+    for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, paint); }
+  const strip = $('views'), tip = $('tip');
+  strip.innerHTML = VIEWS.map((v) => `<button type="button" data-k="${v.k}" aria-label="${v.name}" aria-pressed="${v.k === 'town'}">${VIEW_ICONS[v.k]}<span class="nm">${v.name}</span></button>`).join('');
+  const small = () => document.body.classList.contains('compact'); // the small-screen layout: see style.css
+  // When the names would not fit beside the panels, the tabs become pictures; the one you point at says what it is.
+  const fit = () => { strip.classList.remove('compact'); tip.hidden = true; if (strip.scrollWidth > strip.clientWidth + 1) strip.classList.add('compact'); };
+  const say = (b) => { if (!b || !strip.classList.contains('compact')) { tip.hidden = true; return; } const r = b.getBoundingClientRect(); tip.textContent = b.getAttribute('aria-label'); tip.hidden = false; tip.style.left = `${Math.min(innerWidth - 50, Math.max(50, r.left + r.width / 2))}px`; tip.style.top = `${r.bottom + 9}px`; };
+  strip.addEventListener('pointerover', (e) => { if (e.pointerType !== 'touch') say(e.target.closest('button')); });
+  strip.addEventListener('focusin', (e) => say(e.target.closest('button')));
+  strip.addEventListener('pointerleave', () => say(null));
+  strip.addEventListener('focusout', () => say(null));
+  strip.addEventListener('scroll', () => say(null));
+  addEventListener('resize', fit);
+  const legend = () => {
+    const v = view(cur), el = $('legend');
+    el.hidden = cur === 'town' || $('views').hidden; if (el.hidden || !city) return;
+    el.innerHTML = `<span class="now">${v.avg ? v.avg(city) : v.cover ? `${[...city.civics.values()].filter((c) => c.kind === v.cover && c.works).length} working` : ''}</span><b>${v.name}</b>
+      <div class="ramp" style="background:${css(v)}"></div><div class="ends"><span>${v.lo}</span><span>${v.hi}</span></div><p>${v.note}</p><i class="x" aria-hidden="true">Tap to close</i>`;
+  };
+  const setView = (k, tell = true) => { cur = k; for (const b of $('views').children) b.setAttribute('aria-pressed', String(b.dataset.k === k)); legend(); if (tell) on.view(k); };
+  $('views').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { setView(b.dataset.k === cur && cur !== 'town' ? 'town' : b.dataset.k); b.blur(); if (small()) document.body.classList.remove('views-open'); } });
+  $('legend').addEventListener('click', () => { if (small() && cur !== 'town') setView('town'); }); // on a small screen the key is the way back to the town
+
+  // --- budget ---
+  const bud = $('budget');
+  const budget = () => {
+    if (bud.hidden || !city) return;
+    const E = city.E, B = city.budget, R = E.tax.rate, F = E.services.funding, have = (k) => [...city.civics.values()].some((c) => c.kind === k);
+    const money = (v) => (Math.abs(v) < 10 && Math.abs(v) % 1 > 0.05 ? v.toFixed(1) : fmt(v)), per = (v) => perPeriod(E, v), unit = getPeriod() === 'year' ? 'a year' : 'a month';
+    const taxRow = (z) => `<label class="brow"><span><i class="dot" style="background:var(--${z})"></i>${ZONE[z]}</span><input type="range" data-tax="${z}" min="${R.min}" max="${R.max}" step="${R.step}" value="${city.tax[z]}"><output>${city.tax[z]}%</output><small>${money(per(B.income[z]))}</small></label>`;
+    const fundRow = (k) => `<label class="brow${have(k) ? '' : ' off'}"><span>${cap(CIVIC[k].name.replace(' station', ''))}</span><input type="range" data-fund="${k}" min="${F.min * 100}" max="${F.max * 100}" step="10" value="${Math.round(city.funding[k] * 100)}"><output>${Math.round(city.funding[k] * 100)}%</output><small></small></label>`;
+    const line = (name, v) => (Math.round(per(v) * 10) ? `<tr><td>${name}</td><td>${v < 0 ? '−' : ''}${money(Math.abs(per(v)))}</td></tr>` : '');
+    const s = city.stats, focus = document.activeElement?.dataset, hold = focus?.tax ? `[data-tax="${focus.tax}"]` : focus?.fund ? `[data-fund="${focus.fund}"]` : '';
+    const ledger = getPeriod() === 'year'
+      ? `<span>Banked each month, ten a year</span>`
+      : `<span>Last month <b class="${city.lastMonth < 0 ? 'neg' : 'pos'}">${signed(city.lastMonth)}</b></span><span>Payday in ${Math.max(1, Math.ceil(city.weeksToPayday - 1e-9))} week${Math.ceil(city.weeksToPayday - 1e-9) > 1 ? 's' : ''}</span>`;
+    bud.innerHTML = `<div class="bhead"><h2>Budget</h2><div class="seg" role="group" aria-label="Show the budget by"><button type="button" data-per="month" aria-pressed="${getPeriod() === 'month'}">Month</button><button type="button" data-per="year" aria-pressed="${getPeriod() === 'year'}">Year</button></div></div>
+      <div class="payday">${ledger}</div>
+      <h3>Taxes · income ${unit}</h3>${ZONES.map(taxRow).join('')}
+      <h3>Service funding</h3>${Object.keys(SERVICES).map(fundRow).join('')}
+      <h3>${getPeriod() === 'year' ? 'A year' : 'A month'}, at today's rate</h3>
+      <table>${line('Taxes', B.in)}${line('Roads', -B.upkeep.roads)}${line('Power', -B.upkeep.power)}${line('Water', -B.upkeep.water)}${line('Services', -B.upkeep.services)}${line('Parks', -B.upkeep.parks)}${B.interest ? line('Interest on debt', -B.interest) : ''}
+        <tr class="sum ${B.net < 0 ? 'neg' : 'pos'}"><td>Net</td><td>${per(B.net) < 0 ? '−' : '+'}${money(Math.abs(per(B.net)))}</td></tr></table>
+      <p class="facts">${fmt(s.residents)} residents · ${fmt(s.jobsAll)} jobs · ${Math.round(s.unemployment * 100)}% out of work${s.vacancy > 0.01 ? ` · ${Math.round(s.vacancy * 100)}% of jobs unfilled` : ''}<br>Each point of tax above ${R.neutral}% cools demand for that zone; above ${E.decay.stress.tax_above.rate}% buildings start to empty.${city.refunded ? `<br>Power lines paid back when buildings went up over them: ◎ ${fmt(city.refunded)}.` : ''}</p>`;
+    if (hold) bud.querySelector(hold)?.focus();
+  };
+  bud.addEventListener('click', (e) => { const b = e.target.closest('[data-per]'); if (b) { setPeriod(b.dataset.per); b.blur(); } });
+  addEventListener('slop-period', () => budget());
+  bud.addEventListener('input', (e) => {
+    const t = e.target; if (!city) return;
+    sliding = true;
+    if (t.dataset.tax) { city.setTax(t.dataset.tax, +t.value); t.nextElementSibling.textContent = `${city.tax[t.dataset.tax]}%`; }
+    else if (t.dataset.fund) { city.setFunding(t.dataset.fund, t.value / 100); t.nextElementSibling.textContent = `${t.value}%`; }
+    on.change();
+  });
+  bud.addEventListener('change', () => { sliding = false; budget(); }); // the sums are redrawn once the slider is let go
+  bud.addEventListener('keydown', (e) => e.stopPropagation());
+
+  // --- graphs: the town's numbers month by month, in a window of their own ---
+  const graphs = createTrends($, () => city);
+
+  // --- inspector ---
+  const inspect = () => {
+    const el = $('inspect'), at = spot || peek; document.body.classList.toggle('inspecting', !!(spot && city)); if (!at || !city) { el.hidden = true; return; }
+    el.classList.toggle('kept', !!spot);
+    const a = city.at(at[0], at[1]), L = a.lot, c = a.civic, E = city.E, items = []; let title = 'Open land', sub = '';
+    const bad = (t) => items.push(`<li class="bad">${t}</li>`), good = (t) => items.push(`<li class="good">${t}</li>`), say = (t) => items.push(`<li>${t}</li>`);
+    if (a.water) title = 'Water';
+    else if (c) {
+      const u = city.spec(c.kind); title = CIVIC[c.kind].name; sub = `Upkeep ${fmt(u.upkeep * (city.funding[c.kind] ?? 1))} a year`;
+      if (u.makes) say(`Makes ${u.units} units of ${u.makes}`);
+      if (c.kind in SERVICES) { if (c.works) good(c.kind === 'fire' ? `Working: saves buildings ${u.radius} tiles around, holds fires ${u.contain_radius} tiles around` : `Working: reaches ${u.radius} tiles`); else { if (!city.nearRoad(c)) bad(WHY.road); if (!(city.max(city.f.power, c) > 0)) bad(WHY.power); } }
+      else if (u.makes === 'water' && c.works === false) bad('Not pumping: no power');
+      if (u.pollution) say(`Pollutes ${u.pollution_radius} tiles around`);
+      if (u.land_value && !(c.kind in SERVICES)) good(`Lifts land value ${u.radius} tiles around`);
+    } else if (L) {
+      const size = `${L.a}×${L.b}`, b = L.kind && city.kinds[L.kind];
+      if (L.state === 'empty') {
+        title = `Empty ${ZONE[L.zone].toLowerCase()} lot`; sub = `${size} tiles`;
+        if (L.why?.length) L.why.forEach((w) => bad(WHY[w])); else {
+          const p = city.choose(L); if (p.kind) good(`Ready for ${article(NAMES[p.kind])}`); else say('Will be cut into smaller plots');
+          for (const w of p.want || []) say(`For something better: ${WHY[w].toLowerCase()}`);
+        }
+      } else if (L.state === 'building') { title = NAMES[L.kind]; sub = `Being built · ${Math.max(1, Math.ceil(L.t))} week${L.t > 1 ? 's' : ''} to go`; }
+      else if (L.state === 'rubble') { title = 'Rubble'; sub = `${ZONE[L.zone]} lot, ${size}`; say('Will be built over in time, or demolish it to clear the lot'); }
+      else {
+        title = (L.state === 'abandoned' ? 'Abandoned ' : '') + NAMES[L.kind]; const n = Math.round(b.pop * L.occ);
+        sub = L.state === 'abandoned' ? `${ZONE[L.zone]} · empty for ${Math.floor(L.t)} week${Math.floor(L.t) === 1 ? '' : 's'}` : `${n} of ${b.pop} ${L.zone === 'r' ? 'residents' : 'jobs'} · pays ${fmt(b.pop * L.occ * E.tax.per_capita[L.zone] * E.wealth[b.wealth] * city.tax[L.zone] / 100)} a year`;
+        if (L.why?.length) L.why.forEach((w) => bad(WHY[w])); else if (L.state === 'built') good('Nothing troubling it'); else say('People will move back in when demand picks up');
+        if (L.state === 'built' && L.dark > 0 && !L.why.includes('power')) bad('Power is cutting out');
+      }
+      if (L.fire) bad(`On fire: ${{ saved: 'a fire engine is on its way', contained: 'too far from a fire station to be saved, but the fire will be held here', wild: 'no fire station reaches it, and the fire may spread' }[L.fire.fate]}`);
+    } else if (a.road) title = a.line ? 'Road, with a power line across' : 'Road';
+    else if (a.line) title = 'Power line';
+    if (a.pipe && !a.water) say(a.wet ? 'A water pipe runs under here' : 'A dry pipe runs under here: join it to a pump or tower');
+    const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`, cover = (v) => (v >= E.services.cover_min ? `${Math.round(v * 100)}%` : 'none');
+    el.innerHTML = `${spot ? '<button class="ghost x" type="button" aria-label="Close">✕</button>' : ''}<h3>${title}</h3><div class="sub">${sub}</div>${items.length ? `<ul>${items.join('')}</ul>` : ''}
+      ${a.water ? '' : `<dl>${row('Land value', Math.round(a.value))}${row('Pollution', Math.round(a.pollution))}${row('Crime', Math.round(a.crime))}${row('Power · water', `${a.power ? 'yes' : 'no'} · ${a.wet ? 'yes' : 'no'}`)}${row('School · hospital', `${cover(a.edu)} · ${cover(a.health)}`)}${row('Police · fire', `${cover(a.police)} · ${cover(a.fire)}`)}</dl>`}${spot ? '' : '<p class="tip">Click to keep this open</p>'}`;
+    el.hidden = false;
+  };
+  $('inspect').addEventListener('click', (e) => { if (e.target.closest('.x')) { spot = null; inspect(); on.spot?.(); } });
+  // what is in hand, said beside the tools: a tool, or nothing (and then the pointer looks at things)
+  const hand = (name) => { $('hand').innerHTML = name ? `<b>${name}</b> in hand · <kbd>Esc</kbd> puts it down` : 'Nothing in hand · point at the map to see what is there'; $('hand').classList.toggle('busy', !!name); };
+  hand(null);
+
+  // --- notifications: what needs attention and what has happened, in one list that can be folded away ---
+  $('notes-toggle').querySelector('.bell').innerHTML = BELL; $('notes-toggle').querySelector('.chev').innerHTML = CHEVRON;
+  const alerts = () => {
+    if (!city) return;
+    notes.setAlerts(city.alerts().map((a) => { const t = ALERT[a.code], [text, view, cls] = typeof t === 'function' ? t(a.n) : t; return { code: a.code, text, view: view || null, cls: cls || '', at: a.at || null }; }));
+    drawNotes();
+  };
+  const drawNotes = () => {
+    const items = notes.items(), el = $('alerts'), list = $('notes-list'), sig = JSON.stringify([items.map((i) => i.key + i.text + (i.at || '')), folded]);
+    if (sig === lastNotes) return; lastNotes = sig;
+    const fresh = folded && items.some((i) => !seen.has(i.key));
+    if (!folded) seen = new Set(items.map((i) => i.key));
+    el.classList.toggle('folded', folded); el.classList.toggle('empty', !items.length); el.classList.toggle('fresh', fresh);
+    $('notes-toggle').setAttribute('aria-expanded', String(!folded)); $('notes-count').textContent = items.length; $('notes-count').hidden = !items.length; $('nt-count').textContent = items.length; $('nt-count').hidden = !items.length; $('menu').classList.toggle('has', items.length > 0); $('notes-clear').hidden = !items.length || folded;
+    const top = list.scrollTop;
+    list.innerHTML = items.map((i) => `<li data-key="${i.key}"${i.view ? ` data-view="${i.view}"` : ''}${i.at ? ` data-at="${i.at.join(',')}"` : ''} class="${i.cls}" title="${i.text}${i.at ? ' (click to go there)' : i.view ? ` (shows the ${view(i.view).name.toLowerCase()} map)` : ''}"><span class="t">${i.text}</span><button class="x" type="button" aria-label="Dismiss">✕</button></li>`).join('');
+    list.scrollTop = top;
+  };
+  $('notes-toggle').addEventListener('click', () => { folded = !folded; try { localStorage.setItem(COLLAPSED, folded ? '1' : '0'); } catch { /* no storage */ } lastNotes = ''; drawNotes(); });
+  $('notes-clear').addEventListener('click', () => { notes.clear(); drawNotes(); });
+  $('notes-list').addEventListener('click', (e) => {
+    const li = e.target.closest('li'); if (!li) return;
+    if (e.target.closest('.x')) { notes.dismiss(li.dataset.key); drawNotes(); }
+    else if (li.dataset.at) { if (cur !== 'town') setView('town'); on.goto(...li.dataset.at.split(',').map(Number)); if (small()) document.body.classList.remove('notes-open'); }
+    else if (li.dataset.view) setView(li.dataset.view);
+  });
+
+  const toast = (text, ms = 3500) => { const el = $('toast'); el.textContent = text; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, ms); };
+
+  return {
+    fit,
+    attach(c) { city = c; graphs.hide(); spot = peek = null; notes.reset(); seen = new Set(); lastNotes = ''; this.refresh(); $('over').hidden = !c?.lost; },
+    // after a tick or an edit
+    refresh() {
+      if (!city) return;
+      legend(); if (!sliding) budget(); inspect(); alerts(); graphs.refresh();
+      const news = city.events.splice(0);
+      if (news.some((e) => e.type === 'bankrupt')) $('over').hidden = false;
+      const said = newsOf(news, NAMES); for (const n of said) notes.add(n.text, n.cls, n.at);
+      if (said.length) { toast(said.at(-1).text, said.at(-1).cls === 'good' ? 6000 : 3500); lastNotes = ''; drawNotes(); }
+      const pops = popsOf(news); if (pops.length) on.pops(pops); // words over the spot, not notes
+    },
+    openBudget: budget,
+    graphs,
+    spot: () => spot,
+    show(x, y) { const was = spot; spot = x === undefined || (spot && spot[0] === x && spot[1] === y) ? null : [x, y]; inspect(); if (was || spot) on.spot?.(); }, // a click keeps a tile's details open; a second click on it, or none, lets go
+    // the tile under the pointer (none: the pointer is not on the map). Its details show unless another tile's are kept open.
+    peek(x, y) { const at = x === undefined ? null : [x, y]; if (String(at) === String(peek)) return; peek = at; if (!spot) inspect(); },
+    hand,
+    setView, toast,
+    get view() { return cur; },
+  };
+}
+//# sourceURL=slop-town/src/ui.js

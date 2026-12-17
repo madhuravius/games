@@ -1,0 +1,68 @@
+// Starts the game (index.html) or the catalog (catalog/index.html): <script src="./boot.js" data-entry="main.js">.
+// A plain script, not a module, because it has to say where modules come from before the first one loads.
+//
+// From the source tree there is nothing to wait for: every module is fetched by its own address under src/.
+// A built copy (tools/build.mjs adds data-packs to the tag) ships its code and data as a few packs instead. They are
+// fetched once with real progress on the opening screen, kept in the browser's cache storage, and each module is cut
+// out of its pack and handed to the browser by name through an import map. A pack is named by its contents, so only
+// a changed one is ever fetched again.
+(() => {
+  const me = document.currentScript, root = new URL('.', me.src).href, entry = me.dataset.entry, index = me.dataset.packs;
+  const without = (me.dataset.without ?? '').split(' ').filter(Boolean); // packs this page has no use for (the catalog draws without Phaser)
+  const STORE = 'slop-town:packs', TYPES = { js: 'text/javascript', json: 'application/json' };
+  const map = (imports) => { const s = document.createElement('script'); s.type = 'importmap'; s.textContent = JSON.stringify({ imports }); document.head.append(s); };
+  const bar = (share) => { const i = document.querySelector('#load i'); if (i) i.style.width = `${Math.round(share * 90)}%`; }; // the game fills in the rest
+  const fail = (err) => {
+    console.error(err);
+    const text = "Couldn't load the game. Check the connection, then reload the page.";
+    const p = document.querySelector('#card p'), b = document.getElementById('play');
+    if (p) { p.textContent = text; if (b) b.textContent = 'Not loaded'; } else document.body.insertAdjacentHTML('afterbegin', `<p style="margin:40px;font:16px system-ui,sans-serif;color:#f4f1ff">${text}</p>`);
+  };
+
+  if (!index) { map({ phaser: `${root}vendor/phaser/phaser.esm.min.js` }); import(`${root}src/${entry}`).catch(fail); return; }
+
+  // the whole of one pack, counting the bytes as they arrive
+  async function fetchPack(url, arrived) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`${res.status} for ${url}`);
+    if (!res.body) { const blob = await res.blob(); arrived(blob.size); return blob; }
+    const parts = [];
+    for (const reader = res.body.getReader(); ;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); arrived(value.byteLength); }
+    return new Blob(parts);
+  }
+
+  (async () => {
+    const res = await fetch(root + index, { cache: 'no-cache' }); // small, and it names the packs: always ask whether it changed
+    if (!res.ok) throw new Error(`${res.status} for ${index}`);
+    const { packs, files } = await res.json();
+    const skip = packs.map((p) => without.some((w) => p.file.startsWith(`packs/${w}-`)));
+    const all = packs.reduce((n, p, i) => n + (skip[i] ? 0 : p.size), 0);
+    // private windows and plain http have no cache storage: the packs are then fetched afresh (or from the http cache) each visit
+    const store = 'caches' in globalThis ? await caches.open(STORE).catch(() => undefined) : undefined;
+    let have = 0;
+    const blobs = await Promise.all(packs.map(async ({ file, size }, i) => {
+      if (skip[i]) return undefined;
+      const url = root + file, kept = await store?.match(url).catch(() => undefined);
+      if (kept) { have += size; bar(have / all); return kept.blob(); }
+      let got = 0;
+      const blob = await fetchPack(url, (n) => { got += n; have += n; bar(Math.min(1, have / all)); });
+      have += size - got; // a server that packed it smaller on the way counted fewer bytes
+      if (blob.size !== size) throw new Error(`${file} is ${blob.size} bytes, not ${size}`);
+      await store?.put(url, new Response(blob, { headers: { 'content-type': 'application/octet-stream' } })).catch(() => {}); // no room: fetched again next time
+      return blob;
+    }));
+    // packs from an earlier version of the game, at this address
+    const wanted = new Set(packs.map((p) => root + p.file));
+    for (const req of await store?.keys().catch(() => []) ?? []) if (req.url.startsWith(`${root}packs/`) && !wanted.has(req.url)) store.delete(req);
+
+    const imports = {}, data = {};
+    for (const [path, [pack, at, size]] of Object.entries(files)) {
+      if (!blobs[pack]) continue;
+      const url = URL.createObjectURL(blobs[pack].slice(at, at + size, TYPES[path.slice(path.lastIndexOf('.') + 1)] ?? ''));
+      if (path === 'phaser.js') imports.phaser = url; else if (path.endsWith('.js')) imports[`slop/${path}`] = url; else data[path] = url;
+    }
+    globalThis.__slopPack = { files: data }; // data files by name, for src/data.js
+    map(imports);
+    await import(`slop/${entry}`);
+  })().catch(fail);
+})();

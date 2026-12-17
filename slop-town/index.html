@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <title>Slop Town</title>
+  <meta name="description" content="A tiny city builder. Lay roads, power and water, zone homes, shops and factories, set the taxes and watch a town grow.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <style>html,body{background:#151837}</style>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div id="game" aria-label="Slop Town, a city builder"></div>
+  <div id="veil" aria-hidden="true"></div>
+  <div id="tip" role="tooltip" hidden></div>
+
+  <aside id="hud" hidden aria-label="Town status and tools">
+    <div id="brand" class="pane"><img src="assets/logo.svg" alt="">SLOP TOWN</div>
+    <div id="clock" class="hp pane ctl">
+      <b id="year" class="date" title="The date: a year is 10 months of 4 weeks">Year 1 · Month 1 · Wk 1</b>
+      <div id="speed" role="group" aria-label="Game speed"></div>
+    </div>
+    <div id="town" class="hp pane" aria-label="Money, residents and demand">
+      <div id="money">
+        <div class="hchip"><span class="hico">◎</span><b id="coins">0</b><small>Slop Coins</small></div>
+        <div class="hchip" id="netchip" role="button" tabindex="0" title="What the town earns or loses at this rate. Click for the month or the year"><span class="hico" id="arrow">▲</span><b id="net">+0</b><small id="netlabel">a month</small></div>
+        <div class="hchip" title="Residents"><span class="hico">☺</span><b id="pop">0</b><small>Residents</small></div>
+      </div>
+      <div id="dem" aria-label="Demand">
+        <div class="bar" data-z="r"><div class="track"><i></i></div><em>R</em></div>
+        <div class="bar" data-z="c"><div class="track"><i></i></div><em>C</em></div>
+        <div class="bar" data-z="i"><div class="track"><i></i></div><em>I</em></div>
+      </div>
+    </div>
+  </aside>
+  <nav id="tools" class="hp pane" hidden aria-label="Zoning and building tools">
+      <p id="hand" role="status"></p>
+      <button class="tool" data-zone="r" type="button" aria-pressed="false"><i class="sw r"></i><span>Residential</span><kbd>1</kbd></button>
+      <button class="tool" data-zone="c" type="button" aria-pressed="false"><i class="sw c"></i><span>Commercial</span><kbd>2</kbd></button>
+      <button class="tool" data-zone="i" type="button" aria-pressed="false"><i class="sw i"></i><span>Industrial</span><kbd>3</kbd></button>
+      <i class="sep"></i>
+      <div class="nets">
+        <button class="tool" data-group="road" type="button" aria-pressed="false"><img class="ico" alt=""><span>Road</span><kbd>4</kbd></button>
+        <button class="tool" data-group="power" type="button" aria-pressed="false"><img class="ico" alt=""><span>Power</span><kbd>5</kbd></button>
+        <button class="tool" data-group="water" type="button" aria-pressed="false"><img class="ico" alt=""><span>Water</span><kbd>6</kbd></button>
+      </div>
+      <i class="sep"></i>
+      <div class="nets">
+        <button class="tool" data-group="school" type="button" aria-pressed="false"><img class="ico" alt=""><span>School</span><kbd>7</kbd></button>
+        <button class="tool" data-group="services" type="button" aria-pressed="false"><img class="ico" alt=""><span>Services</span><kbd>8</kbd></button>
+        <button class="tool" data-group="decor" type="button" aria-pressed="false"><img class="ico" alt=""><span>Decor</span><kbd>9</kbd></button>
+      </div>
+      <i class="sep"></i>
+      <button class="tool" data-zone="demolish" type="button" aria-pressed="false"><i class="dz" id="dozer"></i><span>Demolish</span><kbd>0</kbd></button>
+    </nav>
+  <div id="flyout" class="pane" hidden role="group" aria-label="Pick one"></div>
+  <nav id="views" class="pane" hidden aria-label="Map views"></nav>
+  <div id="legend" class="pane" hidden aria-live="polite"></div>
+  <div id="corner" hidden>
+    <button id="menu" class="pane round" type="button" aria-label="Menu" aria-expanded="false" aria-controls="menu-items" title="Menu"></button>
+    <div class="btns" id="menu-items">
+    <button id="vw" class="pane round" type="button" aria-label="Map views" aria-expanded="false" data-label="Map views" title="Map views"></button>
+    <button id="nt" class="pane round" type="button" aria-label="Notifications" aria-expanded="false" data-label="Notifications" title="Notifications"><b id="nt-count" class="badge" hidden>0</b></button>
+    <button id="bud" class="pane round" type="button" aria-label="Budget and taxes" aria-expanded="false" aria-controls="budget" data-label="Budget" title="Budget and taxes"></button>
+    <button id="gra" class="pane round" type="button" aria-label="Graphs" aria-haspopup="dialog" data-label="Graphs" title="Graphs (G)"></button>
+    <button id="full" class="pane round" type="button" aria-label="Full screen" aria-pressed="false" data-label="Full screen" title="Full screen (F)"></button>
+    <button id="mute" class="pane round" type="button" aria-label="Mute music" aria-pressed="false" data-label="Music" title="Music on or off (M)"><span class="g">♪</span></button>
+    <button id="gear" class="pane round" type="button" aria-label="Settings" aria-expanded="false" aria-controls="settings" data-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm8.9 2.1-2-.4a7 7 0 0 0-.8-1.9l1.1-1.7-1.8-1.8-1.7 1.1a7 7 0 0 0-1.9-.8l-.4-2h-2.6l-.4 2a7 7 0 0 0-1.9.8L6.8 4.8 5 6.6l1.1 1.7a7 7 0 0 0-.8 1.9l-2 .4v2.6l2 .4c.2.7.4 1.3.8 1.9L5 17.2 6.8 19l1.7-1.1c.6.4 1.2.6 1.9.8l.4 2h2.6l.4-2c.7-.2 1.3-.4 1.9-.8l1.7 1.1 1.8-1.8-1.1-1.7c.4-.6.6-1.2.8-1.9l2-.4v-2.6Z"/></svg>
+    </button>
+    <button id="book" class="pane round" type="button" aria-label="Catalog: everything in the game" aria-haspopup="dialog" data-label="Guide" title="Guide and catalog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5A2.5 2.5 0 0 1 7.5 1H19a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H7.5a1.5 1.5 0 0 0 0 3H19a1 1 0 1 1 0 2H7.5A3.5 3.5 0 0 1 4 19.5v-16Zm4 2.5v2h7V6H9Z"/></svg>
+    </button>
+    <button id="info" class="pane round" type="button" aria-label="About and how to play" aria-expanded="false" aria-controls="about" data-label="About and new game" title="How to play">?</button>
+    </div>
+  </div>
+
+  <div id="settings" class="pane panel" hidden role="dialog" aria-label="Settings">
+    <h2>Settings</h2>
+    <label class="row"><span>Music volume</span><input id="opt-vol" type="range" min="0" max="100" step="5"></label>
+    <label class="row"><span>Show grid</span><input id="opt-grid" type="checkbox" checked></label>
+  </div>
+
+  <div id="trends" hidden></div>
+  <div id="budget" class="pane panel" hidden role="dialog" aria-label="Budget and taxes"></div>
+  <section id="alerts" class="pane" hidden aria-label="Notifications">
+    <header>
+      <button id="notes-toggle" type="button" aria-expanded="true" aria-controls="notes-list" title="Show or hide the notifications"><i class="bell"></i><b>Notifications</b><span id="notes-count" class="badge">0</span><i class="chev"></i></button>
+      <button id="notes-clear" class="ghost" type="button" title="Dismiss them all">Clear</button>
+    </header>
+    <ul id="notes-list" aria-live="polite"></ul>
+  </section>
+  <div id="inspect" class="pane" hidden role="status"></div>
+  <div id="toast" class="pane" hidden role="status" aria-live="polite"></div>
+  <div id="over" hidden>
+    <div class="pane" role="alertdialog" aria-label="The town is bankrupt">
+      <h2>The town is bankrupt</h2>
+      <p>Too deep in debt for too long. The lenders have taken the keys.</p>
+      <button id="over-again" type="button">Start again</button>
+    </div>
+  </div>
+
+  <div id="newgame" hidden>
+    <div class="pane" role="dialog" aria-modal="true" aria-labelledby="ng-title">
+      <h2 id="ng-title">New game</h2>
+      <p id="ng-warn" hidden>The town you have built will be gone.</p>
+      <label class="row"><span>Map seed</span><input id="ng-seed" type="text" inputmode="numeric" maxlength="12" autocomplete="off" spellcheck="false"></label>
+      <div class="pair"><button id="ng-roll" class="ghost" type="button">New random map</button><button id="ng-same" class="ghost" type="button">This map again</button></div>
+      <label class="row"><span>Starting money</span><select id="ng-mode"><option value="easy">Plenty</option><option value="normal" selected>Normal</option><option value="hard">Tight</option></select></label>
+      <p class="small">The same seed always gives the same land, so you can share one.</p>
+      <div class="acts"><button id="ng-cancel" class="ghost" type="button">Cancel</button><button id="ng-start" class="cta" type="button">Start new game</button></div>
+    </div>
+  </div>
+
+  <div id="about" class="pane panel" hidden role="dialog" aria-label="About and how to play">
+    <h2>Slop Town</h2>
+    <button id="ng-open" class="cta" type="button" aria-haspopup="dialog">New game…</button>
+    <button id="howto" class="alt" type="button" aria-haspopup="dialog">How to play</button>
+    <h2 class="sub">Credits</h2>
+    <p class="small by">Made by <a href="https://github.com/madhuravius" target="_blank" rel="noopener">madhuravius</a> and Claude, on vibes.</p>
+    <dl class="credits">
+      <dt>Art</dt><dd>Every building, road, tree, person, car, plane and boat is drawn by the game itself as it starts. Nothing is borrowed from an art pack, and the logo was drawn for it.</dd>
+      <dt>Music</dt><dd>Played live by the game from simple synthesized sounds, with a different melody each visit. There are no recordings or samples, so no tracks to credit.</dd>
+      <dt>Engine</dt><dd><a href="https://phaser.io" target="_blank" rel="noopener">Phaser</a>, © Phaser Studio, MIT licence.</dd>
+      <dt>Type</dt><dd>Your own device's rounded system font. Nothing is downloaded.</dd>
+      <dt>Creative Commons</dt><dd>None needed: no part of the game uses CC-licensed or other third-party art, music or sound.</dd>
+      <dt>Licence</dt><dd>MIT. You may read, change and share it.</dd>
+    </dl>
+  </div>
+
+  <div id="catalog" hidden>
+    <div id="catalog-box" class="pane" role="dialog" aria-modal="true" aria-label="Catalog">
+      <button id="catalog-x" class="pane round" type="button" aria-label="Close the catalog">✕</button>
+      <iframe id="catalog-frame" title="Catalog: everything in the game"></iframe>
+    </div>
+  </div>
+
+  <div id="hint" class="pane" hidden role="status" aria-live="polite"></div>
+
+
+  <div id="splash">
+    <div id="card" class="pane">
+      <img class="logo" src="assets/logo.svg" alt="" width="176" height="176">
+      <h1>Slop Town</h1>
+      <p>A little patch of land. Roads, power, three kinds of zone.<br>See what grows.</p>
+      <button id="play" type="button" disabled>Loading…</button>
+      <div id="load" aria-hidden="true"><i></i></div>
+    </div>
+  </div>
+
+  <script src="./boot.js" data-entry="main.js" data-packs="packs.json"></script>
+</body>
+</html>
