@@ -2027,7 +2027,7 @@ export function createDetails($, get, on) {
     open(d.go, false);
   });
   el.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
-  return { open, close, refresh: () => { if (stack.length) draw(); }, get ref() { return stack.at(-1) ?? null; }, get open_() { return stack.length > 0; } };
+  return { open, close, refresh: () => { if (stack.length) draw(); }, get ref() { return stack.at(-1) ?? null; } };
 }
 //# sourceURL=slop-town/src/details.js
 {
@@ -3872,7 +3872,7 @@ class Town extends Phaser.Scene {
     input.on('pointerup', (p) => {
       if (this.pinch) { if (!fingers().length) this.pinch = null; return; } // lifting a finger after a pinch is not a tap
       if (this.let) { const l = this.let; this.let = null; if (l.right && l.moved < 6 && onMap(p) && !l.drawing) this.letGo(); }
-      if (this.pan) { const still = this.pan.moved < 6; this.pan = null; if (still && onMap(p)) { const car = this.carAt(p); if (car) { ui.show(); ui.details.open(`hh:${this.city.folk.person(car.trip.pid).hid}`); } else this.inspect(...this.cell(p)); } }
+      if (this.pan) { const still = this.pan.moved < 6; this.pan = null; if (still && onMap(p)) { const car = this.carAt(p); const who = car && this.city.folk.person(car.trip.pid); if (who) { ui.show(); ui.details.open(`hh:${who.hid}`); } else this.inspect(...this.cell(p)); } }
       if (this.drag) { const tiles = this.selection(); this.drag = null; this.commit(tiles); this.drawHover(p); }
     });
     input.on('pointermove', (p) => {
@@ -4785,7 +4785,7 @@ export class Net {
     const F = this.folk, sc = this.scene, now = sc.clock?.() ?? { hour: 12, day: 0 }, n = sc.city?.n;
     if (m.trip) F?.out.delete(m.trip.pid);
     if (m.own) { this.junc.delete(m.own); m.own = null; }
-    const trip = F?.trip(r, now.hour, now.day) ?? null, car = trip && carOf(sc.city, sc.city.folk.person(trip.pid).hid); m.trip = trip; m.park = undefined; m.keys = {};
+    const trip = F?.trip(r, now.hour, now.day) ?? null, car = trip && carOf(sc.city, sc.city.folk.person(trip.pid)?.hid ?? -1); m.trip = trip; m.park = undefined; m.keys = {};
     Object.assign(m, car ? { id: car.id, ride: car.ride } : m.spare);
     if (!trip) return false;
     F.out.set(trip.pid, trip.text); m.x = trip.from % n; m.y = Math.floor(trip.from / n); m.d = null; m.fade = 0;
@@ -5119,9 +5119,10 @@ const TITLES = {
   office: ['clerk', 'accountant', 'typist', 'surveyor', 'lawyer'], glass: ['analyst', 'architect', 'broker', 'designer', 'receptionist'], skyscraper: ['banker', 'executive', 'receptionist', 'lift operator', 'lawyer', 'clerk'],
   workshop: ['carpenter', 'welder', 'potter', 'cobbler'], warehouse: ['packer', 'forklift driver', 'storekeeper'], oldworks: ['stoker', 'foundry hand', 'machinist'], factory: ['machinist', 'fitter', 'line worker', 'foreman'],
   cleantech: ['technician', 'engineer', 'lab assistant'], plant: ['boilerman', 'crane driver', 'fitter', 'shift boss'],
-  school: ['teacher', 'teacher', 'caretaker', 'school cook', 'head teacher'], hospital: ['nurse', 'nurse', 'doctor', 'porter', 'surgeon', 'midwife'], police: ['constable', 'constable', 'sergeant', 'detective', 'desk officer'],
+  school: ['teacher', 'teacher', 'teacher', 'caretaker', 'school cook'], hospital: ['nurse', 'nurse', 'doctor', 'porter', 'surgeon', 'midwife'], police: ['constable', 'constable', 'sergeant', 'detective', 'desk officer'],
   fire: ['firefighter', 'firefighter', 'engine driver', 'watch officer'], powerstation: ['stoker', 'turbine hand', 'engineer'], solar: ['panel cleaner', 'technician'], pump: ['pump keeper'], watertower: ['tower keeper'],
 };
+const LEAD = { school: 'head teacher', hospital: 'matron', police: 'chief constable', fire: 'station chief', powerstation: 'chief engineer' }; // one each: whoever was taken on first
 const FIRM = { office: ['& Partners', 'Insurance', 'Surveyors', 'Shipping Office'], glass: ['Holdings', 'Design', 'Trading Co.'], skyscraper: ['Tower', 'Bank', 'Exchange'], workshop: ['Workshop', 'Joinery', 'Forge'], warehouse: ['Storage', 'Freight'], oldworks: ['Ironworks', 'Foundry'], factory: ['Manufacturing', 'Mill', 'Cannery'], cleantech: ['Labs', 'Instruments'], plant: ['Heavy Industries', 'Steel'], gas: ['Motors', 'Fuel'] };
 
 // a small random stream from a few numbers (the same numbers always give the same stream)
@@ -5191,7 +5192,7 @@ export class People {
     if (k === 'shop' || k === 'shoprow') { const [what, trade] = pick(r, SHOPS); return { name: `${owner}'s ${what}`, kind: k, titles: [trade, ...TITLES[k]] }; }
     return { name: `${owner} ${pick(r, FIRM[k] || ['Works'])}`, kind: k, titles: TITLES[k] || ['hand'] };
   }
-  title(pid) { const w = this.job.get(pid), f = w === undefined ? null : this.firm(w); return f ? f.titles[Math.floor(hash(this.c.seed, pid, 43) * f.titles.length)] : null; }
+  title(pid) { const w = this.job.get(pid), f = w === undefined ? null : this.firm(w); return !f ? null : LEAD[f.kind] && this.staff.get(w)?.[0] === pid ? LEAD[f.kind] : f.titles[Math.floor(hash(this.c.seed, pid, 43) * f.titles.length)]; }
   // A life in a few lines: where they came from, what they are like, and what is on their mind today.
   story(pid) {
     const p = this.person(pid); if (!p) return [];
