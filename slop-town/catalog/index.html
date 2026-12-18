@@ -382,7 +382,7 @@
 
       <section id="gp-zones" class="gp-sec pane"><h2>5. Zones and lots</h2>
         <p>A zone is a promise, not a building: it says what may be built there. <b class="zr">Residential</b> (green) grows homes, <b class="zc">Commercial</b> (blue) grows shops and offices, <b class="zi">Industrial</b> (orange) grows workshops and factories. Drag a rectangle to zone a block in one go; water, roads and buildings in the way are skipped.</p>
-        <p>Zoned tiles are grouped into <b>lots</b> of 1×1, 1×2, 2×2 or 3×3 tiles, and each lot gets one building. Bigger lots get bigger buildings: a single tile becomes a cottage, a shop or a workshop; a 3×3 lot becomes an apartment tower, a skyscraper or a heavy plant. A 2×2 lot's building depends on the land value under it: flats, a family house or a villa; a petrol station, offices or a glass tower; old works, a factory or a clean-tech plant.</p>
+        <p>Zoned tiles are grouped into <b>lots</b> of 1×1, 1×2, 2×2 or 3×3 tiles, and each lot gets one building. Bigger lots get bigger buildings: a single tile becomes a cottage, a shop or a workshop; a 3×3 lot becomes an apartment tower, a skyscraper or a heavy plant. A 2×2 lot's building depends on the land value under it: flats, a row of townhouses or a villa; a petrol station, offices or a glass tower; old works, a factory or a clean-tech plant.</p>
         <h3>Drawing zones well</h3>
         <ul>
           <li><b>Paint in blocks, not lines.</b> Only blocks at least two tiles deep can make 2×2 lots, and three deep for 3×3. A one-tile strip only ever grows the smallest buildings.</li>
@@ -420,7 +420,7 @@
         <ol><li><b>Its zone is in demand</b> (the bar is above the line). The higher the bar and the land value, the faster lots fill.</li><li><b>It has what its building needs</b>: a road and power always, then water and services depending on the building (table below). A lot that can't have its big building is split into smaller lots that can.</li><li><b>It isn't being driven away</b> by the things in <a href="#gp-decline">Decline</a>.</li></ol>
         <p>A new building takes a few weeks to go up and a few more to fill, so taxes and jobs ramp in. When demand is strong, small buildings may be bought up and replaced by one bigger one, and a 2×2 building on land that has become dearer may be rebuilt as the better kind.</p>
         <h3>Watching a building go up</h3>
-        <p>A lot being built is fenced off with dashed hazard markings on cleared ground. The building rises out of it behind a <b>progress bar</b>, builders' hammers swing on top and dust puffs off with every blow, and there is one last burst of dust when it is done. Click the site to see how many weeks are left. Small homes and shops take 2 or 3 weeks, the biggest buildings up to 10.</p>
+        <p>A lot being built is fenced off with dashed hazard markings on cleared ground. The building rises out of it behind a <b>progress bar</b>, and the part still to come stands over it as a faint, see-through outline in gold dots, so you can see what it will be; builders' hammers swing on top and dust puffs off with every blow, and there is one last burst of dust when it is done. Click the site to see how many weeks are left. Small homes and shops take 2 or 3 weeks, the biggest buildings up to 10.</p>
         <h3>What moves the demand bars</h3>
         <ul>
           <li><b class="zr">R</b> goes up when there are more jobs than workers (about two in five residents work), when homes are covered by services and have parks near, and early on, when the town is new. It goes down when people can't find jobs, and where homes sit in pollution or crime.</li>
@@ -443,7 +443,7 @@
         <h3>Crime</h3>
         <p>It gathers where many people live and work, and more around abandoned buildings. Unemployment makes it worse across town; schools cut it a little and police cut it a lot. It lowers land value and demand for homes and shops, and where it gets bad, buildings empty.</p>
         <h3>Traffic</h3>
-        <p>Everybody with a job goes from home to work and back. Within <span data-eco="walk-tiles"></span> tiles of road they walk; further than that they drive, by the shortest way, and the cars over each stretch of road are counted. Traffic runs from 0 (clear) to 100 (a standstill). A jammed road makes every drive through it longer, takes value from the land beside it, wears on the buildings there and puts people off moving to town. The <b>Traffic</b> map view (under <b>People</b>) colours every road, and a warning stands in the notifications while roads are jammed.</p>
+        <p>Everybody with a job goes from home to work and back. Within <span data-eco="walk-tiles"></span> tiles of road they walk; further than that they drive, by the shortest way, and the cars over each stretch of road are counted. Traffic runs from 0 (clear) to 100 (a standstill). A jammed road makes every drive through it longer, takes value from the land beside it, wears on the buildings there and puts people off moving to town. A long drive in heavy traffic also makes the driver unhappy, and it shows in how they feel. The <b>Traffic</b> map view (under <b>People</b>) colours every road, and a warning stands in the notifications while roads are jammed.</p>
         <ul><li><b>More streets side by side.</b> Where two ways are as short, drivers split between them, so a grid carries far more than one main road.</li><li><b>Work near homes.</b> People who can walk leave the car at home. One big block of homes at one end of town and all the work at the other is the worst case.</li><li><b>More ways in and out</b> of a big building's block, so its people don't all join the same street at the same corner.</li></ul>
         <h3>Fire</h3>
         <p>Now and then a building catches fire, industry three times as often as anything else. It burns for about a week, and what happens next depends on the fire station. A station has two rings, both drawn while you place it and both shown in the Fire map view.</p>
@@ -508,7 +508,7 @@
           <li><b>Your town is saved by itself</b>, every few seconds and when you leave, in this browser on this device. Come back to the same address and it is there. Clearing the browser's site data removes it.</li>
           <li><b>New game…</b> is at the top of the ? panel. It opens a window where you pick the map and the starting money, then start afresh. Type a map seed or ask for a new random map; the same seed always gives the same land, so you can share one. <em>This map again</em> keeps the land and clears the town. If you have built anything, the window says it will be gone, and nothing changes until you press <em>Start new game</em>.</li>
           <li><b>Starting money</b> is Plenty, Normal or Tight, chosen in that window.</li>
-          <li><b>Settings</b> (the gear, top right) has the music volume and the map grid.</li>
+          <li><b>Settings</b> (the gear, top right) has the music volume, the map grid and <b>Show debug info</b>: a small panel with the frame rate, how long each frame takes, memory, and how much is on the map, for when the game feels slow.</li>
         </ul>
       </section>
 
@@ -519,15 +519,17 @@
         <ul>
           <li><b>A home:</b> its households, how many people each has, and where they all are just now: at home, at work, at school, on the road.</li>
           <li><b>A household:</b> its members, what each does, where each works, when they leave in the morning and when they are back, and what each is doing at this minute. The household's car is named too.</li>
-          <li><b>A person:</b> their job and hours, the way to work (on foot or by car, how long it takes and how much of that is traffic), who they live with, and their story.</li>
+          <li><b>A person:</b> how they feel, with what makes them happy and what makes them unhappy (shops and parks near by, a steady job, a short way to work; or smoke, crime, a long drive in traffic, dry taps, no hospital, high taxes), their job and hours, the way to work (on foot or by car, how long it takes and how much of that is traffic), who they live with, and their story. While a person's window is open they are picked out on the map in gold with their portrait over them: on the street if they are out, otherwise on the building they are in.</li>
           <li><b>A business:</b> it has a name of its own. How many of its jobs are filled, its staff one by one with the household each comes from, how they get there, and, for a shop, who is in it just now.</li>
           <li><b>A service or a plant:</b> its staff the same way; a school also lists its pupils, a hospital its patients, a park whoever is in it.</li>
         </ul>
         <p>While the window is open, gold lines on the map join the building to the places its people have to do with: a home to its workplaces, a business to the homes of its staff. The clock at the top of the window is the time of day in town.</p>
         <h3>The day</h3>
         <p>A day in town lasts five weeks of the calendar, dawn to dawn. Most workers leave in the morning and are back in the evening; some at hospitals, police and fire stations, power stations and factories work nights. Children go to school if one reaches their home. People at home shop near by, sit in the park and see the hospital now and then. People with no job go out looking: jobs are handed out a few at a time as places open, nearest home first.</p>
-        <h3>Cars</h3>
-        <p>Every car on the road belongs to a household and is carrying one of its people, to work in the morning, home in the evening, or on an errand in between. Point at a car to see whose it is; click it to open the household. A richer home drives a better car. The cars you see are a sample: the traffic itself counts everybody (see <a href="#gp-land">Traffic</a>).</p>
+        <h3>Homes and households</h3>
+        <p>A household is one family to a dwelling: a house or a villa holds one, a duplex two, a row of townhouses four, a block of walk-up flats sixteen and an apartment tower seventy-two. A household is one to five people.</p>
+        <h3>On the streets</h3>
+        <p>The cars and the people walking are the townsfolk who are actually out at that hour: the streets fill at the morning and evening rush, there are a few people on foot about the shops and parks in the day, and they empty at night. A car that gets where it is going parks and is put away. Every car belongs to a household and is carrying one of its people; point at a car to see whose it is and click it to open the household. Point at somebody walking to see who they are and where they are going, and click to meet them. A richer home drives a better car. What you see is a sample: the traffic itself counts everybody (see <a href="#gp-land">Traffic</a>).</p>
       </section>
     </main>
   </div>

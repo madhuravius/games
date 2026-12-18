@@ -354,16 +354,18 @@ function paintTerrain(ctx, terrain, path, ox, oy, cw, ch) {
 
 // Paints the whole map into 2x2 big canvas textures (one draw each, instead of thousands of sprites). Land and
 // water are on the same plane.  Returns the 4 image keys to destroy later.
-export function bakeTerrain(scene, terrain) {
+export function bakeTerrain(scene, terrain, res = 1) {
   init();
-  const { n } = MAP, X0 = -n * (TW / 2), Y0 = -MAXL * LH, W = n * TW, H = n * TH + TH + MAXL * LH, cw = W / 2, ch = H / 2, keys = [];
+  // Square textures of SIDE pixels, each covering SIDE / res of the map: a power of two, so none is padded out (see
+  // mipTextures), and at res 0.5 (small screens, little memory) a quarter of the memory for a softer ground.
+  const SIDE = 1024, { n } = MAP, X0 = -n * (TW / 2), Y0 = -MAXL * LH, W = n * TW, H = n * TH + TH + MAXL * LH, cw = SIDE / res, keys = [];
   const path = coast(terrain);
-  for (let cy = 0; cy < 2; cy++) for (let cx = 0; cx < 2; cx++) {
-    const key = `terrain${cy * 2 + cx}`, ox = X0 + cx * cw, oy = Y0 + cy * ch;
-    if (scene.textures.exists(key)) scene.textures.remove(key);
-    const tex = scene.textures.createCanvas(key, cw, ch), ctx = tex.getContext();
-    paintTerrain(ctx, terrain, path, ox, oy, cw, ch);
-    tex.refresh(); keys.push([key, ox, oy]);
+  for (const k of scene.textures.getTextureKeys()) if (/^terrain\d+$/.test(k)) scene.textures.remove(k);
+  for (let cy = 0, i = 0; cy * cw < H; cy++) for (let cx = 0; cx * cw < W; cx++, i++) {
+    const key = `terrain${i}`, ox = X0 + cx * cw, oy = Y0 + cy * cw;
+    const tex = scene.textures.createCanvas(key, SIDE, SIDE), ctx = tex.getContext();
+    ctx.save(); ctx.scale(res, res); paintTerrain(ctx, terrain, path, ox, oy, cw, cw); ctx.restore();
+    tex.refresh(); keys.push([key, ox, oy, 1 / res]);
   }
   return keys;
 }
@@ -444,7 +446,7 @@ export const KINDS = {
   i: { '1x1': 'workshop', '1x2': 'warehouse', low: 'oldworks', medium: 'factory', high: 'cleantech', '3x3': 'plant' },
 };
 export const NAMES = {
-  home: 'house', duplex: 'duplex', flats: 'walk-up flats', family: 'family house', villa: 'villa', tower: 'apartment tower',
+  home: 'house', duplex: 'duplex', flats: 'walk-up flats', family: 'row of townhouses', villa: 'villa', tower: 'apartment tower',
   shop: 'corner shop', shoprow: 'shop row', gas: 'gas station', office: 'office block', glass: 'glass offices', skyscraper: 'skyscraper',
   workshop: 'workshop', warehouse: 'warehouse', oldworks: 'old works', factory: 'factory', cleantech: 'clean-tech plant', plant: 'heavy plant',
 };
@@ -563,27 +565,26 @@ const GEN = {
     K.tree(-0.65, 0.7, 1, 0.9, LEAVES[2]);
     return { K, desc: `walk-up flats · ${storeys(st)} · dry lawn, bins, a small car park` };
   },
+  // a terrace: four narrow two-storey homes in a row, one household to each, with a front garden and a door apiece
   family({ r, pick, p, spec }) {
-    const K = kit(2, 2, spec.turn, 80), wall = pick(p.walls), roofCol = pick(p.roofs), o = { trim: p.trim, glass: p.glass };
+    const K = kit(2, 2, spec.turn, 80), roofCol = pick(p.roofs), o = { trim: p.trim, glass: p.glass }, H = 27, n = 4, w = 1.8 / n, base = pick(p.walls);
     K.pad(spec.drop, C.lawn);
-    K.rect(0.32, 0.78, -0.1, 0.965, 1.02, '#9ea3bd'); // driveway
-    K.rect(-0.05, 0.07, 0.35, 0.965, 1.02, C.paving); // path
-    K.tree(-0.78, -0.78, 1, 1.05, pick(LEAVES));
-    const main = K.box(-0.75, 0.25, -0.72, -0.17, 1, 27, wall);
-    K.wins(main, 'v', 3, 21, 0.07, 3.2, o); K.win(main, 'v', -0.15, 8, 0.07, 3.2, o);
-    K.panel(main, 'v', -0.075 + 0.01, 0.115, 1, 12.2, p.trim); K.panel(main, 'v', -0.045, 0.085, 1, 11.2, pick(p.doors));
-    K.wins(main, 'u', 2, 8, 0.07, 3.2, o); K.wins(main, 'u', 2, 21, 0.07, 3.2, o);
-    const R = K.roof(main, 9, false, roofCol, wall);
-    if (r() < 0.6) K.box(-0.55, -0.47, -0.42, -0.34, R.z(0.105), R.top + 5, p.chimney);
-    const wing = K.box(-0.75, -0.27, -0.17, 0.35, 1, 14, wall);
-    K.win(wing, 'v', -0.51, 7.5, 0.11, 3.6, o); K.wins(wing, 'u', 2, 7.5, 0.07, 3.2, o);
-    K.roof(wing, 8, false, roofCol, wall, true);
-    const gar = K.box(0.3, 0.8, -0.7, -0.12, 1, 13, wall);
-    K.panel(gar, 'v', 0.36, 0.74, 1, 10, '#f1f1f8'); for (let i = 1; i < 4; i++) K.panel(gar, 'v', 0.36, 0.74, 1 + i * 2.3, 1.5 + i * 2.3, '#c9cbe0');
-    K.flatRoof(gar, roofCol, mix(roofCol, '#ffffff', 0.25));
-    for (const [a, b] of [[-0.96, -0.12], [0.1, 0.24]]) K.box(a, b, 0.9, 0.96, 1, 5, C.hedge);
-    K.tree(-0.55, 0.68, 1, 0.85, pick(LEAVES));
-    return { K, desc: 'family house · two-storey main wing, one-storey side wing, garage and driveway, hedge and trees' };
+    K.tree(-0.8, -0.82, 1, 0.95, pick(LEAVES)); if (r() < 0.6) K.tree(0.55, -0.85, 1, 0.8, pick(LEAVES)); // back gardens
+    const homes = [];
+    for (let k = 0; k < n; k++) {
+      const u0 = -0.9 + k * w, u1 = u0 + w, wall = r() < 0.5 ? base : mix(base, pick(p.walls), 0.6), du = k % 2 ? u1 - 0.12 : u0 + 0.12;
+      K.rect(du - 0.05, du + 0.05, 0.12, 0.965, 1.02, C.paving); // the path to the door
+      const b = K.box(u0, u1, -0.55, 0.12, 1, H, wall);
+      K.panel(b, 'v', du - 0.06, du + 0.06, 1, 11.2, p.trim); K.panel(b, 'v', du - 0.045, du + 0.045, 1, 10.2, pick(p.doors));
+      K.win(b, 'v', k % 2 ? u0 + 0.16 : u1 - 0.16, 7.5, 0.07, 3.2, o); K.wins(b, 'v', 2, 20, 0.06, 3.2, o);
+      if (k < n - 1) K.box(u1 - 0.008, u1 + 0.008, 0.12, 0.92, 1, 4.5, C.hedge); // the hedge between two front gardens
+      homes.push(b);
+    }
+    K.wins(homes[n - 1], 'u', 2, 7.5, 0.07, 3.2, o); K.wins(homes[n - 1], 'u', 2, 20, 0.07, 3.2, o);
+    const R = K.roof({ u0: -0.9, u1: 0.9, v0: -0.55, v1: 0.12, z1: H }, 9, r() < 0.3, roofCol, base);
+    for (let k = 1; k < n; k++) { const u = -0.9 + k * w; K.box(u - 0.035, u + 0.035, -0.25, -0.18, R.z(0.03), R.top + 4, p.chimney); } // a chimney on each party wall
+    K.box(-0.965, 0.965, 0.92, 0.965, 1, 4.5, C.hedge);
+    return { K, desc: 'terrace · four two-storey homes in a row, a front garden and a door each, chimneys on the party walls' };
   },
   villa({ r, pick, p, spec }) {
     const K = kit(2, 2, spec.turn, 90), wall = mix(pick(p.walls), '#ffffff', 0.4), roofCol = pick(p.roofs), o = { trim: p.trim, glass: p.glass };
@@ -845,18 +846,8 @@ const GEN = {
 // Grouping zoned tiles into lots lives in lots.js (no drawing there, so the town's rules can use it too).
 export { packLots } from 'slop/lots.js';
 //# sourceURL=slop-town/src/buildings.js
-// How busy the town looks. Pure sums with no drawing, so the tests can hold them to account: how many cars and people
-// are out on the streets, how far along a building site is, and the beat of the hammer on it.
-
-// Cars and walkers for a town: more as it fills with residents and jobs, never more than the streets have room for.
-// { roads, residents, jobs } in, { cars, folk } out.
-export function crowd({ roads, residents, jobs }) {
-  if (!(roads > 0) || !(residents + jobs > 0)) return { cars: 0, folk: 0 };
-  return {
-    cars: Math.min(60, Math.floor(roads / 3), Math.ceil(residents / 18 + jobs / 30)),
-    folk: Math.min(120, Math.floor(roads * 0.8), Math.ceil(residents / 6 + jobs / 12)),
-  };
-}
+// How busy the town looks. Pure sums with no drawing, so the tests can hold them to account: how far along a building
+// site is, and the beat of the hammer on it. (Who is out on the streets is the people's own business: see People.moving.)
 
 // How much of a building site is done, 0 to 1: the share of its weeks that have gone. A site is never shown empty,
 // so there is always something to see.
@@ -1596,7 +1587,7 @@ addEventListener('hashchange', () => { const el = location.hash && document.quer
     const rows = [];
     for (const z of ['r', 'c', 'i']) {
       rows.push(ZN[z]);
-      for (const [k, b] of B.filter(([, b]) => b.zone === z)) rows.push([cap(NAMES[k]), b.size === '2x2' ? `2×2, ${b.value} value` : b.size.replace('x', '×'), num(b.pop), b.wealth, `road, ${b.needs.map((n) => NEED[n]).join(', ')}${b.min_land_value ? `; land value ${b.min_land_value}+` : ''}`, b.power, b.water, b.pollution || '–', b.build_weeks]);
+      for (const [k, b] of B.filter(([, b]) => b.zone === z)) rows.push([cap(NAMES[k]), b.size === '2x2' ? `2×2, ${b.value} value` : b.size.replace('x', '×'), b.homes > 1 ? `${num(b.pop)} in ${b.homes} homes` : num(b.pop), b.wealth, `road, ${b.needs.map((n) => NEED[n]).join(', ')}${b.min_land_value ? `; land value ${b.min_land_value}+` : ''}`, b.power, b.water, b.pollution || '–', b.build_weeks]);
     }
     table('gp-t-buildings', ['Building', 'Lot', '#People / jobs', 'Wealth', 'Needs', '#Power', '#Water', '#Pollution', '#Weeks to build'], rows);
     const S = E.services, D = E.decor, U = E.utilities, N = E.networks;
@@ -1912,8 +1903,8 @@ const GEN = {
 // Colours mirror the CSS variables in style.css.
 export const COLORS = { bg: 0x151837, r: 0x46d39a, c: 0x3fb6ff, i: 0xff8a3d, bad: 0xff4d5e };
 export const ZONES = ['r', 'c', 'i']; // residential, commercial, industrial. Nothing else, for now.
-// 72x72 map, all of it can be zoned.
-export const MAP = { n: 72, lo: 0, hi: 72 };
+// 144x144 map, all of it can be zoned.
+export const MAP = { n: 144, lo: 0, hi: 144 };
 export const TW = 64, TH = 32; // iso tile width/height
 export const LH = 10, MAXL = 6; // elevation: pixels per height level, and the highest level
 //# sourceURL=slop-town/src/config.js
@@ -1925,6 +1916,43 @@ export const loadJSON = async (name) => {
   const r = await fetch(new URL('./' + name, import.meta.url)); if (!r.ok) throw new Error(`${r.status} for ${name}`); return r.json();
 };
 //# sourceURL=slop-town/src/data.js
+// The debug readout (Settings: "Show debug info"): how fast the game is drawing and what it is carrying. A small panel
+// in a corner, written a few times a second from numbers the scene hands it each frame. Plain DOM; it costs nothing
+// while it is off.
+const KEY = 'slop-town:debug', N = 120; // frames kept for the averages (about two seconds)
+const ms = (v) => `${v.toFixed(1)} ms`, mb = (b) => `${(b / 1048576).toFixed(0)} MB`;
+
+export function createDebug($) {
+  const el = $('debug'), box = $('opt-debug'), frames = new Float32Array(N), work = new Float32Array(N), ticks = [], parts = new Map(); let i = 0, filled = 0, last = 0, on = false;
+  const set = (v) => { on = v; el.hidden = !v; box.checked = v; try { localStorage.setItem(KEY, v ? '1' : ''); } catch { /* no room */ } };
+  box.addEventListener('change', () => set(box.checked));
+  try { set(localStorage.getItem(KEY) === '1'); } catch { set(false); }
+  return {
+    get on() { return on; },
+    // once a frame: how long since the last one, and how long the game's own update took (ms)
+    frame(delta, update) { if (!on) return; frames[i] = delta; work[i] = update; i = (i + 1) % N; filled = Math.min(N, filled + 1); },
+    // a tick of the town (the rules: growth, jobs, traffic) and how long it took (ms)
+    tick(t) { if (!on) return; ticks.push(t); if (ticks.length > 20) ticks.shift(); },
+    // time one part of the frame's update: part('cars', () => ...) runs it and keeps a running average
+    part(name, fn) { if (!on) return fn(); const a = performance.now(), r = fn(), d = performance.now() - a; parts.set(name, (parts.get(name) ?? d) * 0.95 + d * 0.05); return r; },
+    // the panel, from what the scene says it has: { renderer, objects, shown, textures, lights, cars, walkers, trees, buildings, people, jobs, zoom, at, map, ground, sim }
+    paint(now, get) {
+      if (!on || now - last < 250 || !filled) return; last = now; const info = get();
+      let sum = 0, worst = 0, upd = 0; for (let k = 0; k < filled; k++) { sum += frames[k]; worst = Math.max(worst, frames[k]); upd += work[k]; }
+      const avg = sum / filled, heap = performance.memory, tk = ticks.length ? ticks.reduce((a, v) => a + v, 0) / ticks.length : 0;
+      const rows = [
+        ['FPS', `${Math.round(1000 / avg)}`], ['Frame', `${ms(avg)} avg · ${ms(worst)} worst`], ['Update', `${ms(upd / filled)} a frame`], ['Slowest', [...parts].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(' · ')],
+        ['Town tick', ticks.length ? `${ms(tk)} avg · ${ms(Math.max(...ticks))} worst` : 'paused'],
+        ['Memory', heap ? `${mb(heap.usedJSHeapSize)} of ${mb(heap.jsHeapSizeLimit)}` : 'not reported by this browser'],
+        ['Renderer', info.renderer], ['Objects', `${info.objects} (${info.shown} drawn)`], ['Textures', String(info.textures)], ['Lights', String(info.lights)],
+        ['On the move', `${info.cars} cars · ${info.walkers} walking`], ['Trees', String(info.trees)], ['Buildings', String(info.buildings)],
+        ['People', `${info.people} · ${info.jobs} in work`], ['Map', `${info.map} · ground at ${info.ground}`], ['Camera', `zoom ${info.zoom.toFixed(2)} · tile ${info.at}`], ['Week', info.sim],
+      ];
+      el.innerHTML = `<table>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</table>`;
+    },
+  };
+}
+//# sourceURL=slop-town/src/debug.js
 // The details window: who lives in a home, who works in a business or a service, a household and each of its people,
 // all linked to one another, so a click leads from a house to a family, to a person, to where they work, to the people
 // they work with. It only reads the town (people.js keeps the people); plain DOM. While it is open the map is told
@@ -1960,18 +1988,22 @@ export function createDetails($, get, on) {
   const what = (city, p) => { const title = city.folk.title(p.pid); return title || (p.role === INFANT ? 'small child' : p.role === PUPIL ? 'at school age' : p.role === RETIRED ? 'retired' : p.role === WORKER ? 'out of work' : 'at home'); };
   const personRow = (city, t, extra = () => '') => (pid) => { const p = city.folk.person(pid), s = city.folk.status(pid, t.hour, t.day); return p ? `<li>${go(`p:${pid}`, p.name)}<span>${p.age} · ${esc(what(city, p))}</span><small>${doing(city, s)}${extra(p)}</small></li>` : ''; };
 
+  // how somebody feels, and the reasons: what they are happy about and what they are not
+  const MOODS = { Happy: 'hi', Content: 'ok', 'Getting by': 'mid' };
+  const feel = (m, first) => !m ? '' : `<h3>How ${esc(first)} feels</h3><p class="mood ${MOODS[m.word] ?? 'lo'}"><b>${esc(m.word)}</b><i style="--v:${Math.round(m.score * 100)}%"></i></p>${m.good.length ? `<h4>Happy about</h4><ul class="feel up">${m.good.map((g) => `<li>${esc(g)}</li>`).join('')}</ul>` : ''}${m.bad.length ? `<h4>Unhappy about</h4><ul class="feel down">${m.bad.map((g) => `<li>${esc(g)}</li>`).join('')}</ul>` : ''}`;
+  const moodOf = (city, pid) => { const m = city.folk.feelings(pid); return m ? ` · <span class="mood ${MOODS[m.word] ?? 'lo'}" title="${esc([...m.good.map((g) => '+ ' + g), ...m.bad.map((g) => '− ' + g)].join('\n'))}">${esc(m.word.split(',')[0])}</span>` : ''; };
   const from = (p) => `<br>${go(`hh:${p.hid}`, `The ${p.last} household`, 'in')}`; // in a list of staff, pupils or customers: the household each comes from
   // --- what each kind of thing shows: { title, sub, body, links: [[from, to]...] in tiles } or null if it has gone ---
   const VIEW = {
     lot(key, city, t) {
       const L = city.lots.get(key), F = city.folk; if (!L || !L.kind) return null;
       if (L.zone === 'r') {
-        const hh = L.state === 'built' ? F.households(L) : [], people = hh.reduce((n, h) => n + h.members.length, 0), room = city.kinds[L.kind].pop;
+        const hh = L.state === 'built' ? F.households(L) : [], people = hh.reduce((n, h) => n + h.members.length, 0), room = city.cap(L);
         const places = new Map(); for (const h of hh) for (const pid of h.members) { const w = F.job.get(pid), o = w === undefined ? null : F.spot(w); if (o) places.set(w, o); }
         return { title: cap(NAMES[L.kind]), sub: L.state !== 'built' ? 'Nobody lives here just now.' : `Home to ${plural(people, 'person', 'people')} in ${plural(hh.length, 'household')} · room for ${room}`, links: [...places.values()].slice(0, 40).map((o) => [mid(L), mid(o)]),
           body: hh.length ? `<h3>Households</h3>${rows(hh, (h) => `<li>${go(`hh:${h.hid}`, `The ${h.name} household`)}<span>${plural(h.members.length, 'person', 'people')}</span><small>${tally(city, h.members, t)}</small></li>`)}${places.size ? `<p class="foot">The lines on the map run to the ${plural(places.size, 'place')} they work at.</p>` : ''}` : '<p class="foot">People move in as the building fills up.</p>' };
       }
-      const place = F.tile(L), f = F.firm(place), staff = F.staff.get(place) ?? [], slots = Math.round(city.kinds[L.kind].pop * (L.state === 'built' ? L.occ : 0)), homes = new Map(), here = L.zone === 'c' && L.state === 'built' ? F.visitors(L, t.hour, t.day) : [];
+      const place = F.tile(L), f = F.firm(place), staff = F.staff.get(place) ?? [], slots = Math.round(city.cap(L) * (L.state === 'built' ? L.occ : 0)), homes = new Map(), here = L.zone === 'c' && L.state === 'built' ? F.visitors(L, t.hour, t.day) : [];
       let car = 0, foot = 0, mins = 0; for (const pid of staff) { const h = F.home(pid), cm = F.commute(pid); if (h) homes.set(h.key, h); if (cm?.mode === 'car') { car++; mins += cm.mins; } else if (cm?.mode === 'foot') { foot++; mins += cm.mins; } }
       return { title: f?.name ?? cap(NAMES[L.kind]), sub: `${cap(NAMES[L.kind])} · ${L.state === 'built' ? `${staff.length} of ${slots} jobs filled` : 'closed'}`, links: [...homes.values()].slice(0, 40).map((h) => [mid(L), mid(h)]),
         body: `${staff.length ? `<p class="facts">${plural(staff.length, 'person', 'people')} from ${plural(homes.size, 'home')} work here: ${car} drive, ${foot} walk${car + foot ? `, ${Math.round(mins / (car + foot))} minutes on average` : ''}.<br>${tally(city, staff, t)}</p><h3>Staff</h3>${rows(staff, personRow(city, t, from))}` : '<p class="foot">Nobody works here yet. Jobs are taken as people in town look for work.</p>'}
@@ -1992,7 +2024,7 @@ export function createDetails($, get, on) {
       const L = F.home(h.hid), links = [], car = on.car?.(h.hid), drivers = h.members.filter((pid) => F.job.has(pid) && F.commute(pid)?.mode === 'car').length;
       for (const pid of h.members) { const s = F.status(pid, t.hour, t.day), w = F.job.get(pid), o = w === undefined ? null : F.spot(w); if (o) links.push([mid(L), mid(o)]); if (s?.at && s.at !== L && s.at !== o) links.push([mid(L), mid(s.at)]); }
       return { title: `The ${h.name} household`, sub: `${plural(h.members.length, 'person', 'people')} · lives in ${go(refOf(L), article(NAMES[L.kind]), 'in')} ${at(L)}`, links, html: true,
-        body: `<p class="facts">${tally(city, h.members, t)}${drivers && car ? `<br>${drivers > 1 ? `${drivers} cars, the first` : 'Their car is'} ${article(car)}.` : ''}</p><h3>Members</h3><ul class="rows">${h.members.map(personRow(city, t, (p) => { const w = F.job.get(p.pid); if (w === undefined || !F.spot(w)) return ''; const s = F.shift(p.pid); return `<br>Works at ${go(refOf(F.spot(w)), F.firm(w).name, 'in')} · leaves ${clock(s.leave)}, back ${clock(s.back)}`; })).join('')}</ul>` };
+        body: `<p class="facts">${tally(city, h.members, t)}${drivers && car ? `<br>${drivers > 1 ? `${drivers} cars, the first` : 'Their car is'} ${article(car)}.` : ''}</p><h3>Members</h3><ul class="rows">${h.members.map(personRow(city, t, (p) => { const w = F.job.get(p.pid), m = moodOf(city, p.pid); if (w === undefined || !F.spot(w)) return m; const s = F.shift(p.pid); return `${m}<br>Works at ${go(refOf(F.spot(w)), F.firm(w).name, 'in')} · leaves ${clock(s.leave)}, back ${clock(s.back)}`; })).join('')}</ul>` };
     },
     p(pid, city, t) {
       const F = city.folk, p = F.person(+pid); if (!p || !p.here) return null;
@@ -2000,7 +2032,7 @@ export function createDetails($, get, on) {
       const way = !cm ? '' : cm.mode === 'car' ? `By car, ${cm.tiles} tiles of road, about ${cm.mins} minutes${cm.mins - cm.clear >= 2 ? ` (${cm.mins - cm.clear} of them in traffic)` : ''}` : cm.mode === 'foot' ? `On foot, about ${cm.mins} minutes` : 'No road joins home and work, so it is a long way round';
       const links = []; if (o) links.push([mid(p.L), mid(o)]); if (s?.at && s.at !== p.L && s.at !== o) links.push([mid(p.L), mid(s.at)]);
       return { title: p.name, sub: `${p.age} · ${esc(what(city, p))} · ${go(`hh:${p.hid}`, `the ${p.last} household`, 'in')}`, links, html: true,
-        body: `<p class="nowdoing"><b>${doing(city, s)}</b></p>
+        body: `<p class="nowdoing"><b>${doing(city, s)}</b></p>${feel(F.feelings(p.pid), p.first)}
           ${o ? `<dl>${row('Works at', `${go(refOf(o), F.firm(w).name, 'in')} ${at(o)}`)}${row('Hours', `${clock(sh.start)} to ${clock(sh.end)}${sh.night ? ' (nights)' : ''}`)}${row('Leaves home', clock(sh.leave))}${row('Back home', clock(sh.back))}${row('The way there', way)}</dl>` : ''}
           <dl>${row('Home', `${go(refOf(p.L), cap(NAMES[p.L.kind]), 'in')} ${at(p.L)}`)}${h && h.members.length > 1 ? row('Lives with', h.members.filter((q) => q !== p.pid).map((q) => go(`p:${q}`, F.person(q).first, 'in')).join(', ')) : ''}</dl>
           <h3>Their story</h3>${F.story(p.pid).map((line) => `<p class="story">${esc(line)}</p>`).join('')}` };
@@ -2014,9 +2046,9 @@ export function createDetails($, get, on) {
     const html = v ? `<header>${stack.length > 1 ? '<button class="ghost back" type="button" data-back aria-label="Back" title="Back">‹</button>' : ''}<h2>${esc(v.title)}</h2><span class="clock" title="The time of day in town">${clock(t.hour)}</span><button class="ghost x" type="button" data-close aria-label="Close">✕</button></header><div class="sub">${v.html ? v.sub : esc(v.sub)}</div><div class="body">${v.body}</div>`
       : `<header>${stack.length > 1 ? '<button class="ghost back" type="button" data-back aria-label="Back">‹</button>' : ''}<h2>Gone</h2><button class="ghost x" type="button" data-close aria-label="Close">✕</button></header><div class="body"><p class="foot">Whoever was here has moved on, or the building is no longer standing.</p></div>`;
     if (html !== sig) { const body = el.querySelector('.body'), top = body?.scrollTop ?? 0, held = document.activeElement?.closest?.('#details') && document.activeElement.dataset; sig = html; el.innerHTML = html; const b = el.querySelector('.body'); if (b) b.scrollTop = top; if (held?.go) el.querySelector(`[data-go="${held.go}"]`)?.focus(); }
-    el.hidden = false; document.body.classList.add('detailing'); on.links(v?.links ?? []);
+    el.hidden = false; document.body.classList.add('detailing'); on.links(v?.links ?? []); on.focus?.(v && ref.startsWith('p:') ? +ref.slice(2) : null); // the person shown is picked out on the map
   };
-  const close = () => { if (!stack.length) return; stack = []; sig = ''; el.hidden = true; clearInterval(timer); timer = 0; document.body.classList.remove('detailing'); on.links([]); };
+  const close = () => { if (!stack.length) return; stack = []; sig = ''; el.hidden = true; clearInterval(timer); timer = 0; document.body.classList.remove('detailing'); on.links([]); on.focus?.(null); };
   const open = (ref, fresh = true) => { if (fresh) stack = []; if (stack.at(-1) !== ref) stack.push(ref); all = false; sig = ''; draw(); el.querySelector('.body')?.scrollTo?.(0, 0); timer ||= setInterval(draw, 2500); };
   el.addEventListener('click', (e) => {
     const a = e.target.closest('[data-go],[data-at],[data-back],[data-close],[data-more]'); if (!a) return; e.preventDefault(); const d = a.dataset;
@@ -2062,13 +2094,13 @@ export function createDetails($, get, on) {
   },
   "wealth": {"low": 0.7, "medium": 1.0, "high": 2.0, "$note": "How much each resident or job pays, against the per_capita rate."},
   "buildings": {
-    "$note": "pop: residents (r) or jobs (c, i). power and water: units used. needs: what must reach the lot for it to grow; any lot also needs a road within road_reach_tiles. pollution: points spread around it (see land_value).",
-    "home": {"zone": "r", "size": "1x1", "tiles": 1, "wealth": "low", "pop": 4, "power": 1, "water": 2, "needs": ["power"], "build_weeks": 2},
-    "duplex": {"zone": "r", "size": "1x2", "tiles": 2, "wealth": "low", "pop": 10, "power": 2, "water": 4, "needs": ["power"], "build_weeks": 3},
-    "flats": {"zone": "r", "size": "2x2", "tiles": 4, "wealth": "low", "pop": 40, "power": 5, "water": 9, "needs": ["power", "water"], "build_weeks": 4, "value": "low"},
-    "family": {"zone": "r", "size": "2x2", "tiles": 4, "wealth": "medium", "pop": 28, "power": 4, "water": 8, "needs": ["power", "water"], "build_weeks": 4, "value": "medium"},
-    "villa": {"zone": "r", "size": "2x2", "tiles": 4, "wealth": "high", "pop": 16, "power": 5, "water": 10, "needs": ["power", "water", "school"], "build_weeks": 5, "value": "high"},
-    "tower": {"zone": "r", "size": "3x3", "tiles": 9, "wealth": "medium", "pop": 200, "power": 18, "water": 30, "needs": ["power", "water", "school", "hospital"], "build_weeks": 8, "min_land_value": 55},
+    "$note": "pop: residents (r, on average: homes is how many households live there, and each household's size comes from the map seed) or jobs (c, i). pays: how much more than its wealth says each of its people pays (a villa's one household is rich). power and water: units used. needs: what must reach the lot for it to grow; any lot also needs a road within road_reach_tiles. pollution: points spread around it (see land_value).",
+    "home": {"zone": "r", "size": "1x1", "tiles": 1, "homes": 1, "wealth": "low", "pop": 3, "power": 1, "water": 2, "needs": ["power"], "build_weeks": 2},
+    "duplex": {"zone": "r", "size": "1x2", "tiles": 2, "homes": 2, "wealth": "low", "pop": 5, "power": 2, "water": 4, "needs": ["power"], "build_weeks": 3},
+    "flats": {"zone": "r", "size": "2x2", "tiles": 4, "homes": 16, "wealth": "low", "pop": 40, "power": 5, "water": 9, "needs": ["power", "water"], "build_weeks": 4, "value": "low"},
+    "family": {"zone": "r", "size": "2x2", "tiles": 4, "homes": 4, "wealth": "medium", "pop": 14, "power": 4, "water": 8, "needs": ["power", "water"], "build_weeks": 4, "value": "medium"},
+    "villa": {"zone": "r", "size": "2x2", "tiles": 4, "homes": 1, "wealth": "high", "pays": 4, "pop": 3, "power": 5, "water": 10, "needs": ["power", "water", "school"], "build_weeks": 5, "value": "high"},
+    "tower": {"zone": "r", "size": "3x3", "tiles": 9, "homes": 72, "wealth": "medium", "pop": 200, "power": 18, "water": 30, "needs": ["power", "water", "school", "hospital"], "build_weeks": 8, "min_land_value": 55},
     "shop": {"zone": "c", "size": "1x1", "tiles": 1, "wealth": "low", "pop": 3, "power": 2, "water": 1, "needs": ["power"], "build_weeks": 2},
     "shoprow": {"zone": "c", "size": "1x2", "tiles": 2, "wealth": "low", "pop": 6, "power": 4, "water": 2, "needs": ["power"], "build_weeks": 3},
     "gas": {"zone": "c", "size": "2x2", "tiles": 4, "wealth": "low", "pop": 12, "power": 4, "water": 2, "needs": ["power"], "build_weeks": 3, "value": "low", "pollution": 4, "share": 0.3},
@@ -2096,7 +2128,7 @@ export function createDetails($, get, on) {
     "$note": "Each week every building adds up its stress; chance to be abandoned = base_per_week + stress * per_stress. An abandoned building pays nothing, holds no one, drags its neighbours' land value down and breeds crime.",
     "base_per_week": 0.0005,
     "per_stress": 0.025,
-    "stress": {"no_road": 1.0, "no_power_after_weeks": {"weeks": 4, "stress": 0.6}, "no_water_after_weeks": {"weeks": 6, "stress": 0.4, "$applies": "buildings that need water"}, "lost_a_need": 0.3, "negative_demand": {"per_point_below": -0.2, "stress_per_point": 1.0, "$note": "stress = (threshold - demand) * 1.0 when demand < -0.2"}, "tax_above": {"rate": 14, "stress_per_point": 0.06}, "pollution_on_homes_above": {"level": 30, "stress": 0.3}, "crime_above": {"level": 40, "stress": 0.25}, "traffic_above": {"level": 80, "stress": 0.2, "$applies": "a building beside a road that is jammed (see traffic)"}, "no_jobs": {"unemployment_above": 0.15, "stress": 0.3, "$applies": "residential", "min_people": 120}, "no_workers": {"vacancy_above": 0.4, "stress": 0.3, "$applies": "commercial and industrial"}},
+    "stress": {"no_road": 1.0, "no_power_after_weeks": {"weeks": 4, "stress": 0.6}, "no_water_after_weeks": {"weeks": 6, "stress": 0.4, "$applies": "buildings that need water"}, "lost_a_need": 0.3, "negative_demand": {"per_point_below": -0.2, "stress_per_point": 1.0, "$note": "stress = (threshold - demand) * 1.0 when demand < -0.2"}, "tax_above": {"rate": 14, "stress_per_point": 0.06}, "pollution_on_homes_above": {"level": 30, "stress": 0.3}, "crime_above": {"level": 40, "stress": 0.25}, "traffic_above": {"level": 25, "stress_per_point": 0.004, "$note": "traffic outside past level (0 to 100) wears on a building, more the worse it is: at a standstill (100) 0.3"}, "no_jobs": {"unemployment_above": 0.15, "stress": 0.3, "$applies": "residential", "min_people": 120}, "no_workers": {"vacancy_above": 0.4, "stress": 0.3, "$applies": "commercial and industrial"}},
     "abandoned": {"land_value_hit": -8, "radius": 2, "crime": 6, "recover_per_week": 0.04, "recover_min_demand": 0.05, "rubble_after_weeks": 80, "$note": "Recovering is free to the player: once nothing stresses it and demand is up, the building is done up and moved into. After rubble_after_weeks it falls down; rubble is built over at half the usual rate, or can be cleared."}
   },
   "demand": {
@@ -2113,7 +2145,7 @@ export function createDetails($, get, on) {
     "$note": "One rate per zone, set by the player. Revenue a year = sum over buildings of people * per_capita[zone] * wealth * rate / 100 * how full it is. A rate away from neutral moves that zone's demand; above the decay threshold it also stresses every building of the zone, the rich most.",
     "rate": {"min": 0, "max": 20, "default": 9, "step": 1, "neutral": 9},
     "per_capita": {"r": 50, "c": 60, "i": 50},
-    "demand_per_point": -0.014,
+    "demand_per_point": -0.02,
     "zone_sensitivity": {"r": 1.0, "c": 1.2, "i": 0.9},
     "wealth_sensitivity": {"low": 0.7, "medium": 1.0, "high": 1.4}
   },
@@ -3640,8 +3672,9 @@ export class Life {
       const p = ((t / 5 + l.c * 0.23) % 1), pos = p * 2, env = Math.sin(Math.PI * p);
       l.setAlpha(Math.max(0, 1 - Math.abs(pos - l.f)) * env * 0.75);
     }
+    const dt = Math.min(0.1, Math.max(0, t - (this.lastT ?? t))); this.lastT = t; // the world's clock, so a paused town holds its birds still
     for (const b of this.birds) {
-      b.a += b.w * 0.016; // fixed step is fine for a lazy circle
+      b.a += b.w * dt;
       const o = BIRDS[b.kind], at = (a) => { const wob = 1 + Math.sin(a * 2 + b.ph) * 0.06; return [b.cx + Math.cos(a) * b.R * wob, b.cy + Math.sin(a) * b.R * wob]; };
       const [x0, y0] = at(b.a), [x1, y1] = at(b.a + Math.sign(b.w) * 0.02), p = toScreen(x0, y0), k = birdHeading(x1 - x0, y1 - y0);
       const f = Math.sin(t * 0.4 + b.ph) > o.glide ? Math.floor((t * o.flap + b.ph) % 2) : 0; // now and then it glides
@@ -3728,13 +3761,14 @@ import { createUi } from 'slop/ui.js';
 import { view as viewOf, tint } from 'slop/overlay.js';
 import { skyTint } from 'slop/sky.js';
 import { Night, makeGlowArt, MAX_LIGHTS } from 'slop/night.js';
-import { Net, carOf } from 'slop/net.js';
+import { Net, carOf, lookOf } from 'slop/net.js';
+import { ensureFolk, folkFeet } from 'slop/folk.js';
 import { NavLights } from 'slop/navlights.js';
 import { Sites, makeSiteArt } from 'slop/site.js';
 import { Pops } from 'slop/pops.js';
 import { Fires, makeFireArt } from 'slop/fire.js';
-import { crowd } from 'slop/bustle.js';
 import { GROUPS, toolIcon, toolName, isCivic } from 'slop/tools.js';
+import { createDebug } from 'slop/debug.js';
 
 const E = await loadJSON('economy.json'); // every price and rule of the town (see sim.js)
 const PICKS = ZONES; // 1 to 3; keys 4 to 9 are the GROUPS; 0 is demolish
@@ -3748,9 +3782,12 @@ const startSeed = Q.get('seed') || randomSeed();
 // The splash screen has a map of its own, always an island; a whole day and night there passes in DEMO_DAY seconds, starting late in the afternoon.
 const islandSeed = () => { for (let s = Math.floor(Math.random() * 1e6); ; s++) if (makeTerrain(s).kind === 'island') return String(s); };
 const DEMO_DAY = 100, DEMO_DUSK = 0.68;
+// how sharp the ground is drawn: full on a big screen, half (a quarter of the memory) on a phone or a device short of memory
+const GROUND_RES = matchMedia('(max-width: 720px), (max-height: 520px)').matches || (navigator.deviceMemory ?? 8) <= 4 ? 0.5 : 1;
 const typing = () => document.activeElement?.tagName === 'INPUT' && document.activeElement.type !== 'range' && document.activeElement.type !== 'checkbox';
 const hud = createHud($, typing);
-const ui = createUi($, { pops: (p) => bus.dispatchEvent(new CustomEvent('pops', { detail: p })), goto: (x, y) => bus.dispatchEvent(new CustomEvent('goto', { detail: [x, y] })), spot: () => bus.dispatchEvent(new Event('spot')), links: (l) => bus.dispatchEvent(new CustomEvent('links', { detail: l })), clock: () => hud.clock(), car: (hid) => bus.car?.(hid) ?? null, view: (k) => bus.dispatchEvent(new CustomEvent('view', { detail: k })), change: () => bus.dispatchEvent(new Event('change')) });
+const debug = createDebug($); // Settings: show debug info
+const ui = createUi($, { pops: (p) => bus.dispatchEvent(new CustomEvent('pops', { detail: p })), goto: (x, y) => bus.dispatchEvent(new CustomEvent('goto', { detail: [x, y] })), spot: () => bus.dispatchEvent(new Event('spot')), links: (l) => bus.dispatchEvent(new CustomEvent('links', { detail: l })), clock: () => hud.clock(), car: (hid) => bus.car?.(hid) ?? null, focus: (pid) => bus.dispatchEvent(new CustomEvent('focus', { detail: pid })), view: (k) => bus.dispatchEvent(new CustomEvent('view', { detail: k })), change: () => bus.dispatchEvent(new Event('change')) });
 const poly = (g, pts, color, a = 1) => { g.fillStyle(color, a).beginPath().moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) g.lineTo(p[0], p[1]); g.closePath().fillPath(); };
 // a tile's raised corners, pulled in toward its middle by k
 const tileAt = (t, x, y, k = 1) => { const q = quad(t, x, y), mx = q.reduce((a, p) => a + p.x, 0) / 4, my = q.reduce((a, p) => a + p.y, 0) / 4; return q.map((p) => [mx + (p.x - mx) * k, my + (p.y - my) * k]); };
@@ -3779,6 +3816,18 @@ function mipTextures(textures) {
   };
 }
 
+// A person's portrait for picking them out on the map: the way they look (see Net: lookOf), standing in a round frame
+// with a point at the bottom. Made once per look.
+function badgeOf(scene, { id, look }) {
+  const key = 'badge:' + id; if (scene.textures.exists(key)) return key;
+  const fk = ensureFolk(scene, id, look, 'idle', 2)[0], src = scene.textures.get(fk), f = src.get(), img = src.getSourceImage();
+  const c = document.createElement('canvas'); c.width = 72; c.height = 86; const x = c.getContext('2d'), R = 32;
+  x.fillStyle = '#151837'; x.beginPath(); x.arc(36, 36, R, 0, 7); x.moveTo(26, 64); x.lineTo(36, 84); x.lineTo(46, 64); x.fill();
+  x.save(); x.beginPath(); x.arc(36, 36, R - 4, 0, 7); x.clip(); x.fillStyle = '#2b3170'; x.fillRect(0, 0, 72, 72);
+  const s = 78 / f.height, w = f.width * s, foot = folkFeet(fk) ?? [0.5, 1]; x.drawImage(img, f.cutX, f.cutY, f.width, f.height, 36 - foot[0] * w, 9, w, f.height * s); x.restore(); // head and shoulders fill the frame
+  x.strokeStyle = '#ffcf5a'; x.lineWidth = 4; x.beginPath(); x.arc(36, 36, R - 2, 0, 7); x.stroke();
+  scene.textures.addCanvas(key, c); return key;
+}
 // A civic building's texture, made once per look. Returns { key, foot }.
 const civicFeet = new Map();
 function civicTexture(scene, spec) {
@@ -3830,7 +3879,7 @@ class Town extends Phaser.Scene {
     this.zoneGfx = this.add.graphics().setDepth(3); this.dim.push(this.zoneGfx);
     this.overGfx = this.add.graphics().setDepth(5.2); // the map views, laid over everything on the ground
     this.pipeGfx = this.add.graphics().setDepth(5.3).setVisible(false);
-    this.halo = this.add.image(0, 0, 'glow').setVisible(false).setBlendMode(Phaser.BlendModes.ADD).setLighting(false); this.halos = []; this.lit = null; this.links = []; // the golden glow on whatever the pointer is over
+    this.halo = this.add.image(0, 0, 'glow').setVisible(false).setBlendMode(Phaser.BlendModes.ADD).setLighting(false); this.halos = []; this.halo2 = this.add.image(0, 0, 'glow').setVisible(false).setBlendMode(Phaser.BlendModes.ADD).setLighting(false); this.badge = this.add.image(0, 0, 'glow').setVisible(false).setOrigin(0.5, 1).setScale(0.5).setDepth(5.7).setLighting(false); this.focus = null; this.lit = null; this.links = []; // the golden glow on whatever the pointer is over
     this.hover = this.add.graphics().setDepth(5.5); this.pinGfx = this.add.graphics().setDepth(5.45); // what a tool would do, or what is pointed at; and what was clicked on to keep its details open
     this.sites = new Sites(this); this.fires = new Fires(this); this.pops = new Pops(this); this.life = new Life(this); this.air = new Air(this, Math.floor(Math.random() * 1e9)); this.sea = new Sea(this, Math.floor(Math.random() * 1e9));
     this.dim.push(this.air.g, this.sea.g, this.sea.top);
@@ -3838,7 +3887,7 @@ class Town extends Phaser.Scene {
     if (Q.has('debug')) window.town = this;
     this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT', false); // false: don't swallow keys from the seed box
 
-    this.nav = new NavLights(this); this.net = new Net(this); this.demo = !Q.has('nodemo') && !TEST;
+    this.nav = new NavLights(this); this.net = new Net(this); this.demo = !Q.has('nodemo') && !TEST; if (!this.demo) $('gobo').classList.add('off');
     this.demoT = 0; if (this.demo) this.newWorld(islandSeed(), false); else this.begin(); this.fit(); this.scale.on('resize', () => this.fit());
     bus.addEventListener('seed', (e) => { store.clear(); this.newWorld(e.detail); });
     bus.addEventListener('again', () => { store.clear(); this.newWorld(this.seedText); });
@@ -3846,7 +3895,8 @@ class Town extends Phaser.Scene {
     bus.addEventListener('pops', (e) => { if (!this.demo) this.pops.show(e.detail, (x, y) => { const p = toScreen(x, y); return { x: p.x, y: p.y - level(this.terrain, Math.floor(x), Math.floor(y)) * LH - 34 }; }); });
     bus.addEventListener('change', () => { hud.paint(); if (this.view !== 'town') this.drawOverlay(); });
     bus.addEventListener('spot', () => this.drawPin());
-    bus.addEventListener('links', (e) => { this.links = e.detail; this.drawPin(); }); bus.car = (hid) => carOf(this.city, hid)?.name ?? null;
+    bus.addEventListener('links', (e) => { this.links = e.detail; this.drawPin(); });
+    bus.addEventListener('focus', (e) => { if (this.focus !== e.detail) { this.focus = e.detail; this.focusT = 0; this.focusTried = false; } }); bus.car = (hid) => carOf(this.city, hid)?.name ?? null;
     bus.addEventListener('goto', (e) => { const [x, y] = e.detail, p = toScreen(x, y); cam.pan(p.x, p.y - level(this.terrain, Math.floor(x), Math.floor(y)) * LH, 450, 'Sine.easeInOut'); if (cam.zoom < 0.7) cam.zoomTo(0.9, 450, 'Sine.easeInOut'); }); // a notification that says where: go and look
 
     const input = this.input; input.mouse?.disableContextMenu();
@@ -3872,7 +3922,7 @@ class Town extends Phaser.Scene {
     input.on('pointerup', (p) => {
       if (this.pinch) { if (!fingers().length) this.pinch = null; return; } // lifting a finger after a pinch is not a tap
       if (this.let) { const l = this.let; this.let = null; if (l.right && l.moved < 6 && onMap(p) && !l.drawing) this.letGo(); }
-      if (this.pan) { const still = this.pan.moved < 6; this.pan = null; if (still && onMap(p)) { const car = this.carAt(p); const who = car && this.city.folk.person(car.trip.pid); if (who) { ui.show(); ui.details.open(`hh:${who.hid}`); } else this.inspect(...this.cell(p)); } }
+      if (this.pan) { const still = this.pan.moved < 6; this.pan = null; if (still && onMap(p)) { const m = this.moverAt(p), who = m && this.city.folk.person(m.trip.pid); if (who) { ui.show(); ui.details.open(m.kind === 'car' ? `hh:${who.hid}` : `p:${who.pid}`); } else this.inspect(...this.cell(p)); } } // a car: its household; somebody walking: them
       if (this.drag) { const tiles = this.selection(); this.drag = null; this.commit(tiles); this.drawHover(p); }
     });
     input.on('pointermove', (p) => {
@@ -3919,7 +3969,7 @@ class Town extends Phaser.Scene {
     const seed = String(seedText);
     this.terrain = makeTerrain(parseSeed(seed)); this.seedNum = parseSeed(seed); this.seedText = seed; this.clearBuilds();
     for (const c of this.chunks) c.destroy();
-    this.chunks = bakeTerrain(this, this.terrain).map(([key, x, y]) => this.add.image(x, y, key).setOrigin(0).setDepth(0));
+    this.chunks = bakeTerrain(this, this.terrain, GROUND_RES).map(([key, x, y, k]) => this.add.image(x, y, key).setOrigin(0).setScale(k).setDepth(0));
     this.life.build(this.terrain, parseSeed(seed)); this.sea.build(this.terrain); this.drawGrid(); this.net.clear(); this.netSig = '';
     let city = null;
     if (saved) try { city = City.from(E, this.terrain, saved); } catch (err) { console.warn('the saved town could not be read', err); }
@@ -3932,30 +3982,42 @@ class Town extends Phaser.Scene {
     const u = new URL(location.href); u.searchParams.set('seed', seed); history.replaceState(null, '', u);
   }
 
-  // The splash town: a small place on an island's shore, on the flattest dry ground toward the east coast so the sea
-  // (and a passing ship) is in the picture. A main street, two cross streets and a back road; homes at the west end and
-  // along the back road, shops and offices in the middle, works and the power line out east. It is built in one go.
+  // The splash town: a city in the middle of the island, on the flattest dry ground near the centre. A grid of streets
+  // (a road every 7 tiles, so 6 x 6 blocks): towers and offices downtown, flats and terraces round them, works and the
+  // power station out east, a school, a hospital, police, fire and parks among the homes. It is built in one go.
   buildDemo() {
-    const t = this.terrain, W = 16, H = 12, c = MAP.n / 2, tx = c + 9, ty = c + 2, city = this.city; let best = null;
-    for (let y0 = 4; y0 < MAP.n - H - 4; y0++) for (let x0 = 4; x0 < MAP.n - W - 4; x0++) {
-      let lo = 9, hi = 0, wet = false;
-      for (let y = y0; y <= y0 + H && !wet; y++) for (let x = x0; x <= x0 + W; x++) { if (y < y0 + H && x < x0 + W && t[y][x] === 'w') { wet = true; break; } const l = level(t, x, y); lo = Math.min(lo, l); hi = Math.max(hi, l); }
-      const score = wet ? 1e9 : (hi - lo) * 100 + Math.hypot(x0 + W / 2 - tx, y0 + H / 2 - ty);
+    const t = this.terrain, BX = 6, BY = 5, W = BX * 7 + 1, H = BY * 7 + 1, c = MAP.n / 2, city = this.city; let best = null;
+    for (let y0 = Math.max(3, Math.round(c - H / 2 - 18)); y0 <= Math.min(MAP.n - H - 3, c - H / 2 + 18); y0 += 2) for (let x0 = Math.max(3, Math.round(c - W / 2 - 18)); x0 <= Math.min(MAP.n - W - 3, c - W / 2 + 18); x0 += 2) {
+      let lo = 9, hi = 0, wet = 0;
+      for (let y = y0; y <= y0 + H; y += 2) for (let x = x0; x <= x0 + W; x += 2) { if (t[y][x] === 'w') wet++; const l = level(t, x, y); lo = Math.min(lo, l); hi = Math.max(hi, l); }
+      const score = wet * 40 + (hi - lo) * 12 + Math.hypot(x0 + W / 2 - c, y0 + H / 2 - c);
       if (!best || score < best.score) best = { score, x0, y0 };
     }
-    const { x0, y0 } = best, roads = [], power = [], at = (x, y) => [x0 + x, y0 + y];
-    for (let x = 0; x < W; x++) roads.push(at(x, 6));
-    for (let y = 0; y < H; y++) roads.push(at(4, y));
-    for (let y = 2; y < 6; y++) roads.push(at(10, y));
-    for (let x = 5; x < 10; x++) roads.push(at(x, 2));
-    for (let x = 5; x < W; x++) power.push(at(x, 10));
-    city.coins = 1e9; city.apply('road', roads); city.apply('power', power);
-    const zone = (x, y, w, h, z) => { const tiles = []; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) tiles.push(at(x + i, y + j)); city.apply(z, tiles); };
-    zone(1, 3, 3, 3, 'r'); zone(0, 7, 4, 2, 'r'); zone(2, 0, 2, 2, 'r'); zone(5, 0, 4, 2, 'r'); zone(5, 7, 2, 1, 'r'); zone(11, 3, 2, 1, 'r');
-    zone(5, 3, 5, 3, 'c'); zone(7, 7, 3, 2, 'c'); zone(11, 5, 2, 1, 'c');
-    zone(11, 7, 5, 3, 'i'); zone(13, 3, 3, 3, 'i');
+    const { x0, y0 } = best, roads = [], at = (x, y) => [x0 + x, y0 + y], blk = (bx, by) => [bx * 7 + 1, by * 7 + 1];
+    for (let k = 0; k <= BY; k++) for (let x = 0; x < W; x++) roads.push(at(x, k * 7));
+    for (let k = 0; k <= BX; k++) for (let y = 0; y < H; y++) roads.push(at(k * 7, y));
+    city.coins = 1e9; city.apply('road', roads);
+    const raise = () => { for (const L of city.lots.values()) if (L.state === 'empty') Object.assign(L, { state: 'built', kind: city.kindFor[L.zone][L.size === '2x2' ? L.value : L.size], occ: 1, t: 0, face: city.facing(L) }); };
+    const zone = (x, y, w, h, z) => { const tiles = []; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) tiles.push(at(x + i, y + j)); city.apply(z, tiles); raise(); };
+    const civic = (kind, bx, by, i, j) => { const [x, y] = blk(bx, by); city.apply(kind, [at(x + i, y + j)]); };
+    // what each block is: d downtown (built up in 3 x 3 squares, so it grows towers), r homes, c shops, i works, s services
+    const PLAN = ['rrsrrr', 'rcddcr', 'sddddi', 'rcddci', 'rrsrii'];
+    for (let by = 0; by < BY; by++) for (let bx = 0; bx < BX; bx++) {
+      const kind = PLAN[by][bx], [x, y] = blk(bx, by);
+      if (kind === 'd') { const z = (bx + by) % 3 === 0 ? 'r' : 'c'; for (const [i, j] of [[0, 0], [3, 0], [0, 3], [3, 3]]) zone(x + i, y + j, 3, 3, (i + j) % 6 === 3 && bx % 2 ? 'r' : z); }
+      else if (kind !== 's') zone(x, y, 6, 6, kind);
+    }
+    // the services' blocks: a school and a park, a hospital and police, a fire station and a little green
+    civic('school', 2, 0, 0, 0); civic('bigpark', 2, 0, 3, 0); civic('park', 2, 0, 5, 3); zone(...blk(2, 0).map((v, k) => v + [0, 3][k]), 6, 3, 'r');
+    civic('hospital', 0, 2, 0, 0); civic('police', 0, 2, 3, 0); civic('fountain', 0, 2, 4, 1); zone(...blk(0, 2).map((v, k) => v + [0, 3][k]), 6, 3, 'r');
+    civic('fire', 2, 4, 0, 0); civic('bigpark', 2, 4, 3, 0); zone(...blk(2, 4).map((v, k) => v + [0, 3][k]), 6, 3, 'c');
+    for (const [i, j] of [[0, 0], [3, 0], [0, 3]]) civic('powerstation', BX, BY - 1, i + 1, j); // past the last street, beside the works
+    civic('watertower', BX, BY - 2, 1, 2);
     city.fill();
-    this.townAt = toScreen(x0 + W / 2 + 3, y0 + H / 2); this.sea.near = [x0 + W / 2 + 8, y0 + H / 2]; this.sea.first = 'ship'; this.sea.jump = true; this.sea.next = (this.sim || 0) + 1;
+    // the camera looks at the middle of town; the ship comes in to the nearest shore
+    const mx = x0 + W / 2, my = y0 + H / 2; let shore = null, sd = Infinity;
+    for (let y = 0; y < MAP.n; y += 2) for (let x = 0; x < MAP.n; x += 2) if (t[y][x] === 'w') { const d = Math.hypot(x - mx, y - my); if (d < sd) { sd = d; shore = [x, y]; } }
+    this.townAt = toScreen(mx, my); this.townSize = (W + H) * TW / 2; this.sea.near = shore ?? [mx + 20, my]; this.sea.first = 'ship'; this.sea.jump = true; this.sea.next = (this.sim || 0) + 1;
     this.fit();
   }
   // Play: the splash town goes, and the player's own map takes the island's place
@@ -3973,8 +4035,8 @@ class Town extends Phaser.Scene {
   fit() { // buildable square on screen, centred
     const { width, height } = this.scale, cam = this.cameras.main, side = 24;
     if (this.demo && this.townAt) { // the splash: the little night town, pushed right to leave room for the card on a wide screen
-      const wide = width >= 900, z = Phaser.Math.Clamp(Math.min((wide ? width * 0.64 : width) / 1350, height / 760), 0.45, 0.8), c = this.townAt;
-      cam.setZoom(z); cam.centerOn(c.x - (wide ? width * 0.15 : 0) / z, c.y); return;
+      const wide = width >= 900, side = this.townSize ?? 1350, z = Phaser.Math.Clamp(Math.min((wide ? width * 0.7 : width * 1.4) / side, height * 1.5 / side), 0.3, 0.8), c = this.townAt, off = wide ? width * 0.15 : 0;
+      cam.setZoom(z); cam.centerOn(c.x - off / z, c.y); gobo(width / 2 + off, height / 2, Math.max(width, height)); return;
     }
     cam.setZoom(Math.min(width / (side * TW + 220), (height - 150) / (side * TH + 200)));
     cam.centerOn(0, ((MAP.lo + MAP.hi) * TH) / 2);
@@ -3995,7 +4057,7 @@ class Town extends Phaser.Scene {
   addClouds() {
     const r = rng(11), W = MAP.n * TW / 2;
     this.clouds = [];
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < Math.round(12 * (MAP.n / 72) ** 2); i++) { // as many over the map as there were over the first, smaller one
       const sc = 1.1 + r() * 1.1, x = (r() * 2 - 1) * W, y = 150 + r() * MAP.n * TH * 0.9, key = 'cloud' + (i % 3);
       const shadow = this.add.image(x, y, 'shadow' + (i % 3)).setTint(0x0a0c24).setAlpha(0.26).setScale(sc, sc * 0.6).setDepth(6);
       const cloud = this.add.image(x, y, key).setScale(sc, sc * 0.6).setDepth(7);
@@ -4005,14 +4067,15 @@ class Town extends Phaser.Scene {
   }
 
   update(time, delta) {
-    const cam = this.cameras.main, dt = delta / 1000;
-    if (hud.tick()) this.afterTick();
+    const cam = this.cameras.main, dt = delta / 1000, t0 = performance.now();
+    if (debug.part('town tick', () => hud.tick())) { debug.part('redraw after a tick', () => this.afterTick()); debug.tick(performance.now() - t0); }
     this.sim = (this.sim || 0) + dt * hud.rate(); // the world's own clock: everything that moves runs on it, so Pause stops it and 3x speeds it up
     const sdt = dt * hud.rate();
-    { const tint = skyTint(this.demo ? (DEMO_DUSK + (this.demoT += dt) / DEMO_DAY) % 1 : hud.phase()); this.net.update(sdt); this.nav.update(this.sim, this.air, this.sea); this.night.update(tint, dt); this.air.craft?.s.setTint(tint); this.lightWindows(this.sim); const a = 1 - 0.6 * this.night.dark; for (const g of this.dim) g.setAlpha(a); this.sky?.(tint); }
+    { const tint = skyTint(this.demo ? (DEMO_DUSK + (this.demoT += dt) / DEMO_DAY) % 1 : hud.phase()); debug.part('cars and walkers', () => this.net.update(sdt)); this.nav.update(this.sim, this.air, this.sea); debug.part('lights', () => this.night.update(tint, dt)); this.air.craft?.s.setTint(tint); debug.part('windows', () => this.lightWindows(this.sim)); const a = 1 - 0.6 * this.night.dark; for (const g of this.dim) g.setAlpha(a); this.sky?.(tint); }
     const blink = 0.65 + 0.35 * Math.sin(time / 260); for (const m of this.marks.values()) m.setAlpha(blink);
-    this.glow(this.lit, 0.8 + 0.2 * Math.sin(time / 320));
-    if (!this.demo && (this.saveT += dt) > 15) { this.saveT = 0; this.save(); }
+    this.glow(this.lit, 0.8 + 0.2 * Math.sin(time / 320)); debug.part('who is picked out', () => this.follow(dt, time));
+    if (!this.demo && (this.saveT += dt) > 15) { this.saveT = 0; debug.part('saving', () => this.save()); }
+    if ((this.streetT = (this.streetT || 0) + dt * Math.max(1, hud.rate())) > 1.2) debug.part('who is out', () => this.traffic()); // faster time, busier changes
     // WASD / arrows pan, clamped to the map
     if (!typing()) {
       const k = this.keys, dx = (k.D.isDown || k.RIGHT.isDown) - (k.A.isDown || k.LEFT.isDown), dy = (k.S.isDown || k.DOWN.isDown) - (k.W.isDown || k.UP.isDown);
@@ -4024,12 +4087,44 @@ class Town extends Phaser.Scene {
     // clouds: fully visible when zoomed out, almost gone when zoomed in; aircraft fade the same way, by height
     const t = Phaser.Math.Clamp((cam.zoom - 0.4) / 0.5, 0, 1), alpha = 0.9 - 0.84 * t;
     const high = Phaser.Math.Clamp((cam.zoom - 0.6) / 0.6, 0, 1); // aircraft start fading a little later
-    this.pops.update(dt, cam.zoom); this.life.update(this.sim); this.sites.update(this.sim, sdt, this.view === 'town'); this.fires.update(this.sim, sdt, this.view === 'town'); this.air.update(this.sim, high); this.sea.update(this.sim); if (this.demo && !this.sea.it && !this.sea.first) { this.sea.first = 'ship'; this.sea.next = Math.min(this.sea.next, this.sim + 8); } // the splash always has a ship on the way
+    this.pops.update(dt, cam.zoom); debug.part('trees and wildlife', () => this.life.update(this.sim)); debug.part('building sites', () => this.sites.update(this.sim, sdt, this.view === 'town')); this.fires.update(this.sim, sdt, this.view === 'town'); this.air.update(this.sim, high); debug.part('sea', () => this.sea.update(this.sim)); if (this.demo && !this.sea.it && !this.sea.first) { this.sea.first = 'ship'; this.sea.next = Math.min(this.sea.next, this.sim + 8); } // the splash always has a ship on the way
     for (const c of this.clouds) {
       c.cloud.x += c.speed * sdt; if (c.cloud.x > this.wrap) c.cloud.x = -this.wrap;
       c.cloud.setAlpha(alpha * edge(c.cloud.x, c.cloud.y, 1.5, 3.5)); // clouds are wide, so they start to go well before the edge
       c.shadow.setPosition(c.cloud.x + c.lift * 0.5, c.cloud.y + c.lift + 40); c.shadow.setAlpha(0.26 * edge(c.shadow.x, c.shadow.y, 1.5, 3.5));
     }
+    debug.part('see-through', () => this.xray(dt));
+    debug.frame(delta, performance.now() - t0); debug.paint(time, () => this.stats());
+  }
+  // What the camera looks at (the middle of the screen) is never hidden: a building standing in front of it, over
+  // something further back, turns see-through, and fills in again once the view moves on. Worked out every few frames;
+  // the fading itself is smooth.
+  xray(dt) {
+    const faded = (this.faded ||= new Map()), cam = this.cameras.main;
+    if ((this.xrayN = (this.xrayN || 0) + 1) % 4 === 0) {
+      for (const k of faded.keys()) faded.set(k, 1);
+      if (this.view === 'town' && !this.demo && this.city) {
+        const v = cam.worldView, cx = v.centerX, cy = v.centerY, R = 70 / cam.zoom, at = this.cell({ x: cam.width / 2, y: cam.height / 2 }), d0 = 3.5 + toScreen(at[0] + 0.5, at[1] + 0.5).y / 1e5;
+        const over = (img) => { const w = img.displayWidth, h = img.displayHeight, x0 = img.x - img.originX * w, y0 = img.y - img.originY * h; return cx + R > x0 && cx - R < x0 + w && cy + R > y0 && cy - R < y0 + h; };
+        const near = []; for (const b of this.builds.values()) if (b.img.visible && over(b.img)) near.push(b.img); for (const c of this.civs.values()) if (over(c)) near.push(c);
+        for (const img of near) if (img.depth > d0 + 2e-5 && near.some((o) => o !== img && o.depth < img.depth)) faded.set(img, 0.4); // in front of the middle, with something behind it
+      }
+    }
+    const k = Math.min(1, dt * 8);
+    for (const [img, to] of faded) {
+      if (!img.active) { faded.delete(img); continue; }
+      const a = img.alpha + (to - img.alpha) * k; img.setAlpha(Math.abs(a - to) < 0.01 ? to : a);
+      if (to === 1 && img.alpha === 1) faded.delete(img);
+    }
+  }
+  // what the debug readout shows of the scene (see debug.js)
+  stats() {
+    const cam = this.cameras.main, list = this.children.list, c = this.city, m = this.net.movers, at = this.cell({ x: cam.width / 2, y: cam.height / 2 });
+    let shown = 0; for (const o of list) if (o.visible && o.alpha > 0) shown++;
+    return { renderer: this.game.renderer.type === Phaser.WEBGL ? 'WebGL' : 'Canvas', objects: list.length, shown, textures: this.textures.getTextureKeys().length, lights: this.night.sources.size,
+      cars: m.filter((v) => v.kind === 'car' && v.s.visible).length + ' of ' + m.filter((v) => v.kind === 'car').length, walkers: m.filter((v) => v.kind === 'folk').length, trees: this.life.items.length,
+      buildings: this.builds.size + this.civs.size, people: Math.round(c?.stats.residents ?? 0).toLocaleString('en-US'), jobs: (c?.folk.job.size ?? 0).toLocaleString('en-US'),
+      zoom: cam.zoom, at: at.join(','), map: `${MAP.n}×${MAP.n}`, ground: GROUND_RES === 1 ? 'full' : 'half', sim: this.demo ? 'the opening' : (c ? `${Math.floor(c.week)} (year ${c.year})` : '') };
   }
 
   groupIcons() { for (const g of GROUPS) $('tools').querySelector(`[data-group="${g.g}"] img`).src = toolIcon(this.last[g.g]); }
@@ -4112,8 +4207,8 @@ class Town extends Phaser.Scene {
     const at = this.cell(p), t = this.terrain, outline = (pts, col, w = 2) => g.lineStyle(w, col, 1).strokePoints(pts.map(([a, b]) => ({ x: a, y: b })), true);
     if (!this.tool) { // what a click would look at
       if (!inBounds(...at) || this.pan?.moved > 6) return void ui.peek();
-      const car = p.wasTouch ? null : this.carAt(p);
-      if (car) { this.lit = car.s; return void ui.peekWho(car.trip.pid); } // a car: whose it is
+      const m = p.wasTouch ? null : this.moverAt(p);
+      if (m) { this.lit = m.s; return void ui.peekWho(m.trip.pid); } // a car (whose it is) or somebody walking (who)
       if (!p.wasTouch) ui.peek(...at); // its details, for as long as the pointer is on it (a click keeps them open)
       const a = this.city.at(...at), o = a.civic || (a.lot?.state !== 'empty' && a.lot) || { x: at[0], y: at[1], a: 1, b: 1 };
       if (!p.wasTouch) this.lit = (a.civic ? this.civs.get(a.civic.id) : a.lot && a.lot.state !== 'empty' ? this.builds.get(a.lot.key)?.img : null) ?? null; // a building lights up
@@ -4144,17 +4239,37 @@ class Town extends Phaser.Scene {
     this.afterEdit();
   }
   inspect(x, y) { if (inBounds(x, y)) ui.show(x, y); else ui.show(); }
-  clock() { return hud.clock(); }
-  // the car under the pointer, if it is somebody's (nearest within a few pixels)
-  carAt(p) {
+  // the time of day: the town's clock, or on the splash the evening it shows
+  clock() { if (!this.demo) return hud.clock(); const p = DEMO_DUSK + this.demoT / DEMO_DAY; return { hour: (p % 1) * 24, day: Math.floor(p) }; }
+  // the car or walker under the pointer (nearest within a few pixels; a walker is a smaller target, so it counts closer)
+  moverAt(p) {
     const w = this.cameras.main.getWorldPoint(p.x, p.y), reach = Math.max(9, 13 / this.cameras.main.zoom); let best = null, bd = reach;
-    for (const m of this.net.movers) { if (m.kind !== 'car' || !m.trip || !m.s.visible || m.park > 0.6) continue; const d = Math.hypot(m.s.x - w.x, m.s.y - 5 - w.y); if (d < bd) { bd = d; best = m; } }
+    for (const m of this.net.movers) { if (!m.trip || !m.s.visible || m.park > 0.6) continue; const d = Math.hypot(m.s.x - w.x, m.s.y - (m.kind === 'car' ? 5 : 9) - w.y) * (m.kind === 'car' ? 1 : 0.8); if (d < bd) { bd = d; best = m; } }
     return best;
+  }
+  // The person whose details are open, picked out on the map: a glow on them, and their portrait floating over them.
+  // Out on the street they are the car or walker carrying them (put on the road if they are on the way somewhere and
+  // not yet shown); otherwise the building they are in.
+  follow(dt, time) {
+    const pid = this.focus, F = this.city?.folk; if (pid == null || !F || this.demo) { this.halo2.setVisible(false); this.badge.setVisible(false); return; }
+    const p = F.person(pid); if (!p) { this.halo2.setVisible(false); this.badge.setVisible(false); return; }
+    if ((this.focusT -= dt) <= 0) { // every half second: where are they?
+      this.focusT = 0.5; let m = this.net.movers.find((v) => v.trip?.pid === pid && v.park === undefined) ?? null;
+      if (!m && !this.focusTried) { this.focusTried = true; const now = this.clock(), out = F.moving(now.hour, now.day), t = [...out.cars, ...out.foot].find((v) => v.pid === pid); if (t && this.net.roads?.size) m = this.net.spawn(out.cars.includes(t) ? 'car' : 'folk', F.route(t), Math.random); }
+      const s = F.status(pid, this.clock().hour, this.clock().day), at = s?.at;
+      this.focusOn = m ? m.s : at ? (at.zone ? this.builds.get(at.key)?.img : this.civs.get(at.id)) ?? null : null; this.focusTop = m ? (m.kind === 'car' ? 16 : 24) : null;
+      const look = lookOf(this.city, p), key = badgeOf(this, look);
+      if (this.badge.texture.key !== key) this.badge.setTexture(key);
+    }
+    const img = this.focusOn; if (!img?.active || !img.visible) { this.halo2.setVisible(false); this.badge.setVisible(false); return; }
+    this.glow(img, 0.85 + 0.15 * Math.sin(time / 280), this.halo2);
+    const top = this.focusTop ?? img.originY * img.displayHeight + 4, z = this.cameras.main.zoom;
+    this.badge.setPosition(img.x, img.y - top - 3 + Math.sin(time / 300) * 2.5).setScale(Math.min(0.9, Math.max(0.45, 0.5 / z))).setVisible(true);
   }
   // A soft golden glow on one sprite (a building, a car), as if a lamp were turned on it; null puts it out. The glow
   // is the sprite's own outline, blurred and tinted, made the first time that picture is pointed at.
-  glow(img, a = 1) {
-    const h = this.halo, P = 14; if (!img?.active || !img.visible) { if (h.visible) h.setVisible(false); return; }
+  glow(img, a = 1, h = this.halo) {
+    const P = 14; if (!img?.active || !img.visible) { if (h.visible) h.setVisible(false); return; }
     const key = img.texture.key, hk = 'halo:' + key, f = img.frame, w = f.width, ht = f.height;
     if (!this.textures.exists(hk)) {
       if (this.halos.length > 90) { h.setTexture('glow'); for (const k of this.halos) this.textures.remove(k); this.halos = []; }
@@ -4192,12 +4307,8 @@ class Town extends Phaser.Scene {
     const c = this.city, sig = `${[...c.roads].join(';')}|${[...c.lines].join(';')}`; if (sig === this.netSig) return; this.netSig = sig;
     this.net.build(this.terrain, c.roads, c.lines, this.seedNum); this.traffic();
   }
-  // cars and people on the streets, more as the town fills up (they are only for show). Some are added or sent home to
-  // match, the rest carry on where they are.
-  traffic() {
-    const c = this.city, n = this.demo ? { cars: 8, folk: 16 } : crowd({ roads: c.roads.size, residents: c.stats.residents, jobs: c.stats.jobsAll });
-    this.net.traffic(n.cars, n.folk, this.seedNum);
-  }
+  // the cars and people on the streets: whoever is out at this hour (see Net.streets). Asked again every second or so.
+  traffic() { this.streetT = 0; this.net.streets(this.clock(), { most: this.demo ? { car: 70, folk: 60 } : { car: 60, folk: 50 } }); }
   syncCivics() {
     const keep = new Set(), t = this.terrain;
     for (const c of this.city.civics.values()) {
@@ -4208,7 +4319,7 @@ class Town extends Phaser.Scene {
     }
     for (const [id, img] of this.civs) if (!keep.has(id)) { img.destroy(); this.civs.delete(id); }
   }
-  clearBuilds() { this.lit = null; this.halo?.setVisible(false); this.links = []; this.pops?.clear(); this.sites?.clear(); this.fires?.clear(); this.pinGfx?.clear(); for (const b of this.builds.values()) b.img.destroy(); this.builds.clear(); for (const c of this.civs.values()) c.destroy(); this.civs.clear(); for (const m of this.marks.values()) m.destroy(); this.marks.clear(); }
+  clearBuilds() { this.lit = null; this.halo?.setVisible(false); this.halo2?.setVisible(false); this.badge?.setVisible(false); this.focus = null; this.links = []; this.pops?.clear(); this.sites?.clear(); this.fires?.clear(); this.pinGfx?.clear(); for (const b of this.builds.values()) b.img.destroy(); this.builds.clear(); for (const c of this.civs.values()) c.destroy(); this.civs.clear(); for (const m of this.marks.values()) m.destroy(); this.marks.clear(); }
   // One building per lot that has one. Its look comes from the map seed and the lot, so it stays the same until the
   // lot's state changes: a site (the building rising from the ground), the building, its abandoned self, or rubble.
   syncLots() {
@@ -4220,8 +4331,8 @@ class Town extends Phaser.Scene {
     };
     for (const L of city.lots.values()) {
       if (L.state === 'empty') continue;
-      const lit = L.state === 'built' && !(L.dark > 0), sig = `${L.state}|${L.kind}|${L.value}|${lit}`; let v = this.builds.get(L.key);
-      if (!v || v.sig !== sig) { v?.img.destroy(); v = { sig, img: this.building(L, lit) }; this.builds.set(L.key, v); }
+      const sig = `${L.state}|${L.kind}|${L.value}`; let v = this.builds.get(L.key); // (a power cut only puts its windows out: see lightWindows)
+      if (!v || v.sig !== sig) { v?.img.destroy(); v = { sig, img: this.building(L) }; this.builds.set(L.key, v); }
       if (L.state === 'built') { const w = L.why.find((k) => k === 'road' || k === 'power' || k === 'water') || (L.dark >= 1 ? 'power' : null); if (w) mark(L.key, L, w, L.hi); }
       keep.add(L.key);
     }
@@ -4230,13 +4341,13 @@ class Town extends Phaser.Scene {
     for (const [k, m] of this.marks) if (!marks.has(k)) { m.destroy(); this.marks.delete(k); }
     this.sites.sync(city, this.builds); this.fires.sync(city, this.builds);
   }
-  building(L, lit) {
+  building(L) {
     const spec = lotSpec({ ...L, theme: 'mixed' });
     const { key, foot, lights } = L.state === 'rubble' ? rubbleTexture(this, L.a, L.b, L.seed) : L.state === 'abandoned' ? ruinTexture(this, spec) : buildingTexture(this, spec);
     const p = toScreen(L.x + L.a / 2, L.y + L.b / 2); p.y -= L.hi * LH; const depth = 3.5 + p.y / 1e5;
     const img = this.add.image(p.x, p.y, key).setOrigin(...foot).setScale(0.5).setDepth(depth);
     if (L.state === 'building') img.setTint(0xc8cbe0);
-    if (lights && lit) this.windows(img, lights, depth, L);
+    if (lights && L.state === 'built') this.windows(img, lights, depth, L);
     return img;
   }
   // Lit windows: a glowing copy of the building, a random half of its windows on, swapping to another half now and
@@ -4245,15 +4356,15 @@ class Town extends Phaser.Scene {
     const r = rng(L.x * 977 + L.y * 131 + this.seedNum), thr = 0.1 + r() * 0.5, h = img.displayHeight;
     const glow = this.add.image(img.x, img.y, lights[0]).setOrigin(img.originX, img.originY).setScale(0.5).setDepth(depth + 1e-6).setBlendMode(Phaser.BlendModes.ADD).setLighting(false).setAlpha(0);
     const src = this.night.add({ x: img.x, y: img.y - h * 0.35, r: 80 + Math.min(L.a, L.b) * 25, color: 0xffc46a, i: 0.3, on: 0, night: false });
-    const w = { glow, lights, thr, src, swap: r() * 300, at: 0 };
+    const w = { glow, lights, thr, src, swap: r() * 300, at: 0, L, img };
     this.wins.add(w);
     img.once('destroy', () => { glow.destroy(); this.night.remove(src); this.wins.delete(w); });
   }
   lightWindows(t) {
     const d = this.night.dark, view = this.cameras.main.worldView;
     for (const w of this.wins) {
-      const on = Phaser.Math.Clamp((d - w.thr) * 5, 0, 1), g = w.glow;
-      w.src.on = on; g.setAlpha(on);
+      const on = w.L.dark > 0 ? 0 : Phaser.Math.Clamp((d - w.thr) * 5, 0, 1), g = w.glow; // no power, no lights
+      w.src.on = on; g.setAlpha(on * w.img.alpha); // (a see-through building's windows fade with it)
       if (on <= 0) { g.visible = false; continue; }
       g.visible = g.x > view.x - 300 && g.x < view.right + 300 && g.y > view.y - 300 && g.y < view.bottom + 300;
       if (t > w.swap) { w.at = 1 - w.at; g.setTexture(w.lights[w.at]); w.swap = t + 120 + ((w.thr * 997) % 1) * 260; }
@@ -4320,15 +4431,20 @@ async function selfTest(scene) {
     const going = [...c.lots.values()].filter((L) => L.state === 'building'), site = [...scene.sites.sites.values()][0];
     step('lots being built are marked as building sites', going.length > 0 && scene.sites.size === going.length && going.every((L) => scene.sites.has(L.key)), `${going.length} sites`);
     step('each site has a hammer and a progress bar that is part way', !!site && site.hammers.length > 0 && site.shown > 0 && site.shown < 1, site && `${Math.round(site.shown * 100)}% done`);
-    scene.sites.update(scene.sim, 0.1, true); scene.cameras.main.centerOn(site.x, site.y); scene.sites.burst(site, true);
+    scene.sites.update(scene.sim, 0.1, true); scene.cameras.main.centerOn(site.x, site.y); scene.sites.update(scene.sim, 0.1, true);
+    step('what is still to be built shows faintly, inside a dotted outline', site.ghost?.visible && site.dots?.visible && site.ghost.alpha < 0.5 && site.dots.texture.key.startsWith('dots:'), `${Math.round(site.shown * 100)}% risen`);
+    scene.sites.burst(site, true);
     step('a finished site gives off dust', scene.sites.puffs.length > 5, `${scene.sites.puffs.length} puffs`);
     c.advance(34); hud.sync(); scene.afterTick(); scene.syncLots();
     const built = [...c.lots.values()].filter((L) => L.state === 'built').length;
     step('a building that went up over a line paid its cost back, and the line went', c.refunded > 0 && c.lines.size < 6, `${c.refunded} coins back, ${c.lines.size} line tiles left`);
     step('money is banked at the end of each month', c.accrued === 0 && c.lastMonth !== 0 && c.weeksToPayday === E.time.weeks_per_month, `last month ${Math.round(c.lastMonth)}`);
     step('after a year people have moved in', c.stats.residents > 20 && built > 3, `${Math.round(c.stats.residents)} residents, ${built} buildings`);
-    scene.traffic(); const want = crowd({ roads: c.roads.size, residents: c.stats.residents, jobs: c.stats.jobsAll }), out = (k) => scene.net.movers.filter((m) => m.kind === k).length;
-    step('there are people and cars on the streets, as many as the town calls for', want.folk > 0 && want.cars > 0 && out('folk') === want.folk && out('car') === want.cars, `${out('folk')} on foot, ${out('car')} cars`);
+    { // the streets: everybody on them is somebody out at this hour (at the busiest hour of the day, all of them shown), in the dead of night nobody
+      const net = scene.net, size = (h) => { const o = c.folk.moving(h, 2); return o.cars.length + o.foot.length; }, busy = [7, 7.5, 8, 8.5, 9, 12.5, 17, 17.5].reduce((a, h) => (size(h) > size(a) ? h : a));
+      const at = (hour) => { net.clearTraffic(); net.streets({ hour, day: 2 }, { share: 1 }); return net.movers; }, rush = at(busy).slice(), out = c.folk.moving(busy, 2), night = at(3).length; at(busy); // (clearing the streets sends everybody home: put the busy hour back before asking who is out)
+      step(`everybody on the streets is somebody on their way, as many as are out at the hour (${busy}h)`, rush.length > 0 && rush.every((m) => m.trip && c.folk.person(m.trip.pid) && c.folk.out.has(m.trip.pid)) && rush.filter((m) => m.kind === 'car').length <= out.cars.length && night === 0, `${rush.filter((m) => m.kind === 'car').length} cars of ${out.cars.length} driving, ${rush.filter((m) => m.kind === 'folk').length} walking; ${night} out at 3 in the morning`);
+    }
     step('every building has its picture', [...c.lots.values()].filter((L) => L.state !== 'empty').every((L) => scene.builds.get(L.key)?.img.active), `${scene.builds.size} pictures`);
     step('taxes come in', c.budget.in > 0, `${Math.round(c.budget.in)} a year`);
     { // the budget, by the month and by the year
@@ -4352,6 +4468,30 @@ async function selfTest(scene) {
         scene.dropAll(); step('a click on a home opens its households, their people and where each works, linked to one another', opened && family && story && staff && win.hidden && scene.links.length === 0, who);
         scene.lit = scene.builds.get(home.key).img; scene.glow(scene.lit); step('what the pointer is on lights up', scene.halo.visible && scene.halo.texture.key.startsWith('halo:')); scene.lit = null; scene.glow(null);
       }
+    }
+    { // the people, closer: no more households than a home has dwellings, how each feels and why, the one shown picked out
+      const F = c.folk, homes = [...c.lots.values()].filter((L) => L.zone === 'r' && L.state === 'built'), win = $('details');
+      const crowded = homes.filter((L) => F.households(L).length > (E.buildings[L.kind].homes ?? 1));
+      step('no home holds more households than it has dwellings', homes.length > 0 && crowded.length === 0, `${homes.length} homes${crowded.length ? `, ${crowded[0].kind} with ${F.households(crowded[0]).length}` : ''}`);
+      const pid = [...F.job.keys()][0], f = F.feelings(pid); ui.details.open(`p:${pid}`);
+      const said = win.querySelector('.feel') && win.querySelectorAll('.feel li').length === f.good.length + f.bad.length;
+      step('a person says how they feel, and why', said && f.good.length + f.bad.length > 0, `${f.word}: ${[...f.good, ...f.bad].slice(0, 2).join('; ')}`);
+      scene.focusT = 0; scene.follow(0.016, 0);
+      step('the person shown is picked out on the map, with their portrait over them', scene.focus === pid && scene.badge.visible && scene.badge.texture.key.startsWith('badge:') && scene.halo2.visible, scene.focusOn?.texture?.key?.slice(0, 24));
+      ui.details.close(); scene.follow(0.016, 0); step('and let go when the window closes', scene.focus === null && !scene.badge.visible);
+    }
+    { // a building in front of what the camera looks at turns see-through, and fills in again
+      const cam = scene.cameras.main, z = cam.zoom; cam.setZoom(1.2); let found = null;
+      look: for (const L of [...c.lots.values()].filter((v) => v.state === 'built')) { const img = scene.builds.get(L.key)?.img; if (!img) continue; for (const k of [0, 0.3, 0.6]) { cam.centerOn(img.x, img.y - img.displayHeight * k); cam.preRender(); scene.xrayN = 3; scene.xray(1); if (scene.faded?.size) { found = L; break look; } } }
+      const n = scene.faded?.size ?? 0, see = found && [...scene.faded.values()].every((a) => a < 1) && [...scene.faded.keys()].every((img) => img.alpha < 1);
+      scene.view = 'value'; scene.xrayN = 3; scene.xray(1); const back = !scene.faded?.size; scene.view = 'town'; cam.setZoom(z);
+      step('a building in front of the middle of the view turns see-through, and is whole again in a map view', see && back, found && `${n} faded, looking at a ${found.kind}`);
+    }
+    { // the debug readout, from the settings
+      const box = $('opt-debug'), was = box.checked; box.checked = true; box.dispatchEvent(new Event('change')); debug.frame(16.7, 2); debug.paint(1e9, () => scene.stats()); // (a frame's numbers, in case the browser draws none while it is tested in the background)
+      const rows = [...$('debug').querySelectorAll('th')].map((t) => t.textContent);
+      step('the debug readout opens from the settings, with frame rate, frame time and memory', !$('debug').hidden && ['FPS', 'Frame', 'Memory'].every((r) => rows.includes(r)), rows.join(', '));
+      box.checked = was; box.dispatchEvent(new Event('change')); step('the opening spotlight is gone once the game has begun', $('gobo').classList.contains('off'));
     }
     { // the map views come in groups: a group's button opens its own views, with a way back
       const strip = $('views'), names = () => [...strip.querySelectorAll('button')].map((b) => b.getAttribute('aria-label')); const top = names();
@@ -4407,6 +4547,8 @@ async function selfTest(scene) {
 // The night-coloured veil over the game: it lifts when the first picture is ready (so the town fades in whether the
 // game came from the network or from the cache), and dips again for a moment when Play is pressed, to change the
 // splash town for your own map behind it.
+// the pool of light over the splash city: centred on the town as it is on screen, as wide as the screen; gone once you play
+const gobo = (x, y, r) => { const g = $('gobo').style; g.setProperty('--gx', `${Math.round(x)}px`); g.setProperty('--gy', `${Math.round(y)}px`); g.setProperty('--gr', `${Math.round(r * 0.62)}px`); };
 const veil = $('veil'), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let lifted = false;
 const fade = (to, ms) => new Promise((done) => { veil.style.transition = still ? 'none' : `opacity ${ms}ms ease`; veil.style.opacity = to; setTimeout(done, still ? 0 : ms); });
@@ -4433,7 +4575,7 @@ for (const id of ['hud', 'tools', 'corner']) $(id).addEventListener('animationen
 
 async function start(game) {
   lifted = true; // the splash is going: the town behind it need not fade in on its own
-  $('splash').classList.add('hide');
+  $('splash').classList.add('hide'); $('gobo').classList.add('off');
   await fade(1, 550);
   for (const id of ['hud', 'tools', 'corner', 'views', 'alerts']) $(id).hidden = false;
   layout(); game.scene.getScene('town')?.endDemo(); hud.paint();
@@ -4650,7 +4792,6 @@ const K = (x, y) => `${x},${y}`;
 const slope = (t, x, y) => { const c = [level(t, x, y), level(t, x + 1, y), level(t, x + 1, y + 1), level(t, x, y + 1)], m = Math.min(...c), h = c.map((v) => v - m); return { h: SLOPES.find((s) => s.every((v, i) => v === h[i])) || SLOPES[0], base: m }; };
 const hash = (x, y, s) => { let h = (x * 73856093) ^ (y * 19349663) ^ (s * 83492791); h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); return ((h ^ (h >>> 15)) >>> 0) / 4294967296; };
 const WARM = 0xffd08a, LAMP_GAP = 3;
-const SLOTS = { car: 12, folk: 18 }; // how many different cars, and different people, there are
 // A household's car: one of a few for each income (so a villa's is not a tenement's), always the same one for the
 // same household. { id, ride, name }.
 const TIER = { low: 0, medium: 1, high: 2 }, rides = {};
@@ -4658,6 +4799,14 @@ export function carOf(city, hid) {
   const L = city.folk.home(hid); if (!L) return null;
   const tier = TIER[city.kinds[L.kind].wealth] ?? 1, slot = tier * 4 + (hid % 4), id = `car-h${slot}`, ride = (rides[id] ||= makeRide(rng(slot * 7919 + 101), tier));
   return { id, ride, name: CAR_TYPES[ride.type].name };
+}
+
+// A person's look on the street: one of a few for each income, sex and age (so a person always looks the same, and
+// only a handful of walkers are ever drawn). { id, look }.
+const looks = {};
+export function lookOf(city, p) {
+  const tier = TIER[city.kinds[p.L.kind].wealth] ?? 1, v = (p.pid * 7 + (p.pid >> 8)) % 3, id = `folk-${tier}${p.sex}${v}`;
+  return { id, look: (looks[id] ||= makeLook(rng(tier * 131 + v * 17 + (p.sex === 'f' ? 7 : 0) + 5), tier, p.sex)) };
 }
 
 // a street lamp: a slim pole and an arm reaching over the road, drawn at double size (shown at half)
@@ -4674,7 +4823,7 @@ function lampArt(scene) {
 const LAMP_HEAD = [29.5 / 36, 19.5 / 100], LAMP_FOOT = [18 / 36, 94 / 100];
 
 export class Net {
-  constructor(scene) { this.scene = scene; this.objs = []; this.srcs = []; this.movers = []; this.tiles = new Map(); this.looks = {}; this.made = {}; lampArt(scene); }
+  constructor(scene) { this.scene = scene; this.objs = []; this.srcs = []; this.movers = []; this.tiles = new Map(); this.made = {}; lampArt(scene); }
   clear() {
     for (const o of this.objs) o.destroy();
     for (const s of this.srcs) this.scene.night.remove(s);
@@ -4682,7 +4831,7 @@ export class Net {
     this.folk?.out.clear();
     this.objs = []; this.srcs = []; this.movers = []; this.tiles.clear(); this.rr = null; this.made = {};
   }
-  get folk() { return this.scene.city?.folk; } // the town's people: every car on the road is somebody's (see trip())
+  get folk() { return this.scene.city?.folk; } // the town's people: everybody on the street is one of them (see People.moving)
   tex(key, draw) { const sc = this.scene; if (!sc.textures.exists(key)) { const b = draw(); sc.textures.addCanvas(key, b.canvas); this.feet[key] = b.foot; } return key; }
   feet = {};
   glow(x, y, depth, color, sx, sy, a = 1) { // an additive soft spot, shining only at night (see Night)
@@ -4731,11 +4880,11 @@ export class Net {
     this.objs.push(img);
   }
 
-  // Cars drive from the middle of one road tile to the middle of the next, keeping right. At a junction they turn at
-  // random; at the end of a street they swing round and come back. People walk the pavements the same way, and now and
-  // then stop at the kerb, wait for a gap and cross. A car stops for anyone in the road ahead of it, queues behind the
-  // car in front, and only one car at a time is let into a junction.
-  // send one car or walker home
+  // Everybody on the streets is somebody (see People.moving): a car is a household's car carrying one of its people to
+  // work, home or on an errand, and a walker is a person on the way somewhere. Both follow the roads from where the
+  // trip starts to where it ends, then pull in (or step inside) and are gone. Nobody out, nothing on the road: the
+  // streets are busy at the rush hours and quiet at night. Cars keep right, stop for anyone in the road ahead and queue
+  // behind the car in front, and only one car at a time is let into a junction.
   remove(c) {
     c.s.destroy(); for (const o of c.fx) { o.destroy(); const i = this.objs.indexOf(o); if (i >= 0) this.objs.splice(i, 1); }
     if (c.src) this.scene.night.remove(c.src); c.fxs?.forEach((f) => this.scene.night.sources.delete(f));
@@ -4745,69 +4894,46 @@ export class Net {
   }
   // drop every car and walker (the roads stay)
   clearTraffic() { for (const c of [...this.movers]) this.remove(c); this.movers = []; this.junc?.clear(); }
-  // Make the street scene this big: that many cars and walkers, adding some or sending some home and leaving the rest
-  // as they are. Newcomers start out of sight when there is a choice, and leavers go from out of sight first. Only a
-  // few looks (SLOTS) are ever drawn, shared by everyone, so a crowd costs no more pictures than a small group.
-  traffic(cars, folk, seed) {
-    if (!this.roads?.size) return;
-    const r = (this.rr ||= rng(seed * 5 + 1)), ids = [...this.roads].filter((k) => !this.cross.has(k)); if (!ids.length) return;
-    const view = this.scene.cameras.main.worldView, seen = (k) => { const [x, y] = k.split(',').map(Number), p = toScreen(x + 0.5, y + 0.5); return p.x > view.x - 60 && p.x < view.right + 60 && p.y > view.y - 60 && p.y < view.bottom + 60; };
-    const first = this.movers.length === 0;
-    for (const [kind, want] of [['car', cars], ['folk', folk]]) {
-      const mine = this.movers.filter((m) => m.kind === kind);
-      if (mine.length > want) { mine.sort((a, b) => a.s.visible - b.s.visible); for (const m of mine.slice(0, mine.length - want)) this.remove(m); continue; }
-      for (let i = mine.length; i < want; i++) {
-        let at = ids[Math.floor(r() * ids.length)]; for (let n = 0; n < 14 && !first && seen(at); n++) at = ids[Math.floor(r() * ids.length)];
-        this.spawn(kind, at, (this.made[kind] = (this.made[kind] || 0) + 1), r);
+  // Bring the streets up to date with who is out (People.moving, at this hour): some of each kind are put on the road,
+  // as many as show (share) of those out, up to most. Newcomers start where their trip does. Called every second or so.
+  streets(now, { share = 1 / 3, most = { car: 60, folk: 50 } } = {}) {
+    const F = this.folk; if (!this.roads?.size || !F) return;
+    const r = (this.rr ||= rng(this.scene.seedNum * 5 + 1)), out = F.moving(now.hour, now.day), n = this.scene.city.n;
+    for (const [kind, list] of [['car', out.cars], ['folk', out.foot]]) {
+      const mine = this.movers.filter((m) => m.kind === kind && m.park === undefined), want = Math.min(most[kind], Math.round(list.length * share));
+      for (let k = mine.length, tries = 0; k < want && tries < want * 3; tries++) {
+        const t = list[Math.floor(r() * list.length)]; if (F.out.has(t.pid) || !this.roads.has(K(t.from % n, Math.floor(t.from / n)))) continue;
+        this.spawn(kind, F.route(t), r); k++;
       }
     }
+    this.made = { car: out.cars.length, folk: out.foot.length }; // how many are out, of whom some are shown
   }
-  spawn(kind, at, n, r) {
-    const slot = n % SLOTS[kind], [x, y] = at.split(',').map(Number);
-    const m = { kind, id: `${kind}-${slot}`, x, y, d: null, to: null, t: 0, keys: {}, o: [0, 0], goal: [0, 0], fx: [], sp: 0, jam: 0, kt: 0 };
+  spawn(kind, trip, r) {
+    const F = this.folk, n = this.scene.city.n, p = F.person(trip.pid); if (!p) return null;
+    const m = { kind, x: trip.from % n, y: Math.floor(trip.from / n), d: null, to: null, t: 0, keys: {}, o: [0, 0], goal: [0, 0], fx: [], sp: 0, jam: 0, kt: 0, trip, fade: 0 };
     if (kind === 'car') {
-      m.ride = (this.looks[m.id] ||= makeRide(rng(slot * 7919 + 101))); m.spare = { id: m.id, ride: m.ride }; m.v = 0.9 + r() * 0.3; m.side = 0.11; m.scale = 0.28;
+      const car = carOf(this.scene.city, p.hid); m.id = car.id; m.ride = car.ride; m.v = 0.9 + r() * 0.3; m.side = 0.11; m.scale = 0.28;
       m.beam = this.glow(0, 0, 3.2, 0xfff1cf, 0, 0, 0.26).setTexture('beam').setOrigin(0, 0.5);
       m.tail = [this.glow(0, 0, 3.7, 0xff2a3a, 0.07, 0.07, 1), this.glow(0, 0, 3.7, 0xff2a3a, 0.07, 0.07, 1)];
       m.head = [this.glow(0, 0, 3.7, 0xfff6dc, 0.08, 0.08, 1), this.glow(0, 0, 3.7, 0xfff6dc, 0.08, 0.08, 1)]; m.thr = 0.12 + r() * 0.3; // drivers switch on at slightly different moments
       const lamp = (g) => this.scene.night.add({ x: 0, y: 0, r: 0, i: 0, glow: g, on: 1, thr: m.thr });
       m.src = this.scene.night.add({ x: 0, y: 0, r: 70, color: 0xfff1cf, i: 0.6, z: 10, on: 1, cone: 0, thr: m.thr });
       m.fx = [m.beam, ...m.tail, ...m.head]; m.fxs = m.fx.map(lamp);
-    } else { m.look = (this.looks[m.id] ||= makeLook(rng(slot * 104729 + 7))); m.v = 0.3 + r() * 0.12; m.side = (r() < 0.5 ? -1 : 1) * 0.3; m.scale = 0.4; }
+    } else { const lk = lookOf(this.scene.city, p); m.id = lk.id; m.look = lk.look; m.v = 0.3 + r() * 0.12; m.side = (r() < 0.5 ? -1 : 1) * 0.3; m.scale = p.age < 13 ? 0.3 : 0.4; }
     m.s = this.scene.add.image(0, 0, 'glow').setScale(m.scale).setVisible(false);
-    this.movers.push(m); if (kind === 'car') this.send(m, r);
-    this.pick(m, r); m.wait = false; m.o = m.goal.slice(); m.kk = m.k; m.t = m.trip ? 0 : r() * 0.8;
+    this.movers.push(m); F.out.set(trip.pid, { code: trip.code, text: trip.text });
+    this.pick(m, r); m.o = m.goal.slice(); m.kk = m.k;
     m.u = m.x + 0.5 + m.d[0] * m.t + m.o[0]; m.w = m.y + 0.5 + m.d[1] * m.t + m.o[1];
+    return m;
   }
-  // Give a car somebody to carry: a person of the town with a trip to make (see People.trip). It starts where they
-  // start, in their household's own car. With nobody to carry (an empty town, the splash screen) it just drives about.
-  send(m, r) {
-    const F = this.folk, sc = this.scene, now = sc.clock?.() ?? { hour: 12, day: 0 }, n = sc.city?.n;
-    if (m.trip) F?.out.delete(m.trip.pid);
-    if (m.own) { this.junc.delete(m.own); m.own = null; }
-    const trip = F?.trip(r, now.hour, now.day) ?? null, car = trip && carOf(sc.city, sc.city.folk.person(trip.pid)?.hid ?? -1); m.trip = trip; m.park = undefined; m.keys = {};
-    Object.assign(m, car ? { id: car.id, ride: car.ride } : m.spare);
-    if (!trip) return false;
-    F.out.set(trip.pid, trip.text); m.x = trip.from % n; m.y = Math.floor(trip.from / n); m.d = null; m.fade = 0;
-    return true;
-  }
-  pick(c, r) {
-    if (c.trip) { // a car with somewhere to go takes the next tile of its way; once there it pulls up (see update)
-      const n = this.scene.city.n, cur = c.y * n + c.x, j = cur === c.trip.to ? cur : this.folk.next(cur, c.trip.F, c.trip.pid);
-      if (j === cur) { c.park ??= 0; c.d ||= [1, 0]; c.to = [c.x, c.y]; c.t = 0; c.goal = [-c.d[1] * 0.3, c.d[0] * 0.3]; return; } // (or the road was taken away under it)
-      const d = [j % n - c.x, Math.floor(j / n) - c.y]; c.d = d; c.to = [c.x + d[0], c.y + d[1]]; c.t = 0; c.goal = [-d[1] * c.side, d[0] * c.side]; c.k = d[0] === 1 ? 0 : d[1] === 1 ? 2 : d[0] === -1 ? 4 : 6; c.wait = false; return;
-    }
-    const ways = SIDES.filter((a) => this.roads.has(K(c.x + DIR[a][0], c.y + DIR[a][1])));
-    const fwd = ways.filter((a) => !(c.d && DIR[a][0] === -c.d[0] && DIR[a][1] === -c.d[1])), back = !!c.d && !fwd.length, all = back ? ways : fwd;
-    const d = all.length ? DIR[all[Math.floor(r() * all.length)]] : [0, 0];
-    if (back && c.kind === 'folk') c.side = -c.side; // turning round at the end of the street, a walker stays on the same pavement
-    c.d = d; c.to = [c.x + d[0], c.y + d[1]]; c.t = 0;
-    c.goal = [-d[1] * c.side, d[0] * c.side]; // the right-hand lane (cars) or the chosen pavement (people)
-    c.k = d[0] === 1 ? 0 : d[1] === 1 ? 2 : d[0] === -1 ? 4 : 6;
-    c.wait = c.kind === 'folk' && !back && ways.length === 2 && r() < 0.14; // will cross the street here
+  // the next tile of the way; once there it pulls up (see update). (Or the road was taken away under it.)
+  pick(c) {
+    const n = this.scene.city.n, cur = c.y * n + c.x, j = cur === c.trip.to || !this.roads.has(K(c.x, c.y)) ? cur : this.folk.next(cur, c.trip.F, c.trip.pid);
+    if (j === cur) { c.park ??= 0; c.d ||= [1, 0]; c.to = [c.x, c.y]; c.t = 0; c.goal = [-c.d[1] * (c.kind === 'car' ? 0.3 : c.side * 1.4), c.d[0] * (c.kind === 'car' ? 0.3 : c.side * 1.4)]; return; }
+    const d = [j % n - c.x, Math.floor(j / n) - c.y]; c.d = d; c.to = [c.x + d[0], c.y + d[1]]; c.t = 0; c.goal = [-d[1] * c.side, d[0] * c.side]; c.k = d[0] === 1 ? 0 : d[1] === 1 ? 2 : d[0] === -1 ? 4 : 6; c.wait = false;
   }
   update(dt) {
-    const sc = this.scene, view = sc.cameras.main.worldView, all = this.movers, step = Math.min(dt, 0.1);
+    const sc = this.scene, view = sc.cameras.main.worldView, all = this.movers, step = Math.min(dt, 0.1), gone = [];
     for (const c of all) {
       const car = c.kind === 'car', [du, dv] = c.d; let stop = false, line = false, jam = false;
       if (car) {
@@ -4818,24 +4944,16 @@ export class Net {
           else if (c.jam < 6 && ahead > 0.02 && ahead < 0.5 && off < 0.14 && o.d[0] * du + o.d[1] * dv > -0.5) stop = jam = true;
         }
         c.jam = jam || c.jam >= 6 ? c.jam + step : 0; if (c.jam > 7.5) c.jam = 0; // never queue for ever
-        if (c.park !== undefined) { // there: it pulls in to the kerb, stops, and is gone; then it is somebody else's car, somewhere else
-          stop = true; c.park += step;
-          if (c.park > 1.6) { if (this.send(c, this.rr)) { this.pick(c, this.rr); c.o = c.goal.slice(); c.kk = c.k; c.sp = 0; } else { c.park = undefined; this.pick(c, this.rr); } }
-        }
-        if (c.fade !== undefined) { c.fade += step * 2; if (c.fade >= 1) c.fade = undefined; }
         const j = K(c.to[0], c.to[1]);
         if (this.cross.has(j) && c.t >= 0.25 && c.own !== j) { if (!this.junc.has(j)) { this.junc.set(j, c); c.own = j; } else stop = line = true; }
-      } else {
-        if (c.wait) { // at the kerb: cross once no moving car is coming
-          stop = true;
-          if (!all.some((o) => o.kind === 'car' && o.sp > 0.15 && Math.hypot(c.u - o.u, c.w - o.w) < 1.5 && (c.u - o.u) * o.d[0] + (c.w - o.w) * o.d[1] > -0.1)) { c.wait = false; c.side = -c.side; c.goal = [-c.goal[0], -c.goal[1]]; }
-        }
       }
-      const gx = c.goal[0] - c.o[0], gy = c.goal[1] - c.o[1], gap = Math.hypot(gx, gy), across = !car && gap > 0.04; // a walker crossing or rounding a corner
+      if (c.park !== undefined) { stop = true; c.park += step; if (c.park > 1.6) { gone.push(c); continue; } } // there: it pulls in (or they step inside), and is gone
+      if (c.fade !== undefined) { c.fade += step * 2; if (c.fade >= 1) c.fade = undefined; }
+      const gx = c.goal[0] - c.o[0], gy = c.goal[1] - c.o[1], gap = Math.hypot(gx, gy), across = !car && gap > 0.04 && c.park === undefined; // a walker rounding a corner
       if (across) stop = true;
       c.sp += Phaser.Math.Clamp((stop ? 0 : c.v) - c.sp, -(car ? 5 : 9) * step, (car ? 1.6 : 3) * step);
       c.t += step * c.sp; if (line && c.t > 0.45) { c.t = 0.45; c.sp = 0; }
-      while (c.t >= 1) { c.x = c.to[0]; c.y = c.to[1]; c.t -= 1; this.pick(c, this.rr); }
+      while (c.t >= 1) { c.x = c.to[0]; c.y = c.to[1]; c.t -= 1; this.pick(c); }
       if (c.own && !(c.own === K(c.to[0], c.to[1]) || (c.own === K(c.x, c.y) && c.t < 0.5))) { this.junc.delete(c.own); c.own = null; }
       if (gap > 0) { const m = Math.min(1, ((car ? Math.max(0.3, c.sp) * 1.3 : c.v) * step) / gap); c.o[0] += gx * m; c.o[1] += gy * m; }
       c.u = c.x + 0.5 + c.d[0] * c.t + c.o[0]; c.w = c.y + 0.5 + c.d[1] * c.t + c.o[1];
@@ -4848,7 +4966,7 @@ export class Net {
       const still = c.sp < 0.03 && !across, anim = car ? (still ? 'idle' : 'drive') : (still ? 'idle' : 'walk');
       const n = (car ? CAR_ANIMS : FOLK_ANIMS)[anim], fps = (car ? CAR_FPS : FOLK_FPS)[anim];
       const list = (c.keys[anim + c.kk] ||= car ? ensureCar(sc, c.id, c.ride, anim, c.kk) : ensureFolk(sc, c.id, c.look, anim, c.kk)), key = list[Math.floor(sc.sim * fps) % n];
-      c.s.setTexture(key).setOrigin(...folkFeet(key)).setPosition(p.x, p.y).setDepth(3.5 + p.y / 1e5 + 1e-5).setVisible(true).setAlpha(c.park > 0.6 ? Math.max(0, 1.6 - c.park) : c.fade ?? 1);
+      c.s.setTexture(key).setOrigin(...folkFeet(key)).setPosition(p.x, p.y).setDepth(3.5 + p.y / 1e5 + 1e-5).setVisible(true).setAlpha(c.park > 0.6 ? Math.max(0, 1.6 - c.park) : c.fade ?? 1); c.lit = c.s.alpha;
       if (!car) continue;
       { const lit = c.park > 0.6 || c.fade !== undefined ? 0 : 1; c.src.on = lit; c.fxs.forEach((f) => { f.on = lit; }); }
       const a = c.kk * Math.PI / 4, fu = Math.cos(a), fv = Math.sin(a), fx = (fu - fv) * 32, fy = (fu + fv) * 16;
@@ -4860,6 +4978,7 @@ export class Net {
       c.head.forEach((g, i) => { const gx2 = hx + side[0] * (i ? 2.2 : -2.2), gy2 = hy + side[1] * (i ? 2.2 : -2.2) * 0.5; g.setPosition(gx2, gy2).setDepth(c.s.depth + 1e-5); Object.assign(c.fxs[i + 3], { x: gx2, y: gy2 }); });
       c.tail[0].depth = c.tail[1].depth = c.s.depth + 1e-5; // (the beam stays down on the road, under trees, buildings and the car itself)
     }
+    for (const c of gone) this.remove(c);
   }
 }
 //# sourceURL=slop-town/src/net.js
@@ -5099,6 +5218,8 @@ export const STAFF = { school: 18, hospital: 36, police: 10, fire: 10, powerstat
 const NIGHT = new Set(['hospital', 'police', 'fire', 'powerstation', 'oldworks', 'factory', 'plant', 'gas']); // some here work nights
 const WORKS = 0.645; // the share of adults under 65 who go out to work
 const SIZES = { low: [3, 3, 2, 2, 1], medium: [2, 3, 3, 2, 1], high: [1, 3, 3, 3, 2] }; // how likely a household of 1, 2, 3, 4, 5 is
+const HOUSE = { family: [1, 2, 3, 3, 2], villa: [0, 3, 3, 3, 2] }; // townhouses are mostly families; nobody rattles round a villa alone
+const MOST = 255; // the most people one building can hold (a person's number in it is one byte)
 
 const FIRST = {
   f: 'Ada Bea Cora Dalia Edith Freya Greta Hana Ines Jun Kira Lena Mira Nora Ola Priya Quinn Rosa Sana Tess Uma Vera Wren Xena Yara Zofia Amara Bao Chidi Dara Esme Farah Gwen Hoa Imani Jaya Keiko Lucia Mei Nadia Orla Pilar Rhea Sofia Thandi Una Vida Wanda Yuki Zara'.split(' '),
@@ -5134,7 +5255,7 @@ const CIVIC_NAME = { school: 'school', hospital: 'hospital', police: 'police sta
 const article = (s) => (/^[aeiou]/i.test(s) ? 'an ' : 'a ') + s;
 
 export class People {
-  constructor(city) { Object.assign(this, { c: city, staff: new Map(), job: new Map(), cur: 0, plans: new WeakMap(), fields: new Map(), ver: -1, out: new Map(), nearAt: -1, nearBy: new Map(), stats: { cars: 0, walk: 0, stuck: 0, tiles: 0 } }); }
+  constructor(city) { Object.assign(this, { c: city, staff: new Map(), job: new Map(), cur: 0, plans: new WeakMap(), fields: new Map(), ver: -1, out: new Map(), way: new Map(), paths: new Map(), nearAt: -1, nearBy: new Map(), stats: { cars: 0, walk: 0, stuck: 0, tiles: 0 } }); }
   tile(o) { return o.y * this.c.n + o.x; }
   xy(t) { return [t % this.c.n, Math.floor(t / this.c.n)]; }
   home(pid) { const [x, y] = this.xy(pid >> 8), L = this.c.lotAt.get(`${x},${y}`); return L && L.zone === 'r' && L.x === x && L.y === y && L.kind ? L : null; }
@@ -5145,11 +5266,12 @@ export class People {
   // --- who lives in a building: its households, and each person's age and part in life. From the seed and the lot. ---
   plan(L) {
     let p = this.plans.get(L); if (p && p.kind === L.kind) return p;
-    const c = this.c, b = c.kinds[L.kind], P = b.pop, t = this.tile(L), w = SIZES[b.wealth], sum = w.reduce((a, v) => a + v, 0);
-    p = { kind: L.kind, of: new Uint8Array(P), age: new Uint8Array(P), role: new Uint8Array(P), rel: new Uint8Array(P), hh: [], workers: [] };
-    for (let i = 0, h = 0; i < P; h++) {
+    // one household to a dwelling (b.homes: a house has one, a duplex two, flats and towers many), each of its own size
+    const c = this.c, b = c.kinds[L.kind], H = b.homes ?? 1, t = this.tile(L), w = HOUSE[L.kind] ?? SIZES[b.wealth], sum = w.reduce((a, v) => a + v, 0);
+    p = { kind: L.kind, of: new Uint8Array(MOST), age: new Uint8Array(MOST), role: new Uint8Array(MOST), rel: new Uint8Array(MOST), hh: [], workers: [], size: 0 };
+    for (let i = 0, h = 0; h < H && i < MOST; h++) {
       const r = rng(c.seed, t, h, 17); let size = 1, roll = r() * sum; for (const v of w) { if ((roll -= v) < 0) break; size++; }
-      size = Math.min(size, 5, P - i); const elder = r() < 0.12, head = elder ? 66 + Math.floor(r() * 22) : size === 1 ? 20 + Math.floor(r() * 45) : 24 + Math.floor(r() * 36);
+      size = Math.min(size, 5, MOST - i); p.size = i + size; const elder = r() < 0.12, head = elder ? 66 + Math.floor(r() * 22) : size === 1 ? 20 + Math.floor(r() * 45) : 24 + Math.floor(r() * 36);
       p.hh.push({ start: i, size });
       for (let m = 0; m < size; m++, i++) {
         let a = head, rel = 0; // 0 head, 1 partner, 2 child, 3 grown child
@@ -5163,10 +5285,12 @@ export class People {
     }
     this.plans.set(L, p); return p;
   }
+  // how many people a home holds when full: its households added up
+  size(L) { return this.plan(L).size; }
   // how many people live in a home now: households move in whole, in order, as the building fills
   present(L) {
     if (L.zone !== 'r' || L.state !== 'built') return 0;
-    const n = Math.round(this.c.kinds[L.kind].pop * L.occ); let cut = 0;
+    const n = Math.round(this.plan(L).size * L.occ); let cut = 0;
     for (const h of this.plan(L).hh) { if (h.start + h.size / 2 > n) break; cut = h.start + h.size; }
     return cut;
   }
@@ -5180,7 +5304,7 @@ export class People {
   surname(t, start) { return LAST[Math.floor(hash(this.c.seed, t, start, 29) * LAST.length)]; }
   // one person: { pid, hid, L, name, first, last, age, sex, role, rel, here }. here: living in the building now
   person(pid) {
-    const L = this.home(pid), i = pid & 255; if (!L || i >= this.c.kinds[L.kind].pop) return null;
+    const L = this.home(pid), i = pid & 255; if (!L || i >= this.plan(L).size) return null;
     const p = this.plan(L), t = pid >> 8, H = p.hh[p.of[i]], r = rng(this.c.seed, t, i, 23), sex = r() < 0.5 ? 'f' : 'm', first = pick(r, FIRST[sex]), last = this.surname(t, H.start);
     return { pid, hid: t * 256 + H.start, L, first, last, name: `${first} ${last}`, age: p.age[i], sex, role: p.role[i], rel: p.rel[i], here: i < this.present(L) };
   }
@@ -5200,17 +5324,57 @@ export class People {
     const head = this.person(p.hid), kin = p.rel === 1 ? `${p.sex === 'f' ? 'Wife' : 'Husband'} of ${head.first}.` : p.rel === 2 ? `${p.sex === 'f' ? 'Daughter' : 'Son'} of ${head.first}.` : p.rel === 3 ? `Grown ${p.sex === 'f' ? 'daughter' : 'son'} of ${head.first}, still at home.` : '';
     if (p.age < 5) { out.push(`${kin} Born in Slop Town, and not yet old enough for school.`, `${they} ${pick(r, ['is learning to walk', 'has just found out about puddles', 'sleeps through anything', 'cries when the fire engine goes by', 'laughs at the gulls'])}.`); return out; }
     if (p.age < 18) { out.push(`${kin} ${r() < 0.6 ? 'Born in Slop Town.' : `Was small when the family came from ${pick(r, FROM)}.`}`, `${they} ${pick(r, CHILD)}, and is ${pick(r, TRAITS)}.`); if (!this.school(L)) out.push('There is no school in reach, so the days are long.'); return out; }
-    const born = r() < 0.25; out.push(`${kin ? kin + ' ' : ''}${born ? 'Born and raised in Slop Town.' : `Came from ${pick(r, FROM)} ${pick(r, WHY_CAME)}.`}`);
-    const t1 = pick(r, TRAITS), t2 = pick(r, TRAITS); out.push(`${they} is ${t1}${t2 !== t1 ? ` and ${t2}` : ''}, loves ${pick(r, LIKES)} and cannot stand ${pick(r, HATES)}.`);
-    out.push(`${they} ${pick(r, QUIRKS)}. Dreams of ${pick(r, DREAMS)}.`);
+    const T = this.traits(pid); out.push(`${kin ? kin + ' ' : ''}${T.born ? 'Born and raised in Slop Town.' : `Came from ${T.from} ${T.why}.`}`);
+    out.push(`${they} is ${T.t1}${T.t2 !== T.t1 ? ` and ${T.t2}` : ''}, loves ${T.like} and cannot stand ${T.hate}.`);
+    out.push(`${they} ${T.quirk}. Dreams of ${T.dream}.`);
     const f = this.job.has(pid) ? this.firm(this.job.get(pid)) : null, title = this.title(pid);
-    if (f) out.push(`Works as ${article(title)} at ${f.name}.`);
+    if (f) out.push(`Works as ${article(title)} at ${f.name}${f.name.endsWith('.') ? '' : '.'}`);
     else if (p.role === WORKER) out.push(`Out of work for now, and going round the town asking.`);
     else if (p.role === RETIRED) out.push(`Retired after ${20 + Math.floor(r() * 25)} years as ${article(pick(r, Object.values(TITLES).flat()))}.`);
     else out.push(pick(r, ['Keeps the house running.', 'Looks after the family.', 'Is studying by post for a diploma.', 'Paints, and sells one now and then.']));
     const why = L.why || [], mood = why.includes('pollution') ? `Complains that the smoke gets into ${their} washing.` : why.includes('crime') ? 'Has started locking the door twice.' : why.includes('traffic') ? 'Says the street outside is one long queue.' : why.includes('tax') ? 'Mutters about the taxes.' : why.includes('power') ? 'Is tired of sitting in the dark.' : why.includes('water') ? 'Carries water up from the street.' : why.includes('jobs') ? 'Worries there is no work to be had.' : L.fire ? 'The building is on fire.' : '';
     if (mood) out.push(mood);
     return out;
+  }
+
+  // a grown-up's character, always the same for the same person: where from, what they are like, love and cannot stand
+  traits(pid) {
+    const r = rng(this.c.seed, pid, 47), born = r() < 0.25;
+    return { born, from: pick(r, FROM), why: pick(r, WHY_CAME), t1: pick(r, TRAITS), t2: pick(r, TRAITS), like: pick(r, LIKES), hate: pick(r, HATES), quirk: pick(r, QUIRKS), dream: pick(r, DREAMS) };
+  }
+  // How somebody feels about their life here, and why: { score (0 miserable to 1 happy), word, good: [why], bad: [why] }.
+  // Their street (land value, smoke, crime, traffic), the services that reach their home, power and water, work and the
+  // way to it, school for the children, the taxes, and what they themselves love or cannot stand.
+  feelings(pid) {
+    const p = this.person(pid); if (!p) return null;
+    const c = this.c, E = c.E, f = c.f, L = p.L, S = E.services, good = [], bad = [], N = this.near(L), adult = p.age >= 18;
+    let score = 0.6; const up = (v, why) => { score += v; good.push(why); }, down = (v, why) => { score -= v; bad.push(why); };
+    const T = adult ? this.traits(pid) : null, loves = (k) => T && T.like === k, hates = (k) => T && T.hate === k;
+    const value = c.avg(f.value, L), smoke = c.avg(f.pollution, L), crime = c.avg(f.crime, L), jam = c.max(f.jam, L), cov = (k) => c.max(f[k], L) >= S.cover_min;
+    if (value >= 60) up(0.08, 'A good address: the street is well kept and sought after'); else if (value < 20) down(0.06, 'The street is shabby and going downhill');
+    if (smoke > 8) down(Math.min(0.25, smoke / 120) * (hates('factory smoke') || hates('the smell of the works') ? 1.8 : 1), hates('factory smoke') ? 'Smoke from the works, which they cannot stand' : 'Smoke and fumes from the works drift over the house');
+    if (crime > 25) down(Math.min(0.2, crime / 300), 'Does not feel safe on the street after dark'); else if (cov('police')) up(0.03, 'The police keep an eye on the street');
+    if (jam > 25) down(Math.min(0.22, (jam - 25) / 330) * (hates('sitting in traffic') ? 1.8 : 1), `Traffic outside the door, ${jam >= E.traffic.jammed ? 'jammed solid' : jam >= 50 ? 'heavy' : 'busy'} most of the day`);
+    else if (c.roads.size && jam < 5 && loves('a quiet street after dark')) up(0.04, 'Loves how quiet the street is');
+    if (L.dark > 0) down(hates('power cuts') ? 0.2 : 0.12, 'The power keeps cutting out'); if (L.dry > 0) down(hates('a dry tap') ? 0.18 : 0.1, 'The taps run dry');
+    if (N.parks.length) up(loves('the park on a clear day') || loves('the fountain') ? 0.1 : 0.05, loves('the park on a clear day') ? 'A park near by, which they love' : 'A park within a short walk');
+    if (N.shops.length) up(0.03, 'Shops near by'); else if (adult) down(0.04, hates('empty shops') ? 'No shops near, which they hate' : 'Nowhere near to shop');
+    if (cov('health')) up(0.03, 'A hospital in reach'); else if (p.age >= 60 || p.age < 5) down(0.06, 'No hospital in reach');
+    if (cov('fire')) up(0.02, 'A fire station near by');
+    if (p.role === PUPIL) { if (N.school) up(0.08, 'Goes to school'); else down(0.1, 'No school in reach'); }
+    else if (adult && !N.school && this.household(p.hid)?.members.some((q) => this.plan(L).role[q & 255] === PUPIL)) down(0.07, 'No school for the children');
+    const w = this.job.get(pid);
+    if (w !== undefined && this.spot(w)) {
+      up(0.1, `Steady work at ${this.firm(w).name}`); const cm = this.commute(pid);
+      if (cm?.mode === 'foot') up(loves('a long walk home') ? 0.08 : 0.04, 'Walks to work');
+      else if (cm?.mode === 'car') { const lost = cm.mins - cm.clear; if (lost >= 2) down(Math.min(0.2, lost / 60) * (hates('sitting in traffic') || hates('waiting') ? 1.8 : 1), `Loses ${lost * 2} minutes a day in traffic`); else if (cm.mins > 35) down(0.04, `A long drive to work, ${cm.mins} minutes each way`); }
+      else if (cm?.mode === 'none') down(0.1, 'No road goes from home to work');
+    } else if (p.role === WORKER) down(0.22, 'Out of work');
+    const tax = c.tax.r, nt = E.tax.rate.neutral; if (adult && tax > nt + 1) down(Math.min(0.15, (tax - nt) * 0.015) * (hates('the tax office') ? 1.8 : 1), `The taxes (${tax}%) are too high`); else if (adult && tax < nt - 1) up(0.04, `Low taxes (${tax}%)`);
+    if (L.fire) down(0.4, 'The house is on fire');
+    score = Math.max(0, Math.min(1, score));
+    const word = score >= 0.8 ? 'Happy' : score >= 0.62 ? 'Content' : score >= 0.45 ? 'Getting by' : score >= 0.28 ? 'Unhappy' : 'Miserable, and thinking of leaving';
+    return { score, word, good, bad };
   }
 
   // --- who works where ---
@@ -5266,8 +5430,16 @@ export class People {
   }
   // the next road tile on the way down a field. Where two ways are as short, each driver has their own favourite.
   next(cur, F, salt) {
-    const n = this.c.n, x = cur % n, want = F[cur] - 1, c = []; for (const j of [x > 0 ? cur - 1 : -1, x < n - 1 ? cur + 1 : -1, cur - n, cur + n]) if (j >= 0 && j < n * n && F[j] === want) c.push(j);
-    return c.length ? c[((salt * 7 + cur * 13) >>> 0) % c.length] : cur;
+    const n = this.c.n, x = cur % n, want = F[cur] - 1, N = n * n, c = this.nb ||= new Int32Array(4); let k = 0;
+    if (x > 0 && F[cur - 1] === want) c[k++] = cur - 1; if (x < n - 1 && F[cur + 1] === want) c[k++] = cur + 1;
+    if (cur - n >= 0 && F[cur - n] === want) c[k++] = cur - n; if (cur + n < N && F[cur + n] === want) c[k++] = cur + n;
+    return k ? c[((salt * 7 + cur * 13) >>> 0) % k] : cur;
+  }
+  // the road tiles of one driver's way, from a to b: kept until the roads change (a driver always takes the same way)
+  path(pid, a, b, F) {
+    const v = this.c.roadVer, kept = this.paths.get(pid); if (kept && kept.v === v && kept.a === a && kept.b === b) return kept.t;
+    const t = new Int32Array(F[a] + 1); let cur = a, i = 0; t[i++] = cur; while (cur !== b && i < t.length) { cur = this.next(cur, F, pid); t[i++] = cur; }
+    this.paths.set(pid, { v, a, b, t }); return t;
   }
   // Count the cars over every road tile: each worker drives the shortest way from home to work, or walks if it is near.
   traffic() {
@@ -5280,7 +5452,7 @@ export class People {
       for (const pid of list) {
         const a = access(pid >> 8), d = a < 0 ? NO : F[a];
         if (d === NO) { stuck++; continue; } if (d <= T.walk_tiles) { walk++; continue; }
-        cars++; tiles += d; let cur = a; load[cur]++; while (cur !== b) { cur = this.next(cur, F, pid); load[cur]++; }
+        cars++; tiles += d; for (const t of this.path(pid, a, b, F)) load[t]++;
       }
     }
     let worst = 0, jammed = 0;
@@ -5290,10 +5462,23 @@ export class People {
       for (let j = Math.max(0, y - 1); j <= Math.min(n - 1, y + 1); j++) for (let u = Math.max(0, x - 1); u <= Math.min(n - 1, x + 1); u++) if (f.jam[j * n + u] < v) f.jam[j * n + u] = v;
     }
     this.stats = { cars, walk, stuck, tiles, worst, jammed };
+    // each worker's way to work, kept until the next count: how they go, how far and how long, with today's traffic
+    const way = this.way; way.clear(); if (this.paths.size > this.job.size * 1.5 + 100) for (const pid of this.paths.keys()) if (!this.job.has(pid)) this.paths.delete(pid);
+    for (const [place, list] of this.staff) {
+      const o = this.spot(place), b = o ? access(this.tile(o)) : -1, F = b < 0 ? null : this.field(b);
+      for (const pid of list) {
+        const a = access(pid >> 8), d = a < 0 || !F ? NO : F[a];
+        if (d === NO) { way.set(pid, { mode: 'none', tiles: 0, mins: 0, jam: 0, a, b }); continue; }
+        if (d <= T.walk_tiles) { way.set(pid, { mode: 'foot', tiles: d, mins: Math.round(3 + d * T.walk_minutes_per_tile), jam: 0, a, b }); continue; }
+        const P = this.path(pid, a, b, F); let jam = f.traffic[a], slow = 0; for (let i = 1; i < P.length; i++) { const v = f.traffic[P[i]]; if (v > jam) jam = v; slow += 1 + T.slow_at_standstill * (v / 100) ** 2; }
+        way.set(pid, { mode: 'car', tiles: d, mins: Math.round(2 + slow * T.drive_minutes_per_tile), clear: Math.round(2 + d * T.drive_minutes_per_tile), jam, a, b });
+      }
+    }
   }
   // one person's way to work: { mode: 'car' | 'foot' | 'none', tiles, mins, jam (the worst traffic on the way), a, b }
   commute(pid) {
     const w = this.job.get(pid), o = w === undefined ? null : this.spot(w); if (!o) return null;
+    const kept = this.way.get(pid); if (kept && this.ver === this.c.roadVer) return kept; // counted with the traffic (see traffic())
     const c = this.c, T = c.E.traffic, a = this.access(pid >> 8), b = this.access(this.tile(o)), F = b < 0 ? null : this.field(b), d = a < 0 || !F ? NO : F[a];
     if (d === NO) return { mode: 'none', tiles: 0, mins: 0, jam: 0, a, b };
     if (d <= T.walk_tiles) return { mode: 'foot', tiles: d, mins: Math.round(3 + d * T.walk_minutes_per_tile), jam: 0, a, b };
@@ -5322,7 +5507,7 @@ export class People {
   // home, when at home), or null when they are on the way. hour: 0 to 24. day: a number that changes each day.
   status(pid, hour, day) {
     const L = this.home(pid); if (!L) return null;
-    const out = this.out.get(pid); if (out) return { code: 'drive', text: out, at: null };
+    const out = this.out.get(pid); if (out) return { code: out.code, text: out.text, at: null }; // on the street just now (see Net)
     const role = this.plan(L).role[pid & 255], N = this.near(L), roll = (k) => hash(pid, day, k), one = (list, k) => list[Math.floor(roll(k) * list.length)];
     const home = { code: 'home', text: 'At home', at: L }, sleep = (a, b) => (within(hour, a, b) ? { code: 'sleep', text: 'Asleep at home', at: L } : null);
     const shop = (k) => { const s = N.shops.length ? one(N.shops, k) : null; return s && { code: 'shop', text: `Shopping at ${this.firm(this.tile(s)).name}`, at: s }; };
@@ -5358,19 +5543,31 @@ export class People {
     for (const L of this.c.lots.values()) { if (L.zone !== 'r' || L.state !== 'built' || this.near(L).school !== o) continue; const p = this.plan(L), t = this.tile(L) * 256, n = this.present(L); for (let i = 0; i < n; i++) if (p.role[i] === PUPIL) out.push(t + i); }
     return out;
   }
-  // A car to put on the road: somebody who drives to work, on the way there or back if the hour is right, else out on
-  // an errand. { pid, from, to (road tiles), F (the way: see next()), text }. null if nobody in town drives.
-  trip(rand, hour, day) {
-    const places = [...this.staff.keys()]; let spare = null;
-    for (let k = 0; k < 12 && places.length; k++) {
-      const list = this.staff.get(places[Math.floor(rand() * places.length)]), pid = list[Math.floor(rand() * list.length)]; if (this.out.has(pid)) continue;
-      const cm = this.commute(pid); if (!cm || cm.mode !== 'car') continue;
-      const code = this.status(pid, hour, day)?.code, there = { pid, from: cm.a, to: cm.b, F: this.field(cm.b), text: 'Driving to work' }, back = { pid, from: cm.b, to: cm.a, F: this.field(cm.a), text: 'Driving home' };
-      if (code === 'go') return there; if (code === 'back') return back;
-      spare ||= code === 'work' ? { ...back, text: 'Out in the car on an errand' } : { ...there, text: 'Out in the car on an errand' };
+  // Who is out on the streets at this hour: { cars: [trip], foot: [trip] }. Everyone on the way to work or home, by car
+  // or on foot as their way to work goes, and some of those at home walking to the shops or the park and back. A trip:
+  // { pid, from, to (road tiles), F (the way: see next()), code, text }. Cheap enough to ask every second or two.
+  moving(hour, day) {
+    const cars = [], foot = [], c = this.c;
+    for (const [pid, place] of this.job) {
+      const cm = this.way.get(pid); if (!cm || cm.mode === 'none' || cm.a < 0 || cm.b < 0 || !this.spot(place)) continue;
+      const s = this.shift(pid), go = within(hour, s.leave, s.start), back = !go && within(hour, s.end, s.back); if (!go && !back) continue;
+      const by = cm.mode === 'car' ? 'Driving' : 'Walking', t = go ? { pid, from: cm.a, to: cm.b, code: cm.mode === 'car' ? 'drive' : 'walk', text: `${by} to work` } : { pid, from: cm.b, to: cm.a, code: cm.mode === 'car' ? 'drive' : 'walk', text: `${by} home` };
+      (cm.mode === 'car' ? cars : foot).push(t);
     }
-    return spare;
+    // errands on foot: in the day, now and then somebody at home walks to a shop or a park near by
+    if (within(hour, 9, 19)) for (const L of c.lots.values()) {
+      if (L.zone !== 'r' || L.state !== 'built' || hash(L.x, L.y, day, Math.floor(hour * 2)) > 0.35) continue;
+      const N = this.near(L), list = [...N.shops.slice(0, 3), ...N.parks.slice(0, 2)]; if (!list.length) continue;
+      const n = this.present(L), i = Math.floor(hash(L.x, L.y, day, Math.floor(hour), 3) * n), pid = this.tile(L) * 256 + i; if (!n || this.job.has(pid)) continue;
+      const p = this.plan(L); if (p.role[i] === INFANT) continue;
+      const o = list[Math.floor(hash(pid, day, hour | 0) * list.length)], a = this.access(this.tile(L)), b = this.access(this.tile(o)); if (a < 0 || b < 0 || a === b) continue;
+      const shop = !!o.zone, name = shop ? this.firm(this.tile(o)).name : 'the park';
+      foot.push({ pid, from: a, to: b, code: 'walk', text: shop ? `Walking to ${name}` : 'Walking to the park' });
+    }
+    return { cars, foot };
   }
+  // the way for a trip from moving(), filled in when it is used (a field is made once per destination and kept)
+  route(t) { return { ...t, F: this.field(t.to) }; }
 
   // --- keeping it: only who works where ---
   toJSON() { return { cur: this.cur, staff: [...this.staff].map(([p, l]) => [p, [...l]]) }; }
@@ -5967,7 +6164,11 @@ export class City {
   }
   nearRoad(o) { return this.min(this.f.road, o) <= this.E.zoning.road_reach_tiles; }
   spec(kind) { const E = this.E; return E.utilities[kind] ?? E.services[kind] ?? E.decor[kind]; }
-  pop(L) { return L.state === 'built' ? this.kinds[L.kind].pop * L.occ : 0; }
+  // how many a building holds when full: a home's households added up (see People), a workplace's jobs
+  cap(L) { return L.zone === 'r' ? this.folk.size(L) : this.kinds[L.kind].pop; }
+  pop(L) { return L.state === 'built' ? this.cap(L) * L.occ : 0; }
+  // what each of a kind's people pays, against the per-capita rate: its wealth, times anything extra it pays (pays)
+  rate(kind) { const b = this.kinds[kind]; return this.E.wealth[b.wealth] * (b.pays ?? 1); }
   say(type, text, o) { this.events.push({ type, text, week: this.week, x: o ? o.x + o.a / 2 : undefined, y: o ? o.y + o.b / 2 : undefined }); if (this.events.length > 40) this.events.shift(); }
 
   // --- the maps: who has a road, power and water, what each service covers, pollution, crime, land value ---
@@ -6064,7 +6265,7 @@ export class City {
       if (L.state === 'abandoned') standing++; // an empty building counts against the town's mood in full
       if (L.state !== 'built') continue;
       standing++; calm += Math.min(1, L.stress / 0.9);
-      const b = this.kinds[L.kind], p = b.pop * L.occ;
+      const b = this.kinds[L.kind], p = this.cap(L) * L.occ;
       if (L.zone === 'r') { s.residents += p; homes += p; sum.value += this.avg(this.f.value, L) * p; sum.pollution += this.avg(this.f.pollution, L) * p; sum.crime += this.avg(this.f.crime, L) * p; sum.traffic += this.max(this.f.jam, L) * p; for (const [kind, k] of Object.entries(SERVICES)) { const v = Math.min(1, this.max(this.f[k], L)); sum[k] += v * p; sum.cover += v / 4 * p; } }
       else s.jobs[L.zone] += p;
       if (this.max(this.f.power, L) > 0) s.need.power += b.power;
@@ -6175,7 +6376,7 @@ export class City {
     if (this.tax[L.zone] > T.tax_above.rate) add((this.tax[L.zone] - T.tax_above.rate) * T.tax_above.stress_per_point * E.tax.wealth_sensitivity[b.wealth], 'tax');
     if (L.zone === 'r' && this.avg(f.pollution, L) > T.pollution_on_homes_above.level) add(T.pollution_on_homes_above.stress, 'pollution');
     if (this.avg(f.crime, L) > T.crime_above.level) add(T.crime_above.stress, 'crime');
-    if (this.max(f.jam, L) > T.traffic_above.level) add(T.traffic_above.stress, 'traffic');
+    { const j = this.max(f.jam, L) - T.traffic_above.level; if (j > 0) add(j * T.traffic_above.stress_per_point, 'traffic'); } // the busier the road outside, the less anyone wants to stay
     if (L.zone === 'r' && s.unemployment > T.no_jobs.unemployment_above) add(T.no_jobs.stress, 'jobs');
     if (L.zone !== 'r' && s.vacancy > T.no_workers.vacancy_above) add(T.no_workers.stress, 'workers');
     return { st, why };
@@ -6246,7 +6447,7 @@ export class City {
     for (const L of [...this.lots.values()]) {
       if (L.state !== 'built' || L.fire || L.occ < 1 || this.dem[L.zone] < G.upgrade_min_demand || this.rand() >= G.upgrade_per_week * dw || this.lots.get(L.key) !== L) continue;
       if (this.merge(L, 3) || this.merge(L, 2) || L.size !== '2x2') continue;
-      const pick = this.choose(L), worth = (k) => this.kinds[k].pop * this.E.wealth[this.kinds[k].wealth];
+      const pick = this.choose(L), worth = (k) => this.kinds[k].pop * this.rate(k);
       if (pick.kind && pick.kind !== L.kind && worth(pick.kind) > worth(L.kind)) this.begin(L, pick.kind, pick.value);
     }
   }
@@ -6260,8 +6461,8 @@ export class City {
     }
     if (!flatEnough(this.t, x0, y0, side, side)) return false;
     const M = { ...makeLot(this.t, this.seed, x0, y0, side, side, L.zone), state: 'empty' }, pick = this.choose(M);
-    for (const o of old) was += o.state === 'built' ? this.kinds[o.kind].pop * this.E.wealth[this.kinds[o.kind].wealth] : 0;
-    if (!pick.kind || this.kinds[pick.kind].pop * this.E.wealth[this.kinds[pick.kind].wealth] <= was) return false;
+    for (const o of old) was += o.state === 'built' ? this.kinds[o.kind].pop * this.rate(o.kind) : 0;
+    if (!pick.kind || this.kinds[pick.kind].pop * this.rate(pick.kind) <= was) return false;
     for (const o of old) this.lots.delete(o.key);
     M.key = lotKey(M); this.lots.set(M.key, M); this.tiles(M, (_, x, y) => { this.lotAt.set(K(x, y), M); this.caps.delete(K(x, y)); });
     this.begin(M, pick.kind, pick.value); this.sortLots();
@@ -6271,7 +6472,7 @@ export class City {
   // --- money: a share of the year's taxes and upkeep builds up every tick and is banked at the end of each month ---
   money(dw) {
     const { E } = this, W = E.time.weeks_per_year, N = E.networks, income = { r: 0, c: 0, i: 0 }, upkeep = { roads: this.roads.size * N.road.upkeep, power: this.lines.size * N.power.upkeep, water: this.pipes.size * N.pipe.upkeep, services: 0, parks: 0 };
-    for (const L of this.lots.values()) if (L.state === 'built') { const b = this.kinds[L.kind]; income[L.zone] += b.pop * L.occ * E.tax.per_capita[L.zone] * E.wealth[b.wealth] * this.tax[L.zone] / 100; }
+    for (const L of this.lots.values()) if (L.state === 'built') { const b = this.kinds[L.kind]; income[L.zone] += this.cap(L) * L.occ * E.tax.per_capita[L.zone] * this.rate(L.kind) * this.tax[L.zone] / 100; }
     for (const c of this.civics.values()) {
       const u = this.spec(c.kind);
       if (E.utilities[c.kind]) upkeep[u.makes] += u.upkeep; else if (E.decor[c.kind]) upkeep.parks += u.upkeep; else upkeep.services += u.upkeep * this.funding[c.kind];
@@ -6521,6 +6722,21 @@ export function makeSiteArt(scene) {
   }
 }
 
+// The outline of a building as a dotted line: every few pixels along the edge of its picture, a dot. Made once per
+// picture, the first time a building with that look is being built.
+function dotsOf(scene, img) {
+  const key = 'dots:' + img.texture.key; if (scene.textures.exists(key)) return key;
+  const f = img.frame, w = Math.ceil(f.width), h = Math.ceil(f.height), src = document.createElement('canvas'); src.width = w; src.height = h;
+  const sx = src.getContext('2d', { willReadFrequently: true }); sx.drawImage(img.texture.getSourceImage(), 0, 0, w, h, 0, 0, w, h);
+  const a = sx.getImageData(0, 0, w, h).data, solid = (x, y) => x >= 0 && y >= 0 && x < w && y < h && a[(y * w + x) * 4 + 3] > 60;
+  const out = document.createElement('canvas'); out.width = w; out.height = h; const o = out.getContext('2d'); o.fillStyle = '#ffffff';
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!solid(x, y) || (solid(x - 1, y) && solid(x + 1, y) && solid(x, y - 1) && solid(x, y + 1))) continue; // inside, not on the edge
+    if ((x + y * 3) % 9 < 3) o.fillRect(x - 1, y - 1, 3, 3); // a dot, then a gap
+  }
+  scene.textures.addCanvas(key, out); return key;
+}
+
 export class Sites {
   constructor(scene) {
     this.scene = scene; this.sites = new Map(); this.puffs = []; this.spare = [];
@@ -6540,6 +6756,9 @@ export class Sites {
         const t = city.t, p = toScreen(L.x + L.a / 2, L.y + L.b / 2), size = Math.max(L.a, L.b);
         s = { L, img, size, shown: progress(L), x: p.x, y: p.y - L.hi * LH, phase: this.rand(), seen: -1, hammers: [],
           outline: [corner(t, L.x, L.y), corner(t, L.x + L.a, L.y), corner(t, L.x + L.a, L.y + L.b), corner(t, L.x, L.y + L.b)] };
+        // what is still to be built: the rest of the building, faint, inside a dotted outline
+        s.ghost = this.scene.add.image(img.x, img.y, img.texture.key).setOrigin(img.originX, img.originY).setScale(img.scaleX).setDepth(img.depth + 2e-6).setTint(0xbfd0ff).setAlpha(0.26);
+        s.dots = this.scene.add.image(img.x, img.y, dotsOf(this.scene, img)).setOrigin(img.originX, img.originY).setScale(img.scaleX).setDepth(img.depth + 3e-6).setTint(0xffe2a0).setAlpha(0.95).setLighting(false); s.dots.noLight = true;
         for (let i = 0; i < (size > 2 ? 2 : 1); i++) s.hammers.push({ img: this.scene.add.image(0, 0, 'hammer').setOrigin(0.5, 0.94).setScale(0.42).setDepth(5.36).setVisible(false), phase: this.rand(), seen: -1 });
         this.sites.set(L.key, s);
       }
@@ -6550,7 +6769,7 @@ export class Sites {
       this.drop(s); this.sites.delete(key);
     }
   }
-  drop(s) { for (const h of s.hammers) h.img.destroy(); if (s.img.active) s.img.setCrop(); }
+  drop(s) { for (const h of s.hammers) h.img.destroy(); s.ghost?.destroy(); s.dots?.destroy(); if (s.img.active) s.img.setCrop(); }
   clear() { for (const s of this.sites.values()) this.drop(s); this.sites.clear(); for (const p of this.puffs) { p.img.setVisible(false); this.spare.push(p.img); } this.puffs = []; this.ground.clear(); this.bars.clear(); }
 
   // a puff of dust: from (x, y) it rises by `rise` and drifts by `drift`, swelling from s0 to s1 and fading, over `dur` seconds
@@ -6574,8 +6793,9 @@ export class Sites {
     const ground = this.ground.clear(), bars = this.bars.clear();
     for (const s of this.sites.values()) {
       const img = s.img, f = img.frame, goal = progress(s.L); s.shown += (goal - s.shown) * Math.min(1, 3 * Math.max(dt, 0.016));
-      const on = this.near(s.x, s.y, 220); if (!on) { for (const h of s.hammers) h.img.setVisible(false); continue; }
+      const on = this.near(s.x, s.y, 220); if (!on) { for (const h of s.hammers) h.img.setVisible(false); s.ghost.setVisible(false); s.dots.setVisible(false); continue; }
       img.setCrop(0, f.height * (1 - s.shown), f.width, f.height * s.shown);
+      for (const g of [s.ghost, s.dots]) g.setVisible(town).setCrop(0, 0, f.width, f.height * (1 - s.shown) + 1); // the part still to come
       const bottom = img.y + (1 - img.originY) * img.displayHeight, top = bottom - s.shown * img.displayHeight;
       if (!fine) { for (const h of s.hammers) h.img.setVisible(false); continue; }
       // the cleared plot and its dashed fence
@@ -6976,8 +7196,8 @@ export function createUi($, on) {
   // --- inspector ---
   const inspect = () => {
     const el = $('inspect'), at = spot || peek; document.body.classList.toggle('inspecting', !!(spot && city));
-    if (!spot && who !== null && city) { // a car on the road: whose it is, and where they are off to
-      const p = city.folk.person(who), t = on.clock(), s = p && city.folk.status(who, t.hour, t.day); if (p) { el.classList.remove('kept'); el.innerHTML = `<h3>The ${p.last} household's ${on.car(p.hid) ?? 'car'}</h3><div class="sub">${p.name}, ${p.age}${city.folk.title(who) ? ` · ${city.folk.title(who)}` : ''}</div><ul><li>${s?.text ?? ''}</li></ul><p class="tip">Click to meet the household</p>`; el.hidden = false; return; }
+    if (!spot && who !== null && city) { // somebody on the street: a car (whose it is) or a person walking; and where they are off to
+      const p = city.folk.person(who), t = on.clock(), s = p && city.folk.status(who, t.hour, t.day), walking = s?.code === 'walk'; if (p) { el.classList.remove('kept'); el.innerHTML = walking ? `<h3>${p.name}</h3><div class="sub">${p.age}${city.folk.title(who) ? ` · ${city.folk.title(who)}` : ''} · the ${p.last} household</div><ul><li>${s.text}</li></ul><p class="tip">Click to meet them</p>` : `<h3>The ${p.last} household's ${on.car(p.hid) ?? 'car'}</h3><div class="sub">${p.name}, ${p.age}${city.folk.title(who) ? ` · ${city.folk.title(who)}` : ''}</div><ul><li>${s?.text ?? ''}</li></ul><p class="tip">Click to meet the household</p>`; el.hidden = false; return; }
     }
     if (!at || !city) { el.hidden = true; return; }
     el.classList.toggle('kept', !!spot);
@@ -7002,8 +7222,8 @@ export function createUi($, on) {
       } else if (L.state === 'building') { title = NAMES[L.kind]; sub = `Being built · ${Math.max(1, Math.ceil(L.t))} week${L.t > 1 ? 's' : ''} to go`; }
       else if (L.state === 'rubble') { title = 'Rubble'; sub = `${ZONE[L.zone]} lot, ${size}`; say('Will be built over in time, or demolish it to clear the lot'); }
       else {
-        title = (L.state === 'abandoned' ? 'Abandoned ' : '') + NAMES[L.kind]; const n = Math.round(b.pop * L.occ);
-        sub = L.state === 'abandoned' ? `${ZONE[L.zone]} · empty for ${Math.floor(L.t)} week${Math.floor(L.t) === 1 ? '' : 's'}` : `${n} of ${b.pop} ${L.zone === 'r' ? 'residents' : 'jobs'} · pays ${fmt(b.pop * L.occ * E.tax.per_capita[L.zone] * E.wealth[b.wealth] * city.tax[L.zone] / 100)} a year`;
+        title = (L.state === 'abandoned' ? 'Abandoned ' : '') + NAMES[L.kind]; const n = Math.round(city.cap(L) * L.occ), most = city.cap(L);
+        sub = L.state === 'abandoned' ? `${ZONE[L.zone]} · empty for ${Math.floor(L.t)} week${Math.floor(L.t) === 1 ? '' : 's'}` : `${n} of ${most} ${L.zone === 'r' ? 'residents' : 'jobs'} · pays ${fmt(most * L.occ * E.tax.per_capita[L.zone] * city.rate(L.kind) * city.tax[L.zone] / 100)} a year`;
         if (L.why?.length) L.why.forEach((w) => bad(WHY[w])); else if (L.state === 'built') good('Nothing troubling it'); else say('People will move back in when demand picks up');
         if (L.state === 'built' && L.dark > 0 && !L.why.includes('power')) bad('Power is cutting out');
       }
@@ -7018,7 +7238,7 @@ export function createUi($, on) {
   };
   $('inspect').addEventListener('click', (e) => { if (e.target.closest('.x')) { spot = null; details.close(); inspect(); on.spot?.(); } });
   // --- the details window: the people of a home, a business or a service, and each household and person (details.js) ---
-  const details = createDetails($, () => ({ city, ...on.clock() }), { goto: (x, y) => on.goto(x, y), links: (l) => on.links(l), car: (hid) => on.car(hid) });
+  const details = createDetails($, () => ({ city, ...on.clock() }), { goto: (x, y) => on.goto(x, y), links: (l) => on.links(l), car: (hid) => on.car(hid), focus: (pid) => on.focus?.(pid) });
   const detail = () => { // what was clicked on, if people have to do with it
     const a = spot && city ? city.at(spot[0], spot[1]) : null;
     if (a?.civic) details.open(`civic:${a.civic.id}`); else if (a?.lot?.kind && (a.lot.state === 'built' || a.lot.state === 'abandoned')) details.open(`lot:${a.lot.key}`); else details.close();

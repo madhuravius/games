@@ -11,6 +11,7 @@
 </head>
 <body>
   <div id="game" aria-label="Slop Town, a city builder"></div>
+  <div id="gobo" aria-hidden="true"></div>
   <div id="veil" aria-hidden="true"></div>
   <div id="tip" role="tooltip" hidden></div>
 
@@ -79,6 +80,7 @@
     <h2>Settings</h2>
     <label class="row"><span>Music volume</span><input id="opt-vol" type="range" min="0" max="100" step="5"></label>
     <label class="row"><span>Show grid</span><input id="opt-grid" type="checkbox" checked></label>
+    <label class="row"><span>Show debug info</span><input id="opt-debug" type="checkbox"></label>
   </div>
 
   <div id="trends" hidden></div>
@@ -92,6 +94,7 @@
   </section>
   <div id="inspect" class="pane" hidden role="status"></div>
   <section id="details" class="pane" hidden role="dialog" aria-label="Details"></section>
+  <aside id="debug" class="pane" hidden aria-label="Debug info"></aside>
   <div id="toast" class="pane" hidden role="status" aria-live="polite"></div>
   <div id="over" hidden>
     <div class="pane" role="alertdialog" aria-label="The town is bankrupt">
@@ -143,7 +146,7 @@
     <div id="card" class="pane">
       <img class="logo" src="assets/logo.svg" alt="" width="176" height="176">
       <h1>Slop Town</h1>
-      <p>A little patch of land. Roads, power, three kinds of zone.<br>See what grows.</p>
+      <p>A pocket-sized city sim on a little patch of land: connect the roads, bring the power, and let a town take root.</p>
       <button id="play" type="button" disabled>Loading…</button>
       <div id="load" aria-hidden="true"><i></i></div>
     </div>
