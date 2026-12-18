@@ -933,6 +933,7 @@ import { BULLDOZER } from 'slop/icons.js';
 import { SEA, makeSeaArt, drawSea, drawFoam } from 'slop/sea.js';
 import { NETS, netIcon, netProblem, GROUPS, toolIcon, toolName, isCivic } from 'slop/tools.js';
 import { SLOPES, MASKS, shape, slopeCode, drawRoad, drawPipe, pipeFrames, drawPower } from 'slop/infra.js';
+import { paintFace, drawFace } from 'slop/face.js';
 
 const $ = (id) => document.getElementById(id);
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -1425,6 +1426,24 @@ function folk() {
   { const fr = Array.from({ length: CAR_ANIMS.drive }, (_, f) => folkRow(Array.from({ length: 8 }, (_, k) => drawCar(ENGINE, 'drive', f, k)), (k) => `${k}`, true));
     card(g, { id: 'V11', name: 'fire engine', key: 'fire-engine.drive<heading>f0–f3', desc: 'Not traffic: a fire station sends one to a fire. Longer than a car, red with a white band, a ladder on the pump body and a red and blue light bar on the cab, which flashes on the way out and at the fire.', c: fr[0].canvas, frames: fr, scale: 1, bg: 'light' }); }
   { const r = rg(31); const rides = Array.from({ length: 12 }, () => makeRide(r)); card(g, { id: 'V10', name: 'a random traffic jam', key: '(layer)', desc: 'Twelve rides generated from one seed: any value, body type, paint, roof and rims.', c: folkRow(rides.map((q) => drawCar(q, 'drive', 0, 3)), (k) => TIERS[rides[k].tier][0] + ' ' + rides[k].type, false).canvas, scale: 1, bg: 'light' }); }
+
+  // The face profiles: a flat front view for the details window and the round badge over a person on the map.
+  g = section('Faces', 'Every person has a face of their own, generated from their look (skin, hair style and colour, clothes, cap) plus their sex, age and a seed, so the same person always looks the same. Women and children have softer noses and rounder jaws, men some facial hair, children rosy cheeks, and people over 55 wrinkles and grey hair. The details window shows the face at 100 × 100; the map badge is the same face in a round gold frame.');
+  const faceCell = (l, age, seed, label) => { const c = mk(110, 132), x = c.getContext('2d'); x.fillStyle = '#2b3170'; x.beginPath(); x.arc(55, 56, 46, 0, 7); x.fill(); x.save(); x.beginPath(); x.arc(55, 56, 44, 0, 7); x.clip(); x.translate(5, 6); paintFace(x, l, seed, age); x.restore(); x.strokeStyle = '#ffb238'; x.lineWidth = 3; x.beginPath(); x.arc(55, 56, 45, 0, 7); x.stroke(); x.font = '700 12px ui-monospace, monospace'; x.fillStyle = '#3b3f63'; x.textAlign = 'center'; x.fillText(label, 55, 124); return c; };
+  const faceGrid = (cells, cols, w, h) => { const c = mk(cols * w, Math.ceil(cells.length / cols) * h), x = c.getContext('2d'); cells.forEach((cell, k) => { const g2 = faceCell(...cell); x.drawImage(g2, (k % cols) * w, Math.floor(k / cols) * h); }); return c; };
+  const wl = (style, o = {}) => wear(fixed('f', 1, 12), { hair: { style, ...(o.hair || {}) }, ...(o.clothes ? { clothes: { ...fixed('f', 1, 12).clothes, ...o.clothes } } : {}) });
+  const ml = (style, o = {}) => wear(fixed('m', 1, 31), { hair: { style, ...(o.hair || {}) }, ...(o.clothes ? { clothes: { ...fixed('m', 1, 31).clothes, ...o.clothes } } : {}) });
+  const women = ['long', 'bob', 'bun', 'pony', 'curly'].map((h) => [wl(h), 30, 12, `f · ${h}`]);
+  const men = ['short', 'curly', 'bald'].map((h) => [ml(h), 30, 31, `m · ${h}`]);
+  const ages = [[wl('long'), 8, 4, 'girl · 8'], [ml('short'), 8, 5, 'boy · 8'], [wl('bun'), 30, 6, 'woman · 30'], [ml('short'), 30, 7, 'man · 30'], [wl('bob'), 70, 8, 'woman · 70'], [ml('short'), 70, 9, 'man · 70']];
+  const coats = [[fixed('f', 2, 9), 30, 9, 'suit'], [fixed('m', 2, 8), 30, 8, 'suit'], [ml('short', { clothes: { extra: 'cap', tier: 0, style: 'tee' } }), 30, 10, 'cap'], [wear(fixed('f', 1, 12), { clothes: { extra: 'none', style: 'dress' } }), 30, 14, 'dress']];
+  card(g, { id: 'FA1', name: 'face profiles · hairstyles, ages and outfits', key: 'portrait · by look', desc: 'Rows: women\'s hairstyles; men\'s; children and older people; and outfits (suits, cap, dress). The ears sit under the hair, so long, bob and pony styles cover them.', c: faceGrid([...women, ...men, ...ages, ...coats], 6, 110, 132), scale: 1, bg: 'light' });
+  const badges = [...ages, ...coats].map(([l, age, seed], k) => { const key = drawFace(scene, `face-badge-${k}`, l, seed, age); return [key, l, age, seed]; });
+  {
+    const c = mk(6 * 82, 2 * 96), x = c.getContext('2d');
+    badges.forEach(([key], k) => x.drawImage(tex.get(key), (k % 6) * 82 + 5, Math.floor(k / 6) * 96 + 5));
+    card(g, { id: 'FA2', name: 'map badge · round frame', key: 'badge · by person', desc: 'The same faces drawn into 72 × 86 round badges, as they float over a person on the town map. Badge pictures are cached per town, person, sex, age and look.', c, scale: 1, bg: 'dark' });
+  }
 }
 
 // Aircraft: little 3D models in the iso projection, one drawing per heading (and per frame), at 2x.
@@ -2010,6 +2029,8 @@ export function createDebug($) {
 import { clock, INFANT, PUPIL, WORKER, RETIRED, STAFF } from 'slop/people.js';
 import { NAMES } from 'slop/buildings.js';
 import { CIVIC } from 'slop/civic.js';
+import { lookOf } from 'slop/looks.js';
+import { faceSvg } from 'slop/face.js';
 
 const SHOWN = 24; // rows of a long list on show before "show all"
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -2080,7 +2101,7 @@ export function createDetails($, get, on) {
       const way = !cm ? '' : cm.mode === 'car' ? `By car, ${cm.tiles} tiles of road, about ${cm.mins} minutes${cm.mins - cm.clear >= 2 ? ` (${cm.mins - cm.clear} of them in traffic)` : ''}` : cm.mode === 'foot' ? `On foot, about ${cm.mins} minutes` : 'No road joins home and work, so it is a long way round';
       const links = []; if (o) links.push([mid(p.L), mid(o)]); if (s?.at && s.at !== p.L && s.at !== o) links.push([mid(p.L), mid(s.at)]);
       return { title: p.name, sub: `${p.age} · ${esc(what(city, p))} · ${go(`hh:${p.hid}`, `the ${p.last} household`, 'in')}`, links, html: true,
-        body: `<p class="nowdoing"><b>${doing(city, s)}</b></p>${feel(F.feelings(p.pid), p.first)}
+        body: `<div class="portrait">${faceSvg(lookOf(city, p).look, p.pid, p.age)}</div><p class="nowdoing"><b>${doing(city, s)}</b></p>${feel(F.feelings(p.pid), p.first)}
           ${o ? `<dl>${row('Works at', `${go(refOf(o), F.firm(w).name, 'in')} ${at(o)}`)}${row('Hours', `${clock(sh.start)} to ${clock(sh.end)}${sh.night ? ' (nights)' : ''}`)}${row('Leaves home', clock(sh.leave))}${row('Back home', clock(sh.back))}${row('The way there', way)}</dl>` : ''}
           <dl>${row('Home', `${go(refOf(p.L), cap(NAMES[p.L.kind]), 'in')} ${at(p.L)}`)}${h && h.members.length > 1 ? row('Lives with', h.members.filter((q) => q !== p.pid).map((q) => go(`p:${q}`, F.person(q).first, 'in')).join(', ')) : ''}</dl>
           <h3>Their story</h3>${F.story(p.pid).map((line) => `<p class="story">${esc(line)}</p>`).join('')}` };
@@ -2305,6 +2326,220 @@ export function createDetails($, get, on) {
     "abandoned_share_at_20_tax_min": 0.15
   }
 }
+// A person's portrait: a flat, front-facing face in the clean, rounded style of a little explainer-video character.
+// Built from their look (skin, hair style and colour, clothes, cap, tie) plus a seed and age, so the same person always
+// has the same face and different people look different. Written once as a list of shapes and drawn two ways: as an SVG
+// string for the details window and as a picture on a canvas texture for the badge that floats over the person on the
+// map. Front view, 100 x 100 view box.
+import { rng } from 'slop/iso.js';
+
+const INK = '#23263f';
+const MOUTH = '#8a3f4a';
+const shade = '#00000022';
+
+// The face's own features, picked from the look and the seed: head width, eye spacing, nose, jaw, brows, mouth.
+export function faceFeatures(look, seed = 0, age = null) {
+  const r = rng((seed | 0) * 2654435761 + 97);
+  const fem = look.body.sex === 'f', child = age != null && age <= 15, old = age != null && age > 55;
+  const nose = child ? (r() < 0.7 ? 'button' : 'soft') : fem ? (r() < 0.55 ? 'soft' : r() < 0.8 ? 'button' : 'straight') : ['straight', 'hook', 'broad', 'long', 'soft'][Math.floor(r() * 5)];
+  const chin = child ? 'round' : fem ? (r() < 0.6 ? 'round' : 'pointed') : r() < 0.4 ? 'square' : r() < 0.7 ? 'round' : 'pointed';
+  const brow = child ? 'soft' : fem ? (r() < 0.75 ? 'soft' : 'flat') : r() < 0.45 ? 'heavy' : r() < 0.8 ? 'flat' : 'soft';
+  const smile = r();
+  return {
+    child, old, fem, nose, chin, brow, smile,
+    eyeY: child ? 45.5 + r() * 1.5 : 43 + r() * 2,
+    ear: r() < 0.85,
+    sideburn: !fem && !child && r() < 0.45,
+    hairline: r(),
+    fw: 0.95 + r() * 0.1,
+    eyeGap: child ? 11.5 + r() * 1 : 11.8 + r() * 1.6,
+    mouthW: (child ? 3.8 : fem ? 4.4 : 4.2) + r() * 1.8,
+  };
+}
+
+// The parts of a face: [{ tag, attrs }] where attrs are the SVG attributes for that shape.
+export function faceParts(look, seed = 0, age = null) {
+  const { body: B, clothes: C, hair: H } = look, skin = B.skin, fem = B.sex === 'f';
+  const f = faceFeatures(look, seed, age);
+  const hairCol = f.old && H.style !== 'bald' ? '#c8c8d8' : H.color, top = C.top, pale = '#f6f7ff';
+  const parts = [];
+  const add = (tag, attrs) => parts.push({ tag, attrs });
+  const X = (x) => +(50 + (x - 50) * f.fw).toFixed(1);
+  const eyeY = f.eyeY, eyeL = 50 - f.eyeGap, eyeR = 50 + f.eyeGap, mouthY = eyeY + 16.5;
+
+  // neck, shaded under the chin
+  add('rect', { x: 43, y: 64, width: 14, height: 28, rx: 6, fill: skin });
+  add('path', { d: 'M43,70 Q50,78 57,70 L57,76 Q50,82 43,76 Z', fill: shade });
+
+  // shoulders and neckline
+  const scoop = C.style === 'dress' ? 90 : 87;
+  add('path', { d: `M13,100 C15,89 26,82.5 38,80.5 L44,80 Q50,${scoop} 56,80 L62,80.5 C74,82.5 85,89 87,100 Z`, fill: top });
+
+  // collar, shirt, tie
+  if (C.style === 'shirt' || C.style === 'suit' || C.style === 'jacket') {
+    const collar = C.style === 'suit' ? pale : top === pale ? '#d9dcea' : pale;
+    add('path', { d: 'M43,80 L50,90 L57,80 L54,79.5 L50,85 L46,79.5 Z', fill: collar });
+  }
+  if (C.style === 'suit') {
+    add('path', { d: 'M41,80.5 L59,80.5 L50,94 Z', fill: pale });
+    add('path', { d: 'M48.5,84 L51.5,84 L52.5,100 L47.5,100 Z', fill: C.tie });
+    add('path', { d: 'M38,81 L45,82 L48,100 L38,100 Z', fill: '#00000018' });
+    add('path', { d: 'M62,81 L55,82 L52,100 L62,100 Z', fill: '#00000018' });
+  }
+  if (C.style === 'jacket') add('path', { d: 'M50,89 L50,100', fill: 'none', stroke: '#00000030', 'stroke-width': 1.4 });
+
+  // ears, behind the hair and head
+  if (f.ear) for (const ex of [X(29.5), X(70.5)]) {
+    add('ellipse', { cx: ex, cy: 47, rx: 4.2, ry: 6.6, fill: skin });
+    add('ellipse', { cx: ex, cy: 47, rx: 1.6, ry: 3, fill: shade });
+  }
+
+  // hair behind the head, falling past the shoulders
+  const backHair = () => {
+    const s = H.style, c = hairCol, cap = C.extra === 'cap';
+    if (s === 'long') add('path', { d: `M${X(24)},88 C${X(21)},62 ${X(23)},28 ${X(36)},17 C${X(44)},11 56,11 ${X(64)},17 C${X(77)},28 ${X(79)},62 ${X(76)},88 Q67,92 59,86 L41,86 Q33,92 ${X(24)},88 Z`, fill: c });
+    if (s === 'bob') add('path', { d: `M${X(25)},68 C${X(22)},46 ${X(24)},25 ${X(37)},16 C${X(45)},11 55,11 ${X(63)},16 C${X(76)},25 ${X(78)},46 ${X(75)},68 Q66,74 58,69 L42,69 Q34,74 ${X(25)},68 Z`, fill: c });
+    if (s === 'pony') add('path', { d: `M${X(69)},25 C84,26 92,44 89,64 C87,76 80,82 73,80 C80,66 80,47 68,37 Z`, fill: c });
+    if (s === 'bun' && !cap) add('circle', { cx: 52, cy: 8.5, r: 8.5, fill: c });
+  };
+  backHair();
+
+  // head: a soft oval with a jaw that follows the chin shape
+  const rightJaw = { round: `C${X(57)},71 ${X(53)},73 50,73`, pointed: `C${X(56)},72 ${X(52)},75 50,75.5`, square: `C${X(58)},71 ${X(55)},73.5 50,73.5` }[f.chin];
+  const leftJaw = { round: `C${X(47)},73 ${X(43)},71 ${X(39)},67`, pointed: `C${X(48)},75.5 ${X(44)},72 ${X(39)},67`, square: `C${X(45)},73.5 ${X(42)},71 ${X(37)},67.5` }[f.chin];
+  add('path', { d: `M50,15.5 C${X(62)},15.5 ${X(70)},24 ${X(70)},38.5 C${X(70)},50 ${X(68)},60 ${X(60)},67 ${rightJaw} ${leftJaw} C${X(32)},60 ${X(30)},50 ${X(30)},38.5 C${X(30)},24 ${X(38)},15.5 50,15.5 Z`, fill: skin });
+
+  // child's cheeks and older skin lines
+  if (f.child) for (const cx of [X(38), X(62)]) add('circle', { cx, cy: 58, r: 5, fill: '#ff7a7a', 'fill-opacity': .24 });
+  if (f.old) {
+    add('path', { d: `M${X(43)},${eyeY - 11} Q50,${eyeY - 12.2} ${X(57)},${eyeY - 11}`, fill: 'none', stroke: INK, 'stroke-opacity': .28, 'stroke-width': 1.2, 'stroke-linecap': 'round' });
+    add('path', { d: `M${X(45)},${eyeY - 8.8} Q50,${eyeY - 9.6} ${X(55)},${eyeY - 8.8}`, fill: 'none', stroke: INK, 'stroke-opacity': .2, 'stroke-width': 1, 'stroke-linecap': 'round' });
+    for (const [side, ex] of [[-1, eyeL], [1, eyeR]]) {
+      const ox = ex + side * 6;
+      add('path', { d: `M${ox},${eyeY - 2} L${ox + side * 2.4},${eyeY - 3.2} M${ox},${eyeY + 0.5} L${ox + side * 2.8},${eyeY + 0.7} M${ox},${eyeY + 2.6} L${ox + side * 2.2},${eyeY + 4}`, fill: 'none', stroke: INK, 'stroke-opacity': .25, 'stroke-width': 1, 'stroke-linecap': 'round' });
+    }
+    add('path', { d: `M${X(44)},${mouthY - 2} Q${X(42.5)},${mouthY + 2} ${X(45)},${mouthY + 4.5} M${X(56)},${mouthY - 2} Q${X(57.5)},${mouthY + 2} ${X(55)},${mouthY + 4.5}`, fill: 'none', stroke: INK, 'stroke-opacity': .22, 'stroke-width': 1, 'stroke-linecap': 'round' });
+  }
+
+  // brows and eyes
+  const browY = eyeY - 7.4, eyeRX = f.child ? 2.6 : fem ? 2.4 : 2.1, eyeRY = f.child ? 3.4 : 3;
+  for (const ex of [eyeL, eyeR]) {
+    if (f.brow === 'heavy') add('path', { d: `M${ex - 3.7},${browY - 0.2} Q${ex},${browY - 1.9} ${ex + 3.7},${browY - 0.2} L${ex + 3.7},${browY + 1} Q${ex},${browY - 0.4} ${ex - 3.7},${browY + 1} Z`, fill: hairCol });
+    else if (f.brow === 'flat') add('path', { d: `M${ex - 3.5},${browY + 0.5} L${ex + 3.5},${browY + 0.5}`, fill: 'none', stroke: hairCol, 'stroke-width': 1.8, 'stroke-linecap': 'round' });
+    else add('path', { d: `M${ex - 3.4},${browY + 0.8} Q${ex},${browY - 1.4} ${ex + 3.4},${browY + 0.8}`, fill: 'none', stroke: hairCol, 'stroke-width': 1.7, 'stroke-linecap': 'round' });
+    add('ellipse', { cx: ex, cy: eyeY, rx: eyeRX, ry: eyeRY, fill: INK });
+    add('circle', { cx: ex - eyeRX * 0.35, cy: eyeY - eyeRY * 0.4, r: eyeRX * 0.42, fill: '#ffffff', 'fill-opacity': .9 });
+  }
+
+  // nose: a small soft line, shaped a little by the seed and sex
+  const ny = eyeY + 4.2;
+  const noseArc = {
+    soft: `M${X(48.5)},${ny + 1} Q${X(47)},${ny + 5.2} 50,${ny + 6.2} Q${X(52.2)},${ny + 6.2} ${X(52.6)},${ny + 4.4}`,
+    button: `M${X(48)},${ny + 3.2} Q50,${ny + 5.4} ${X(52)},${ny + 3.2}`,
+    straight: `M50,${ny - 0.5} L50,${ny + 5.5} Q50,${ny + 7.5} ${X(52.2)},${ny + 7}`,
+    hook: `M50,${ny - 0.5} Q${X(52.5)},${ny + 2.5} ${X(49)},${ny + 5} Q${X(47.8)},${ny + 7} ${X(51)},${ny + 7.6}`,
+    broad: `M${X(46.5)},${ny + 4.5} Q${X(47.5)},${ny + 8} 50,${ny + 7.2} Q${X(52.5)},${ny + 8} ${X(53.5)},${ny + 4.5}`,
+    long: `M50,${ny - 1.5} L50,${ny + 7.2} Q50,${ny + 9.4} ${X(53)},${ny + 8.6}`,
+  }[f.nose];
+  add('path', { d: noseArc, fill: 'none', stroke: INK, 'stroke-opacity': .32, 'stroke-width': 1.5, 'stroke-linecap': 'round' });
+
+  // facial hair: only some men have it, kept on the jaw so it does not cover the nose
+  if (!fem && !f.child) {
+    const beard = ['none', 'none', 'stubble', 'moustache', 'beard'][Math.floor(rng((seed | 0) * 2654435761 + 131)() * 5)];
+    if (beard === 'stubble') add('path', { d: `M${X(32)},51 C${X(33)},64 ${X(41)},72 50,72 C${X(59)},72 ${X(67)},64 ${X(68)},51 C${X(64)},58 ${X(58)},61 50,61 C${X(42)},61 ${X(36)},58 ${X(32)},51 Z`, fill: hairCol, 'fill-opacity': .22 });
+    if (beard === 'moustache') add('path', { d: `M${X(44)},${mouthY - 3.4} Q50,${mouthY - 5.4} ${X(56)},${mouthY - 3.4} Q50,${mouthY - 2.3} ${X(44)},${mouthY - 3.4} Z`, fill: hairCol });
+    if (beard === 'beard') {
+      add('path', { d: `M${X(31)},50 C${X(32)},62 ${X(38)},70 44,72.5 Q55,80 56,72.5 C${X(62)},70 ${X(68)},62 ${X(69)},50 C${X(66)},55 ${X(60)},57.5 50,57.5 C${X(40)},57.5 ${X(34)},55 ${X(31)},50 Z`, fill: hairCol });
+      add('ellipse', { cx: 50, cy: mouthY - 1.2, rx: 8.5, ry: 4.4, fill: skin });
+    }
+  }
+
+  // mouth: a small smile, a flat line or a frown
+  const mw = f.mouthW, m = f.smile;
+  add('path', { d: m < 0.35 ? `M${50 - mw},${mouthY + 0.8} Q50,${mouthY - 1.8} ${50 + mw},${mouthY + 0.8}` : m > 0.68 ? `M${50 - mw},${mouthY - 0.8} Q50,${mouthY + 2.2} ${50 + mw},${mouthY - 0.8}` : `M${50 - mw},${mouthY} L${50 + mw},${mouthY}`, fill: 'none', stroke: MOUTH, 'stroke-width': 1.9, 'stroke-linecap': 'round' });
+
+  // hair on top of the head and any cap
+  const hairFront = () => {
+    const s = H.style, c = hairCol, cap = C.extra === 'cap';
+    if (cap) {
+      if (s !== 'bald') for (const ex of [X(30.5), X(69.5)]) add('path', { d: `M${ex - 2},42 Q${ex - 3},34 ${ex + 1},31 Q${ex + 3},35 ${ex + 2},42 Z`, fill: c });
+      const cc = C.tier === 0 ? '#ff5d73' : '#3fb6ff', cd = C.tier === 0 ? '#e14563' : '#2f9be0';
+      add('path', { d: `M${X(28)},34 C${X(28)},18 ${X(38)},9 50,9 C${X(62)},9 ${X(72)},18 ${X(72)},34 Z`, fill: cc });
+      add('circle', { cx: 50, cy: 9.6, r: 2.1, fill: cd });
+      add('path', { d: `M${X(26)},33.5 Q50,38 ${X(74)},33.5 Q${X(76)},34.5 ${X(74)},37 Q50,41.5 ${X(26)},37 Q${X(24)},34.5 ${X(26)},33.5 Z`, fill: cd });
+      return;
+    }
+    if (s === 'bald') return;
+    const hl = 27 + f.hairline * 5;
+    const base = `M${X(30)},42 C${X(27.5)},24 ${X(37)},13 50,13 C${X(63)},13 ${X(72.5)},24 ${X(70)},42 C${X(68)},33 ${X(61)},${hl} 50,${hl} C${X(39)},${hl} ${X(32)},33 ${X(30)},42 Z`;
+    if (s === 'curly') {
+      for (const [cx, cy, r] of [[32, 30, 7], [36, 21, 8], [44, 16, 8], [53, 14, 8], [61, 17, 7.5], [67, 24, 7.5], [70, 33, 6.5]]) add('circle', { cx: X(cx), cy, r, fill: c });
+    }
+    add('path', { d: base, fill: c });
+    if (s === 'long') {
+      add('path', { d: `M${X(31)},33 C${X(26)},47 ${X(27)},66 ${X(33)},80 Q${X(35)},66 ${X(35)},44 Z`, fill: c });
+      add('path', { d: `M${X(69)},33 C${X(74)},47 ${X(73)},66 ${X(67)},80 Q${X(65)},66 ${X(65)},44 Z`, fill: c });
+    }
+    if (f.sideburn && (s === 'short' || s === 'curly')) for (const ex of [X(31.5), X(68.5)]) add('path', { d: `M${ex - 1.2},44 L${ex + 1.2},44 L${ex + 0.7},56 L${ex - 1.4},54 Z`, fill: c });
+  };
+  hairFront();
+
+  return parts;
+}
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const attr = (a) => Object.entries(a).map(([k, v]) => ` ${k}="${esc(v)}"`).join('');
+// One 100 x 100 SVG of the face, with no scripts or event handlers.
+export function faceSvg(look, seed = 0, age = null) {
+  const body = faceParts(look, seed, age).map((p) => `<${p.tag}${attr(p.attrs)}/>`).join('');
+  return `<svg class="face" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" role="img" aria-label="Portrait">${body}</svg>`;
+}
+
+// The cache key for a person's map badge: the town, person, sex, age and look, so a face can never belong to someone else.
+export const badgeKey = (town, pid, entry, age) => `badge:${town}:${pid}:${entry.look.body.sex}:${age}:${entry.id}`;
+
+// The shapes of a face drawn onto a 2D canvas, in the 100 x 100 space of faceSvg, with the context already set up.
+export function paintFace(x, look, seed = 0, age = null) {
+  for (const { tag, attrs } of faceParts(look, seed, age)) {
+    const a = (k, d) => (attrs[k] !== undefined && attrs[k] !== 'none' ? attrs[k] : d);
+    x.fillStyle = a('fill', 'transparent'); x.strokeStyle = a('stroke', 'transparent'); x.lineWidth = Number(attrs['stroke-width'] ?? 1);
+    x.lineCap = attrs['stroke-linecap'] ?? 'butt';
+    x.globalAlpha = Number(attrs['fill-opacity'] ?? attrs['stroke-opacity'] ?? 1);
+    if (tag === 'path') {
+      const tok = attrs.d.match(/[a-zA-Z]|-?\d+(?:\.\d+)?/g) ?? [];
+      x.beginPath();
+      let cur = [0, 0], start = [0, 0];
+      for (let i = 0; i < tok.length;) {
+        const cmd = tok[i++], rel = cmd !== cmd.toUpperCase(), c = cmd.toUpperCase();
+        const num = () => (i < tok.length && /^[-\d.]/.test(tok[i]) ? +tok[i++] : NaN);
+        const pt = () => { const px = num(), py = num(); return rel ? [cur[0] + px, cur[1] + py] : [px, py]; };
+        if (c === 'M') { cur = pt(); start = cur; x.moveTo(cur[0], cur[1]); }
+        else if (c === 'L') { cur = pt(); x.lineTo(cur[0], cur[1]); }
+        else if (c === 'Q') { const q = pt(), to = pt(); x.quadraticCurveTo(q[0], q[1], to[0], to[1]); cur = to; }
+        else if (c === 'C') { const q = pt(), r = pt(), to = pt(); x.bezierCurveTo(q[0], q[1], r[0], r[1], to[0], to[1]); cur = to; }
+        else if (c === 'Z') { cur = start; x.closePath(); }
+        else break;
+      }
+      if (a('fill', '')) x.fill(); if (a('stroke', '')) x.stroke();
+    } else if (tag === 'rect') { x.beginPath(); x.roundRect(+attrs.x, +attrs.y, +attrs.width, +attrs.height, +(attrs.rx ?? 0)); if (a('fill', '')) x.fill(); if (a('stroke', '')) x.stroke(); }
+    else if (tag === 'ellipse') { x.beginPath(); x.ellipse(+attrs.cx, +attrs.cy, +attrs.rx, +attrs.ry, 0, 0, 7); if (a('fill', '')) x.fill(); if (a('stroke', '')) x.stroke(); }
+    else if (tag === 'circle') { x.beginPath(); x.arc(+attrs.cx, +attrs.cy, +attrs.r, 0, 7); if (a('fill', '')) x.fill(); if (a('stroke', '')) x.stroke(); }
+    x.globalAlpha = 1;
+  }
+}
+
+// A person's face drawn into a round badge on a canvas texture, for the map. Same face as faceSvg, at 72 x 86.
+export function drawFace(scene, key, look, seed = 0, age = null) {
+  const c = document.createElement('canvas'); c.width = 72; c.height = 86; const x = c.getContext('2d'), R = 32;
+  x.fillStyle = '#151837'; x.beginPath(); x.arc(36, 36, R, 0, 7); x.moveTo(26, 64); x.lineTo(36, 84); x.lineTo(46, 64); x.fill();
+  x.save(); x.beginPath(); x.arc(36, 36, R - 4, 0, 7); x.clip(); x.fillStyle = '#2b3170'; x.fillRect(0, 0, 72, 72);
+  x.translate(-4.5, -3); x.scale(0.86, 0.86);
+  paintFace(x, look, seed, age);
+  x.restore();
+  x.strokeStyle = '#ffcf5a'; x.lineWidth = 4; x.beginPath(); x.arc(36, 36, R - 2, 0, 7); x.stroke();
+  scene.textures.addCanvas(key, c); return key;
+}
+//# sourceURL=slop-town/src/face.js
 // Fires, as they are seen. The town's rules (sim.js) say which buildings are burning and what will become of each;
 // this draws it: flames that take hold and lick up the building, smoke, a glow that lights the street, the walls
 // going dark with soot, and the fire engine. An engine leaves the station that answers, drives the roads to the
@@ -3780,6 +4015,28 @@ export class Life {
   }
 }
 //# sourceURL=slop-town/src/life.js
+// How a person looks on the street, and the car their household drives: pure choices from the town's seed and the
+// people in it, kept apart from the drawing so tests and views can share them without Phaser.
+import { rng } from 'slop/iso.js';
+import { makeRide, makeLook, CAR_TYPES } from 'slop/folk.js';
+
+// A household's car: one of a few for each income (so a villa's is not a tenement's), always the same one for the
+// same household. { id, ride, name }.
+const TIER = { low: 0, medium: 1, high: 2 }, rides = {};
+export function carOf(city, hid) {
+  const L = city.folk.home(hid); if (!L) return null;
+  const tier = TIER[city.kinds[L.kind].wealth] ?? 1, slot = tier * 4 + (hid % 4), id = `car-h${slot}`, ride = (rides[id] ||= makeRide(rng(slot * 7919 + 101), tier));
+  return { id, ride, name: CAR_TYPES[ride.type].name };
+}
+
+// A person's look on the street: one of a few for each income and sex (so a person always looks the same, and only a
+// handful of walkers are ever drawn). { id, look }.
+const looks = {};
+export function lookOf(city, p) {
+  const tier = TIER[city.kinds[p.L.kind].wealth] ?? 1, v = (p.pid * 7 + (p.pid >> 8)) % 3, id = `folk-${tier}${p.sex}${v}`;
+  return { id, look: (looks[id] ||= makeLook(rng(tier * 131 + v * 17 + (p.sex === 'f' ? 7 : 0) + 5), tier, p.sex)) };
+}
+//# sourceURL=slop-town/src/looks.js
 // Lots: zoned tiles grouped into 1x1, 1x2, 2x2 and 3x3 plots, one building each. No drawing here, so the town's rules
 // (sim.js) and the tests can use it without a browser.
 import { level } from 'slop/iso.js';
@@ -3856,8 +4113,9 @@ import { createUi } from 'slop/ui.js';
 import { view as viewOf, tint } from 'slop/overlay.js';
 import { skyTint } from 'slop/sky.js';
 import { Night, makeGlowArt, MAX_LIGHTS } from 'slop/night.js';
-import { Net, carOf, lookOf } from 'slop/net.js';
-import { ensureFolk, folkFeet } from 'slop/folk.js';
+import { Net } from 'slop/net.js';
+import { carOf, lookOf } from 'slop/looks.js';
+import { drawFace, badgeKey } from 'slop/face.js';
 import { NavLights } from 'slop/navlights.js';
 import { Sites, makeSiteArt } from 'slop/site.js';
 import { Pops } from 'slop/pops.js';
@@ -3911,17 +4169,11 @@ function mipTextures(textures) {
   };
 }
 
-// A person's portrait for picking them out on the map: the way they look (see Net: lookOf), standing in a round frame
-// with a point at the bottom. Made once per look.
-function badgeOf(scene, { id, look }) {
-  const key = 'badge:' + id; if (scene.textures.exists(key)) return key;
-  const fk = ensureFolk(scene, id, look, 'idle', 2)[0], src = scene.textures.get(fk), f = src.get(), img = src.getSourceImage();
-  const c = document.createElement('canvas'); c.width = 72; c.height = 86; const x = c.getContext('2d'), R = 32;
-  x.fillStyle = '#151837'; x.beginPath(); x.arc(36, 36, R, 0, 7); x.moveTo(26, 64); x.lineTo(36, 84); x.lineTo(46, 64); x.fill();
-  x.save(); x.beginPath(); x.arc(36, 36, R - 4, 0, 7); x.clip(); x.fillStyle = '#2b3170'; x.fillRect(0, 0, 72, 72);
-  const s = 78 / f.height, w = f.width * s, foot = folkFeet(fk) ?? [0.5, 1]; x.drawImage(img, f.cutX, f.cutY, f.width, f.height, 36 - foot[0] * w, 9, w, f.height * s); x.restore(); // head and shoulders fill the frame
-  x.strokeStyle = '#ffcf5a'; x.lineWidth = 4; x.beginPath(); x.arc(36, 36, R - 2, 0, 7); x.stroke();
-  scene.textures.addCanvas(key, c); return key;
+// A person's portrait for picking them out on the map: their generated face (see face.js), in a round frame with a
+// point at the bottom. Made once per person in a town, keyed so an old face is never reused for someone else.
+function badgeOf(scene, pid, entry, age) {
+  const key = badgeKey(scene.seedText, pid, entry, age); if (scene.textures.exists(key)) return key;
+  return drawFace(scene, key, entry.look, pid, age);
 }
 // A civic building's texture, made once per look. Returns { key, foot }.
 const civicFeet = new Map();
@@ -4365,7 +4617,7 @@ class Town extends Phaser.Scene {
       if (!m && !this.focusTried) { this.focusTried = true; const now = this.clock(), out = F.moving(now.hour, now.day), t = [...out.cars, ...out.foot].find((v) => v.pid === pid); if (t && this.net.roads?.size) m = this.net.spawn(out.cars.includes(t) ? 'car' : 'folk', F.route(t), Math.random); }
       const s = F.status(pid, this.clock().hour, this.clock().day), at = s?.at;
       this.focusOn = m ? m.s : at ? (at.zone ? this.builds.get(at.key)?.img : this.civs.get(at.id)) ?? null : null; this.focusTop = m ? (m.kind === 'car' ? 16 : 24) : null;
-      const look = lookOf(this.city, p), key = badgeOf(this, look);
+      const look = lookOf(this.city, p), key = badgeOf(this, pid, look, p.age);
       if (this.badge.texture.key !== key) this.badge.setTexture(key);
     }
     const img = this.focusOn; if (!img?.active || !img.visible) { this.halo2.setVisible(false); this.badge.setVisible(false); return; }
@@ -4426,7 +4678,7 @@ class Town extends Phaser.Scene {
     }
     for (const [id, img] of this.civs) if (!keep.has(id)) { img.destroy(); this.civs.delete(id); }
   }
-  clearBuilds() { this.lit = null; this.aim = null; this.halo?.setVisible(false); this.halo2?.setVisible(false); this.badge?.setVisible(false); this.focus = null; this.links = []; this.pops?.clear(); this.sites?.clear(); this.fires?.clear(); this.pinGfx?.clear(); for (const b of this.builds.values()) b.img.destroy(); this.builds.clear(); for (const c of this.civs.values()) c.destroy(); this.civs.clear(); for (const m of this.marks.values()) m.destroy(); this.marks.clear(); }
+  clearBuilds() { this.lit = null; this.aim = null; this.halo?.setVisible(false); this.halo2?.setVisible(false); this.badge?.setVisible(false); this.badge?.setTexture('glow'); for (const k of this.textures.getTextureKeys()) if (k.startsWith('badge:')) this.textures.remove(k); this.focus = null; this.links = []; this.pops?.clear(); this.sites?.clear(); this.fires?.clear(); this.pinGfx?.clear(); for (const b of this.builds.values()) b.img.destroy(); this.builds.clear(); for (const c of this.civs.values()) c.destroy(); this.civs.clear(); for (const m of this.marks.values()) m.destroy(); this.marks.clear(); }
   // One building per lot that has one. Its look comes from the map seed and the lot, so it stays the same until the
   // lot's state changes: a site (the building rising from the ground), the building, its abandoned self, or rubble.
   syncLots() {
@@ -4589,7 +4841,7 @@ async function selfTest(scene) {
       const said = win.querySelector('.feel') && win.querySelectorAll('.feel li').length === f.good.length + f.bad.length;
       step('a person says how they feel, and why', said && f.good.length + f.bad.length > 0, `${f.word}: ${[...f.good, ...f.bad].slice(0, 2).join('; ')}`);
       scene.focusT = 0; scene.follow(0.016, 0);
-      step('the person shown is picked out on the map, with their portrait over them', scene.focus === pid && scene.badge.visible && scene.badge.texture.key.startsWith('badge:') && scene.halo2.visible, scene.focusOn?.texture?.key?.slice(0, 24));
+      step('the person shown is picked out on the map, with their face portrait in the window and over them', scene.focus === pid && !!win.querySelector('.portrait svg.face') && scene.badge.visible && scene.badge.texture.key.startsWith('badge:') && scene.halo2.visible, scene.focusOn?.texture?.key?.slice(0, 24));
       ui.details.close(); scene.follow(0.016, 0); step('and let go when the window closes', scene.focus === null && !scene.badge.visible);
     }
     { // nothing is see-through until something is pointed at: then what stands in front of it fades, and fills in again after
@@ -4910,7 +5162,8 @@ import Phaser from 'phaser';
 import { drawRoad, drawPower, SLOPES, DIR, SIDES } from 'slop/infra.js';
 import { toScreen, level, lift, rng } from 'slop/iso.js';
 import { LH } from 'slop/config.js';
-import { makeRide, makeLook, ensureCar, ensureFolk, folkFeet, CAR_ANIMS, CAR_FPS, FOLK_ANIMS, FOLK_FPS, CAR_TYPES } from 'slop/folk.js';
+import { ensureCar, ensureFolk, folkFeet, CAR_ANIMS, CAR_FPS, FOLK_ANIMS, FOLK_FPS } from 'slop/folk.js';
+import { carOf, lookOf } from 'slop/looks.js';
 
 const K = (x, y) => `${x},${y}`;
 const slope = (t, x, y) => { const c = [level(t, x, y), level(t, x + 1, y), level(t, x + 1, y + 1), level(t, x, y + 1)], m = Math.min(...c), h = c.map((v) => v - m); return { h: SLOPES.find((s) => s.every((v, i) => v === h[i])) || SLOPES[0], base: m }; };
@@ -4918,21 +5171,6 @@ const hash = (x, y, s) => { let h = (x * 73856093) ^ (y * 19349663) ^ (s * 83492
 const WARM = 0xffd08a, LAMP_GAP = 3;
 // A household's car: one of a few for each income (so a villa's is not a tenement's), always the same one for the
 // same household. { id, ride, name }.
-const TIER = { low: 0, medium: 1, high: 2 }, rides = {};
-export function carOf(city, hid) {
-  const L = city.folk.home(hid); if (!L) return null;
-  const tier = TIER[city.kinds[L.kind].wealth] ?? 1, slot = tier * 4 + (hid % 4), id = `car-h${slot}`, ride = (rides[id] ||= makeRide(rng(slot * 7919 + 101), tier));
-  return { id, ride, name: CAR_TYPES[ride.type].name };
-}
-
-// A person's look on the street: one of a few for each income, sex and age (so a person always looks the same, and
-// only a handful of walkers are ever drawn). { id, look }.
-const looks = {};
-export function lookOf(city, p) {
-  const tier = TIER[city.kinds[p.L.kind].wealth] ?? 1, v = (p.pid * 7 + (p.pid >> 8)) % 3, id = `folk-${tier}${p.sex}${v}`;
-  return { id, look: (looks[id] ||= makeLook(rng(tier * 131 + v * 17 + (p.sex === 'f' ? 7 : 0) + 5), tier, p.sex)) };
-}
-
 // a street lamp: a slim pole and an arm reaching over the road, drawn at double size (shown at half)
 function lampArt(scene) {
   if (scene.textures.exists('lamp')) return;
