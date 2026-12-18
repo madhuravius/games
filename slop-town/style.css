@@ -210,6 +210,10 @@ body.tight #inspect { left: calc(var(--col) + 28px); max-height: calc(100dvh - v
 #details .rows li > small { grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
 #details .facts, #details .foot { margin: 0 0 4px; color: var(--muted); line-height: 1.45; } #details .foot { margin-top: 8px; font-size: 11.5px; }
 #details .nowdoing { margin: 0 0 6px; padding: 6px 9px; border-radius: 10px; background: rgba(255, 178, 56, .12); }
+#details .intro { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 6px; }
+#details .intro .nowdoing { flex: 1; margin: 0; }
+#details .portrait { flex: none; width: 84px; height: 84px; border-radius: 16px; border: 2px solid rgba(255, 178, 56, .55); background: #2b3170; overflow: hidden; box-shadow: 0 4px 12px rgba(0, 0, 0, .35); }
+#details .portrait svg.face { display: block; width: 100%; height: 100%; }
 #details dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 6px; padding-top: 6px; border-top: var(--edge); }
 #details dt { color: var(--muted); } #details dd { margin: 0; }
 #details .story { margin: 0 0 6px; line-height: 1.5; }
