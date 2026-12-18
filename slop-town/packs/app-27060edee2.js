@@ -2227,10 +2227,10 @@ export function createDetails($, get, on) {
   },
   "services": {
     "$note": "Each covers a disc of radius tiles: full strength at its door, half at the rim. It works only with a road in reach and power. A lot is covered when cover is at least cover_min. funding (50-120%) scales upkeep and strength: strength = funding ^ strength_exponent. A school or hospital with more residents than capacity covers proportionally less well.",
-    "school": {"size": [2, 2], "build": 1500, "upkeep": 300, "radius": 14, "land_value": 8, "capacity_residents": 1200, "effect": "unlocks villas, glass offices, clean-tech; +services demand"},
-    "police": {"size": [1, 1], "build": 1000, "upkeep": 220, "radius": 10, "land_value": 6, "crime_cut": 0.7, "effect": "cuts crime; unlocks skyscrapers"},
-    "fire": {"size": [2, 1], "build": 1000, "upkeep": 200, "radius": 10, "contain_radius": 17, "land_value": 4, "effect": "puts fires out; unlocks heavy plants", "$contain_radius": "The second, wider ring: an engine gets there too late to save the building, but in time to stop the fire going further (see fire)."},
-    "hospital": {"size": [2, 2], "build": 2500, "upkeep": 450, "radius": 16, "land_value": 6, "capacity_residents": 2000, "effect": "unlocks apartment towers"},
+    "school": {"size": [2, 2], "build": 1500, "upkeep": 300, "radius": 21, "land_value": 8, "capacity_residents": 1200, "effect": "unlocks villas, glass offices, clean-tech; +services demand"},
+    "police": {"size": [1, 1], "build": 1000, "upkeep": 220, "radius": 15, "land_value": 6, "crime_cut": 0.7, "effect": "cuts crime; unlocks skyscrapers"},
+    "fire": {"size": [2, 1], "build": 1000, "upkeep": 200, "radius": 15, "contain_radius": 25, "land_value": 4, "effect": "puts fires out; unlocks heavy plants", "$contain_radius": "The second, wider ring: an engine gets there too late to save the building, but in time to stop the fire going further (see fire)."},
+    "hospital": {"size": [2, 2], "build": 2500, "upkeep": 450, "radius": 24, "land_value": 6, "capacity_residents": 2000, "effect": "unlocks apartment towers"},
     "cover_min": 0.25,
     "funding": {"min": 0.5, "max": 1.2, "default": 1.0, "strength_exponent": 0.7}
   },
