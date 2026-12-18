@@ -309,6 +309,30 @@ export function facet(a, b, c) { // brightness of a triangle given as [u, v, lev
   const m = Math.hypot(nx, ny, nz); return Math.max(0.8, Math.min(1.14, 1 + ((nx * SUN[0] + ny * SUN[1] + nz * SUN[2]) / m - SUN[2]) * 0.8));
 }
 const rgb = ([r, g, b], f) => `rgb(${Math.min(255, r * f) | 0},${Math.min(255, g * f) | 0},${Math.min(255, b * f) | 0})`;
+const rgba = ([r, g, b], f, a) => `rgba(${Math.min(255, r * f) | 0},${Math.min(255, g * f) | 0},${Math.min(255, b * f) | 0},${a})`;
+
+// Where two kinds of ground meet they run into one another instead of stopping at the tile's edge: grass into dirt and
+// dirt into grass, and the beach's sand up into whatever land is behind it. Each tile takes a wash of its neighbour's
+// colour, strongest at the edge (or corner) they share and gone BLEND of a tile in; the two washes meet half and half
+// on the edge itself, so the join is a soft band a tile wide. The blades sprinkled on top change over the same way.
+const BLEND = 0.62, SAND = [241, 220, 164];
+const MIX = { g: 0.5, d: 0.5, w: 0.78 }; // how much of the neighbour shows at the shared edge (sand comes up strongest)
+const groundOf = (terrain, x, y) => { const n = terrain.length, k = terrain[Math.max(0, Math.min(n - 1, y))][Math.max(0, Math.min(n - 1, x))]; return k[0]; }; // 'g', 'd' or 'w'; past the edge, the nearest tile
+// What runs into tile (x, y) from its neighbours: [{ kind, edge: [u or v, at] } or { kind, corner: [u, v] }], empty for most tiles
+export function seams(terrain, x, y) {
+  const me = groundOf(terrain, x, y), out = [], at = (i, j) => { const k = groundOf(terrain, x + i, y + j); return k === me ? null : k; };
+  const W = at(-1, 0), E = at(1, 0), N = at(0, -1), S = at(0, 1);
+  if (W) out.push({ kind: W, edge: ['u', x, 1] }); if (E) out.push({ kind: E, edge: ['u', x + 1, -1] });
+  if (N) out.push({ kind: N, edge: ['v', y, 1] }); if (S) out.push({ kind: S, edge: ['v', y + 1, -1] });
+  for (const [i, j, a, b] of [[-1, -1, W, N], [1, -1, E, N], [1, 1, E, S], [-1, 1, W, S]]) { const k = at(i, j); if (k && a !== k && b !== k) out.push({ kind: k, corner: [x + (i > 0 ? 1 : 0), y + (j > 0 ? 1 : 0)] }); } // touching only at a corner
+  return out;
+}
+// how much of each neighbour shows at (u, v), 0 to 1: the strongest of what reaches that far
+export function seamAt(list, u, v) {
+  let best = 0, kind = null;
+  for (const s of list) { const d = s.edge ? Math.abs((s.edge[0] === 'u' ? u : v) - s.edge[1]) : Math.hypot(u - s.corner[0], v - s.corner[1]), w = MIX[s.kind] * Math.max(0, 1 - d / BLEND); if (w > best) { best = w; kind = s.kind; } }
+  return { w: best, kind };
+}
 
 // Water everywhere, then the beach (foam, sand, shallows) stroked along the coast outline, then the land. Tiles next to
 // water are always flat; those are clipped to the rounded coastline. Raised tiles come after, back to front, and the
@@ -321,16 +345,40 @@ function paintTerrain(ctx, terrain, path, ox, oy, cw, ch) {
   const P = (u, v, l) => { const s = toScreen(u, v); return [s.x, s.y - l * LH]; };
   const fill = (pts, col) => { ctx.fillStyle = ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(...pts[0]); for (const p of pts.slice(1)) ctx.lineTo(...p); ctx.closePath(); ctx.fill(); ctx.lineWidth = 0.8; ctx.stroke(); };
   const flat = (x, y) => !level(terrain, x, y) && !level(terrain, x + 1, y) && !level(terrain, x + 1, y + 1) && !level(terrain, x, y + 1);
+  // The neighbours' colours washed over a tile (see seams). Each piece of the tile (the whole of it, or its two
+  // triangles where it is folded) is drawn in tile coordinates, so a wash is a plain gradient away from an edge or
+  // out from a corner, whatever the slope; it is shaded like the ground under it.
+  const wash = (c, pieces, join) => {
+    for (const t of pieces) {
+      const [[u0, v0, l0], [u1, v1, l1], [u2, v2, l2]] = t, [X0, Y0] = P(u0, v0, l0), [X1, Y1] = P(u1, v1, l1), [X2, Y2] = P(u2, v2, l2);
+      const det = (u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0), a = ((X1 - X0) * (v2 - v0) - (X2 - X0) * (v1 - v0)) / det, cc = ((X2 - X0) * (u1 - u0) - (X1 - X0) * (u2 - u0)) / det;
+      const b = ((Y1 - Y0) * (v2 - v0) - (Y2 - Y0) * (v1 - v0)) / det, d = ((Y2 - Y0) * (u1 - u0) - (Y1 - Y0) * (u2 - u0)) / det, f = facet(t[0], t[1], t[2]);
+      ctx.save(); ctx.beginPath(); t.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](...P(...q))); ctx.closePath(); ctx.clip();
+      ctx.transform(a, b, cc, d, X0 - a * u0 - cc * v0, Y0 - b * u0 - d * v0); // from here on: tile coordinates
+      for (const s of join) {
+        const col = s.kind === 'w' ? SAND : s.kind === 'd' ? LAND.d : LAND.g1, top = MIX[s.kind]; let g;
+        if (s.edge) { const [ax, at, dir] = s.edge, to = at + dir * BLEND; g = ax === 'u' ? ctx.createLinearGradient(at, 0, to, 0) : ctx.createLinearGradient(0, at, 0, to); }
+        else g = ctx.createRadialGradient(s.corner[0], s.corner[1], 0, s.corner[0], s.corner[1], BLEND);
+        g.addColorStop(0, rgba(col, f, top)); g.addColorStop(0.45, rgba(col, f, top * 0.42)); g.addColorStop(1, rgba(col, f, 0));
+        ctx.fillStyle = g; ctx.fillRect(c[0][0] - 0.05, c[0][1] - 0.05, 1.1, 1.1);
+      }
+      ctx.restore();
+    }
+  };
   const land = (x, y) => {
     const s = toScreen(x, y);
     if (s.x - TW / 2 > ox + cw || s.x + TW / 2 < ox || s.y - MAXL * LH > oy + ch || s.y + TH < oy) return;
     const k = terrain[y][x], base = LAND[k], c = [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]].map(([u, v]) => [u, v, level(terrain, u, v)]);
     const tris = c[3][2] === c[1][2] ? [[c[3], c[0], c[1]], [c[3], c[1], c[2]]] : [[c[0], c[1], c[2]], [c[0], c[2], c[3]]]; // fold along the level diagonal
     for (const t of tris) fill(t.map((q) => P(...q)), rgb(base, facet(...t)));
+    const join = seams(terrain, x, y);
+    if (join.length) wash(c, c[0][2] + c[2][2] === c[1][2] + c[3][2] ? [c] : tris, join); // (a tile that lies in one plane is washed in one piece)
     const r = rng(x * 7919 + y * 104729 + 17), cols = SPECK[k[0]]; ctx.lineWidth = 1.4;
     for (let i = 0; i < 10; i++) {
       const u = 0.1 + r() * 0.8, v = 0.1 + r() * 0.8, l = ((c[0][2] * (1 - u) + c[1][2] * u) * (1 - v) + (c[3][2] * (1 - u) + c[2][2] * u) * v);
-      const [px, py] = P(x + u, y + v, l); ctx.strokeStyle = cols[Math.floor(r() * cols.length)];
+      const [px, py] = P(x + u, y + v, l), near = join.length ? seamAt(join, x + u, y + v) : null, other = near && r() < near.w * 1.5 ? near.kind : null; // near a join, some of the neighbour's blades
+      if (other === 'w') continue; // sand grows nothing
+      ctx.strokeStyle = (other ? SPECK[other] : cols)[Math.floor(r() * cols.length)];
       ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + (r() - 0.5) * 2, py - 2.5); ctx.stroke();
     }
   };
@@ -1532,7 +1580,7 @@ addEventListener('hashchange', () => { const el = location.hash && document.quer
     const paint = (i) => {
       if (tool === 'demolish') { for (const k in placed) placed[k].delete(i); render(); return; }
       if (!placed[tool]) return;
-      const m = netProblem(tool, isW, inb, i % W, (i / W) | 0), el = map.children[i];
+      const m = netProblem(tool, isW, inb, i % W, (i / W) | 0, placed.road.has(i)), el = map.children[i];
       if (m) { hint.textContent = m + '.'; el.classList.remove('bad'); void el.offsetWidth; el.classList.add('bad'); return; }
       const s = placed[tool];
       s.has(i) ? s.delete(i) : s.add(i);
@@ -1962,8 +2010,6 @@ export function createDebug($) {
 import { clock, INFANT, PUPIL, WORKER, RETIRED, STAFF } from 'slop/people.js';
 import { NAMES } from 'slop/buildings.js';
 import { CIVIC } from 'slop/civic.js';
-import { lookOf } from 'slop/looks.js';
-import { faceSvg } from 'slop/face.js';
 
 const SHOWN = 24; // rows of a long list on show before "show all"
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -2034,7 +2080,7 @@ export function createDetails($, get, on) {
       const way = !cm ? '' : cm.mode === 'car' ? `By car, ${cm.tiles} tiles of road, about ${cm.mins} minutes${cm.mins - cm.clear >= 2 ? ` (${cm.mins - cm.clear} of them in traffic)` : ''}` : cm.mode === 'foot' ? `On foot, about ${cm.mins} minutes` : 'No road joins home and work, so it is a long way round';
       const links = []; if (o) links.push([mid(p.L), mid(o)]); if (s?.at && s.at !== p.L && s.at !== o) links.push([mid(p.L), mid(s.at)]);
       return { title: p.name, sub: `${p.age} · ${esc(what(city, p))} · ${go(`hh:${p.hid}`, `the ${p.last} household`, 'in')}`, links, html: true,
-        body: `<div class="intro"><div class="portrait">${faceSvg(lookOf(city, p).look, p.pid)}</div><p class="nowdoing"><b>${doing(city, s)}</b></p></div>${feel(F.feelings(p.pid), p.first)}
+        body: `<p class="nowdoing"><b>${doing(city, s)}</b></p>${feel(F.feelings(p.pid), p.first)}
           ${o ? `<dl>${row('Works at', `${go(refOf(o), F.firm(w).name, 'in')} ${at(o)}`)}${row('Hours', `${clock(sh.start)} to ${clock(sh.end)}${sh.night ? ' (nights)' : ''}`)}${row('Leaves home', clock(sh.leave))}${row('Back home', clock(sh.back))}${row('The way there', way)}</dl>` : ''}
           <dl>${row('Home', `${go(refOf(p.L), cap(NAMES[p.L.kind]), 'in')} ${at(p.L)}`)}${h && h.members.length > 1 ? row('Lives with', h.members.filter((q) => q !== p.pid).map((q) => go(`p:${q}`, F.person(q).first, 'in')).join(', ')) : ''}</dl>
           <h3>Their story</h3>${F.story(p.pid).map((line) => `<p class="story">${esc(line)}</p>`).join('')}` };
@@ -2075,6 +2121,21 @@ export function createDetails($, get, on) {
     "$note": "The town moves on ticks_per_week times a week; every weekly chance below is shared out over those ticks. Money is banked once a month (weeks_per_month, so ten a year): taxes in and upkeep out through the month, settled when it ends."
   },
   "trends": {"keep_months": 360, "$note": "Each month the town's numbers are written down for the graphs (see sample() in the sim): the latest keep_months months are kept, thirty-six years."},
+  "onboarding": {
+    "$note": "A new town is let off lightly. No fire starts until the town has built its first fire station (after that fires go on, even if the station is demolished). For the first calm_weeks no building is abandoned by bad luck alone (decay.base_per_week): only real troubles empty it. What residents come to expect (see demands) begins only as the town grows, and the advisor names each first step in turn: a road, zones, power, work, water.",
+    "fires_wait_for_first_station": true,
+    "calm_weeks": 40
+  },
+  "demands": {
+    "$note": "What residents expect once the town is big enough. From from_residents on, a home with none of that service in reach (cover below services.cover_min) is under stress, so it may be abandoned, and the share of residents going without takes demand_per_share off residential demand. Both grow from nothing at from_residents to full force at from_residents * full_at. The advisor speaks up at from_residents * warn_at, when more than warn_share of residents are out of reach, before it starts to hurt.",
+    "full_at": 2,
+    "warn_at": 0.6,
+    "warn_share": 0.08,
+    "school": {"from_residents": 400, "stress": 0.12, "demand_per_share": -0.14},
+    "fire": {"from_residents": 700, "stress": 0.08, "demand_per_share": -0.08},
+    "police": {"from_residents": 1000, "stress": 0.08, "demand_per_share": -0.08},
+    "hospital": {"from_residents": 1800, "stress": 0.12, "demand_per_share": -0.12}
+  },
   "start": {
     "coins": {"easy": 30000, "normal": 15000, "hard": 8000},
     "debt": {"build_below": 0, "interest_per_year": 0.1, "bankrupt_after_weeks_below": 20, "bankrupt_at": -10000, "$note": "Below 0 nothing can be built or zoned, upkeep goes on and interest is charged. Below bankrupt_at for that many weeks in a row, the town is lost."}
@@ -2147,15 +2208,15 @@ export function createDetails($, get, on) {
     "$note": "One rate per zone, set by the player. Revenue a year = sum over buildings of people * per_capita[zone] * wealth * rate / 100 * how full it is. A rate away from neutral moves that zone's demand; above the decay threshold it also stresses every building of the zone, the rich most.",
     "rate": {"min": 0, "max": 20, "default": 9, "step": 1, "neutral": 9},
     "per_capita": {"r": 50, "c": 60, "i": 50},
-    "demand_per_point": -0.02,
+    "demand_per_point": -0.03,
     "zone_sensitivity": {"r": 1.0, "c": 1.2, "i": 0.9},
     "wealth_sensitivity": {"low": 0.7, "medium": 1.0, "high": 1.4}
   },
   "networks": {
     "$note": "Paid per tile when built; upkeep per tile per year. Removing a piece costs remove and refunds nothing.",
-    "road": {"build": 10, "slope_extra_per_level": 5, "upkeep": 1.0, "remove": 2, "where": "ground only, no bridges"},
-    "power": {"build": 4, "over_water": 20, "upkeep": 0.25, "remove": 1, "max_water_tiles": 2, "reach_tiles": 3, "refund_when_built_over": 1, "where": "ground, and water at most max_water_tiles wide; may cross a road but not run along one, may be laid over zoned land or zoned over, and costs nothing across a standing building (which carries the power itself); a line under a lot that is being built on is taken away and its cost refunded", "$reach": "power runs along lines tile to tile, hops up to reach_tiles between zoned land and civic buildings, and serves everything within reach_tiles of a live tile"},
-    "pipe": {"build": 6, "slope_extra_per_level": 2, "upkeep": 0.3, "remove": 1, "reach_tiles": 3, "where": "ground only (underground, so under roads and buildings too)", "$reach": "a pipe joined to a working pump or tower waters everything within reach_tiles"}
+    "road": {"build": 10, "slope_extra_per_level": 5, "upkeep": 1.0, "remove": 2, "bridge": {"build": 60, "upkeep": 4, "$note": "a road tile over water is a bridge: this much to build and to keep instead of the road's own price. A pipe or a power line may follow a bridge across, at its usual price."}, "where": "ground, or over water as a bridge, which costs more to build and to keep"},
+    "power": {"build": 4, "over_water": 20, "upkeep": 0.25, "remove": 1, "max_water_tiles": 2, "reach_tiles": 3, "refund_when_built_over": 1, "where": "ground, water at most max_water_tiles wide, and any water along a bridge; never in the way of anything else: it may share a tile with a road, be laid over zoned land or zoned over, and costs nothing across a standing building (which carries the power itself); a line under anything that is built (a lot's building, or a plant, service or park) is taken away and its cost refunded", "$reach": "power runs along lines tile to tile, hops up to reach_tiles between zoned land and civic buildings, and serves everything within reach_tiles of a live tile"},
+    "pipe": {"build": 6, "slope_extra_per_level": 2, "upkeep": 0.3, "remove": 1, "reach_tiles": 3, "where": "ground (underground, so under roads and buildings too), and along a bridge", "$reach": "a pipe joined to a working pump or tower waters everything within reach_tiles"}
   },
   "utilities": {
     "$note": "Each plant makes units; buildings use them (see buildings). All plants feed one pool. If the town wants more than they make, the shortfall is shared out: each building has the chance supply / demand of being served that week.",
@@ -2205,7 +2266,7 @@ export function createDetails($, get, on) {
     "$slow_at_standstill": "a tile at a standstill takes this many times longer to cross, on top of the usual"
   },
   "fire": {
-    "$note": "Chance a week that a building catches fire. What happens next depends on the fire service. Inside a station's radius the fire is put out after put_out_weeks and the building is saved, with saved_occupancy of its people left. Inside its wider contain_radius the building burns down after burn_weeks but the fire goes no further. Beyond both it burns down, and each week it burns it may jump to each building on a lot touching its own (never across a road). The chance of being saved, or contained, is the cover there divided by full_at_cover (at most 1), so a station on full funding always manages it and an underfunded one sometimes fails toward the edge of its ring.",
+    "$note": "Chance a week that a building catches fire, once the town has had a fire station (see onboarding). What happens next depends on the fire service. Inside a station's radius the fire is put out after put_out_weeks and the building is saved, with saved_occupancy of its people left. Inside its wider contain_radius the building burns down after burn_weeks but the fire goes no further. Beyond both it burns down, and each week it burns it may jump to each building on a lot touching its own (never across a road). The chance of being saved, or contained, is the cover there divided by full_at_cover (at most 1), so a station on full funding always manages it and an underfunded one sometimes fails toward the edge of its ring.",
     "per_week": 0.0004,
     "industry_factor": 3,
     "put_out_weeks": 0.5,
@@ -2244,139 +2305,6 @@ export function createDetails($, get, on) {
     "abandoned_share_at_20_tax_min": 0.15
   }
 }
-// A person's face in profile, drawn from their look and a seed (their pid): the same look and seed always give the
-// same face, in SVG for the details window and on Canvas 2D for the map's portrait badge. Pure: no DOM or Phaser,
-// so tests can read the parts and the markup.
-const TAU = Math.PI * 2;
-const n = (v) => Math.round((Number.isFinite(v) ? v : 0) * 100) / 100;
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
-const safe = (v, fallback) => (typeof v === 'string' && /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i.test(v) ? v : fallback);
-const hex = (h) => {
-  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(h); if (!m) return null;
-  const s = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1];
-  return [0, 2, 4].map((i) => parseInt(s.slice(i, i + 2), 16));
-};
-const shade = (h, f) => { const c = hex(h); return c ? '#' + c.map((v) => Math.min(255, Math.round(v * f)).toString(16).padStart(2, '0')).join('') : h; };
-const stream = (seed) => {
-  let s = 2166136261;
-  if (typeof seed === 'number' && Number.isFinite(seed)) s = seed >>> 0;
-  else { const t = String(seed ?? ''); for (let i = 0; i < t.length; i++) s = Math.imul(s ^ t.charCodeAt(i), 16777619); }
-  s = (s ^ 0x9e3779b9) >>> 0;
-  return () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), s | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-};
-
-const path = (d, fill, role, style, stroke = null, w = null) => ({ kind: 'path', d: d.map(([cmd, ...a]) => [cmd, ...a.map(n)]), fill: fill ? safe(fill, '#888888') : null, stroke: stroke ? safe(stroke, '#555555') : null, w: w ? n(w) : null, role, ...(style ? { style } : {}) });
-const ell = (cx, cy, rx, ry, fill, role, style, stroke = null, w = null) => ({ kind: 'ellipse', cx: n(cx), cy: n(cy), rx: n(rx), ry: n(ry), fill: fill ? safe(fill, '#888888') : null, stroke: stroke ? safe(stroke, '#555555') : null, w: w ? n(w) : null, role, ...(style ? { style } : {}) });
-
-// The vector parts of one face, back to front. Each part is a path or ellipse with a fill/stroke and a role
-// (skin, hair, clothes, tie, cap...) so views and tests can tell what is what.
-export function faceParts(look = {}, seed = 0) {
-  const B = look.body ?? {}, C = look.clothes ?? {}, H = look.hair ?? {}, r = stream(seed);
-  const fem = B.sex === 'f';
-  const skin = safe(B.skin, '#e0a97d'), hair = safe(H.color, '#3b2a22'), top = safe(C.top, '#8a8fa3'), tie = safe(C.tie, '#ff5d73');
-  const skinShade = shade(skin, 0.88), skinDark = shade(skin, 0.74), clothShade = shade(top, 0.78), clothLight = shade(top, 1.12);
-  const hs = ['short', 'curly', 'bald', 'long', 'bob', 'bun', 'pony'].includes(H.style) ? H.style : 'short';
-  const cs = C.style ?? 'tee', extra = C.extra ?? 'none', tier = C.tier ?? 0;
-  // seeded variation: nose, chin, eye line, brow, mouth, crown, jaw, ear, shoulders, expression
-  const nose = 2.2 + r() * 2.2, chin = (r() - 0.5) * 3, eyeY = 37.5 + (r() - 0.5) * 2.2, browY = eyeY - 5.4 + (r() - 0.5);
-  const mouthY = 53.5 + (r() - 0.5) * 2, headTop = 17 + (r() - 0.5) * 2, jaw = (r() - 0.5) * 2.5;
-  const earY = 43 + (r() - 0.5) * 3, earX = 42 + (r() - 0.5) * 1.5, browCurve = (r() - 0.5) * 1.2;
-  const smile = (r() - 0.5) * 2.2, sh = fem ? 0.94 : 1, fore = 66.5 + (r() - 0.5) * 1.5;
-  const parts = [];
-  // neck
-  parts.push(path([['M', 37, 57], ['C', 39, 63, 39, 70, 37, 77], ['L', 54, 77], ['C', 54, 69, 53, 62, 51, 57], ['Z']], skin, 'skin'));
-  // shoulders and clothes, with a collar, lapels and a tie for the smarter styles
-  const sw = 100 - (1 - sh) * 10;
-  parts.push(path([['M', 0, 100], ['L', 0, 95], ['C', 4, 85, 15, 79, 31, 77], ['C', 36, 76, 40, 79, 43, 81], ['L', 53, 81], ['C', 59, 78, 66, 77, 72, 78], ['C', 86, 81, 97, 87, sw, 95], ['L', sw, 100], ['Z']], top, 'clothes', cs));
-  if (cs === 'shirt' || cs === 'suit' || cs === 'jacket') {
-    if (cs === 'suit') {
-      parts.push(path([['M', 42, 78], ['L', 48.5, 81], ['L', 45, 93], ['L', 37, 83], ['Z']], clothShade, 'clothes', cs));
-      parts.push(path([['M', 59, 78], ['L', 52.5, 81], ['L', 56, 93], ['L', 64, 83], ['Z']], clothShade, 'clothes', cs));
-    }
-    parts.push(path([['M', 43, 77], ['L', 51, 87], ['L', 59, 77], ['L', 54, 76], ['L', 51, 79], ['L', 48, 76], ['Z']], cs === 'suit' ? '#f6f7ff' : clothLight, 'collar'));
-    if (cs === 'suit') parts.push(path([['M', 48.3, 81], ['L', 53.7, 81], ['L', 55.2, 85], ['L', 51, 95], ['L', 46.8, 85], ['Z']], tie, 'tie'));
-  } else if (cs === 'hoodie') {
-    parts.push(path([['M', 33, 77], ['C', 36, 70, 45, 69, 49, 75], ['C', 45, 80, 38, 81, 33, 77], ['Z']], clothShade, 'clothes', cs));
-  }
-  // hair behind the head
-  if (hs === 'long') parts.push(path([['M', 36, 21], ['C', 25, 34, 22, 55, 25, 83], ['C', 33, 87, 43, 83, 46, 75], ['C', 39, 60, 37, 40, 43, 23], ['Z']], hair, 'hair', hs));
-  if (hs === 'bob') parts.push(path([['M', 38, 19], ['C', 26, 28, 22, 49, 27, 67], ['C', 35, 73, 46, 69, 49, 61], ['C', 41, 53, 39, 34, 45, 21], ['Z']], hair, 'hair', hs));
-  if (hs === 'bun') parts.push(ell(33, 12.5, 7, 7, hair, 'hair', hs));
-  if (hs === 'pony') parts.push(path([['M', 32, 25], ['C', 26, 34, 20, 44, 19, 57], ['C', 21, 61, 27, 59, 29, 52], ['C', 31, 44, 34, 35, 38, 29], ['Z']], hair, 'hair', hs));
-  // head in profile, facing right
-  parts.push(path([
-    ['M', 38, headTop], ['C', 56, headTop - 2, 66, headTop + 5, fore, 30], ['C', fore + 0.5, 34, fore, 36, fore + 1.5, 38.5],
-    ['C', fore + 3.5, 41, 73.5, 44.5, 75 + nose, 47.5], ['C', 76.5 + nose * 0.6, 49.5, 73, 50.5, 70, 49.5],
-    ['C', 69.5, 51, 69, 52, 68.5, 53], ['C', 70, 53.5 + smile * 0.2, 70.5, 55 + smile * 0.2, 67, mouthY + 2],
-    ['C', 66.5, 59, 66 + chin, 62.5, 61 + chin, 63.5], ['C', 54, 66, 46 + jaw, 65.5, 43, 62], ['C', 33, 56, 29, 47, 30, 39],
-    ['C', 30.5, 27, 33, headTop + 4, 38, headTop], ['Z'],
-  ], skin, 'skin'));
-  // ear
-  parts.push(ell(earX, earY, 4.8, 6.8, skinShade, 'ear'));
-  parts.push(path([['M', earX - 1.2, earY - 4], ['C', earX + 1.8, earY - 2, earX + 1.8, earY + 2, earX - 1.2, earY + 4]], null, 'ear', null, skinDark, 1.4));
-  // hair over the top and sides
-  if (hs !== 'bald') {
-    if (hs === 'curly') {
-      for (const [cx, cy, rx, ry] of [[36, 22, 9, 8.5], [46, 16, 9.5, 9], [57, 16, 8.5, 8.5], [64, 22, 6.5, 6.5], [31, 32, 6.5, 7], [31, 44, 5.5, 6]]) parts.push(ell(cx, cy, rx, ry, hair, 'hair', hs));
-    } else {
-      parts.push(path([['M', 31, 40], ['C', 29, 24, 38, headTop - 2, 51, headTop - 2], ['C', 61, headTop - 2, 67, 20, 67.5, 28], ['C', 61, 25, 53, 24, 47, 27], ['C', 41, 30, 37, 35, 36, 42], ['L', 33, 46], ['Z']], hair, 'hair', hs));
-    }
-  }
-  // cap
-  if (extra === 'cap') {
-    const cc = tier === 0 ? '#ff5d73' : '#3fb6ff';
-    parts.push(path([['M', 30, 31], ['C', 30, 15, 43, 8.5, 55, 10], ['C', 65, 11, 71, 18, 71, 27], ['L', 70, 30], ['C', 58, 25, 42, 26, 32, 34], ['Z']], cc, 'cap'));
-    parts.push(path([['M', 64, 27], ['C', 73, 26, 82, 28, 89, 32], ['C', 82, 34.5, 72, 34, 61, 33], ['Z']], shade(cc, 0.8), 'brim'));
-    parts.push(ell(52, 10, 2, 1.4, shade(cc, 0.75), 'cap'));
-  }
-  // face
-  parts.push(ell(61.5, eyeY, 2.1, 2.7, '#2b2f63', 'eye'));
-  parts.push(path([['M', 56, browY], ['C', 59, browY - 1.2 + browCurve, 63.5, browY - 1 + browCurve, 67, browY + 0.4]], null, 'brow', null, shade(hair, 0.8), 1.6));
-  parts.push(path([['M', 61.5, mouthY], ['C', 64, mouthY + 0.8 + smile * 0.4, 67, mouthY + 0.6 + smile * 0.4, 69, mouthY - 0.3]], null, 'mouth', null, '#7a3b3a', 1.5));
-  parts.push(path([['M', 72, 49.6], ['C', 73, 50.2, 73.6, 50.1, 74, 49.4]], null, 'nostril', null, skinDark, 1.2));
-  return parts;
-}
-
-const svgPart = (p) => {
-  const a = [];
-  if (p.role) a.push(`data-part="${esc(p.role)}"`);
-  if (p.style) a.push(`data-style="${esc(p.style)}"`);
-  if (p.kind === 'ellipse') a.push(`cx="${n(p.cx)}"`, `cy="${n(p.cy)}"`, `rx="${n(p.rx)}"`, `ry="${n(p.ry)}"`);
-  else a.push(`d="${p.d.map(([c, ...v]) => c + (v.length ? ' ' + v.map(n).join(' ') : '')).join(' ')}"`);
-  a.push(`fill="${esc(p.fill ?? 'none')}"`);
-  if (p.stroke) a.push(`stroke="${esc(p.stroke)}"`, `stroke-width="${n(p.w)}"`, 'stroke-linecap="round"', 'stroke-linejoin="round"');
-  return `<${p.kind === 'ellipse' ? 'ellipse' : 'path'} ${a.join(' ')}/>`;
-};
-// The face as one 100x100 SVG (no scripts, no event handlers).
-export function faceSvg(look = {}, seed = 0) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" class="face" aria-hidden="true">${faceParts(look, seed).map(svgPart).join('')}</svg>`;
-}
-
-// Draw the face on a Canvas 2D context, at (x, y), size pixels square (default 100), synchronous.
-export function drawFace(g, look = {}, seed = 0, x = 0, y = 0, size = 100) {
-  const parts = faceParts(look, seed);
-  g.save(); g.translate(x, y); g.scale(size / 100, size / 100);
-  for (const p of parts) {
-    g.beginPath();
-    if (p.kind === 'ellipse') {
-      if (typeof g.ellipse === 'function') g.ellipse(p.cx, p.cy, p.rx, p.ry, 0, 0, TAU);
-      else { g.save(); g.translate(p.cx, p.cy); g.scale(p.rx, p.ry); g.arc(0, 0, 1, 0, TAU); g.restore(); }
-    } else {
-      for (const [cmd, ...v] of p.d) {
-        if (cmd === 'M') g.moveTo(v[0], v[1]);
-        else if (cmd === 'L') g.lineTo(v[0], v[1]);
-        else if (cmd === 'C') g.bezierCurveTo(v[0], v[1], v[2], v[3], v[4], v[5]);
-        else if (cmd === 'Q') g.quadraticCurveTo(v[0], v[1], v[2], v[3]);
-        else if (cmd === 'Z') g.closePath();
-      }
-    }
-    if (p.fill) { g.fillStyle = p.fill; g.fill(); }
-    if (p.stroke) { g.strokeStyle = p.stroke; g.lineWidth = p.w ?? 1; g.lineCap = 'round'; g.lineJoin = 'round'; g.stroke(); }
-  }
-  g.restore();
-  return parts.length;
-}
-//# sourceURL=slop-town/src/face.js
 // Fires, as they are seen. The town's rules (sim.js) say which buildings are burning and what will become of each;
 // this draws it: flames that take hold and lick up the building, smoke, a glow that lights the street, the walls
 // going dark with soot, and the fire engine. An engine leaves the station that answers, drives the roads to the
@@ -3012,7 +2940,10 @@ export const BULLDOZER = `<svg class="ic dozer" viewBox="0 0 32 24" aria-hidden=
   <path d="M1.6 6.2h3.7a.9.9 0 0 1 .9.9v12.2a.9.9 0 0 1-.9.9H3.5L1.6 18V6.2Z" fill="#ff6b7a"/>
 </svg>`;
 
-// the notifications: a bell, and the arrow that folds the list away
+// the mayor's advisor: a face for the panel that speaks, and a plain head and shoulders for the menu
+export const ADVISOR = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#2b3170"/><path d="M3 34c0-8 5.500-11.500 13-11.500S29 26 29 34Z" fill="#4656b8"/><path d="M12.800 21.500 16 26l3.200-4.500v-3h-6.400Z" fill="#e9b98c"/><path d="M16 25.500 14.200 32h3.600Z" fill="#ffb238"/><circle cx="16" cy="13.600" r="7" fill="#f2c9a0"/><path d="M8.700 13.200C8 7.200 11.600 3.800 16 3.800s8 3.400 7.300 9.400c-1.400-2.600-3-4.300-7.300-4.300s-5.900 1.700-7.300 4.300Z" fill="#4a3558"/><g fill="none" stroke="#151837" stroke-width="1.100"><circle cx="13.100" cy="14.200" r="2.300"/><circle cx="18.900" cy="14.200" r="2.300"/><path d="M15.400 14.200h1.200"/></g><path d="M13.700 18.100c1.400.9 3.200.9 4.600 0" fill="none" stroke="#a8653f" stroke-width="1" stroke-linecap="round"/></svg>`;
+export const ADVISOR_ICON = fill('M12 3a4.200 4.200 0 1 1 0 8.400A4.200 4.200 0 0 1 12 3Zm0 10.400c4.600 0 8.300 2.200 8.300 5v1.800a.800.800 0 0 1-.8.800h-15a.800.800 0 0 1-.8-.8v-1.800c0-2.800 3.700-5 8.300-5Z');
+// the bell (kept for the catalog's pictures), and the arrow that folds the advisor's list away
 export const BELL = fill('M12 2.5a1.6 1.6 0 0 1 1.6 1.6v.6A6 6 0 0 1 18 10.5v3.8l1.8 2.4a.8.8 0 0 1-.6 1.3H4.8a.8.8 0 0 1-.6-1.3L6 14.3v-3.8a6 6 0 0 1 4.4-5.8v-.6A1.6 1.6 0 0 1 12 2.5ZM9.6 19.5h4.8a2.4 2.4 0 0 1-4.8 0Z');
 export const CHEVRON = fill('M5.3 8.6a1 1 0 0 1 1.4 0L12 13.9l5.3-5.3a1 1 0 1 1 1.4 1.4l-6 6a1 1 0 0 1-1.4 0l-6-6a1 1 0 0 1 0-1.4Z');
 
@@ -3137,9 +3068,10 @@ function arrow(x, px, py, ang, col) { // a painted arrow at (px, py) pointing al
   x.fillRect(-0.12, -0.016, 0.14, 0.032); x.beginPath(); x.moveTo(0.12, 0); x.lineTo(0.02, -0.06); x.lineTo(0.02, 0.06); x.closePath(); x.fill();
   x.restore();
 }
-function roadTexture(arms, tier, flow) {
+function roadTexture(arms, tier, flow, deck = false) {
   const n = arms.length, junction = n >= 3, yellow = '#ffd23f', white = C.line;
   return texture((x) => {
+    if (deck) { x.fillStyle = DECK; for (const [u0, u1, v0, v1] of deckParts(arms)) x.fillRect(u0, v0, u1 - u0, v1 - v0); } // a bridge: the slab the road lies on
     x.fillStyle = '#b4b8d0'; roadPath(x, arms, PW + 0.02); x.fill();   // kerb
     x.fillStyle = C.paving; roadPath(x, arms, PW); x.fill();          // pavement
     x.fillStyle = C.asphalt; roadPath(x, arms, RW); x.fill();         // carriageway
@@ -3188,12 +3120,37 @@ function trafficLight(K, u, v, z, hu, hv) { // pole at (u, v), its arm reaching 
   [['#ff4d5e', 0.5], ['#ffb238', 0.5], ['#46d39a', 1]].forEach(([col, a], i) => { x.globalAlpha = a; x.fillStyle = col; x.beginPath(); x.arc(px, py - 4.6 + i * 4.6, 1.7, 0, Math.PI * 2); x.fill(); });
   x.globalAlpha = 1;
 }
-// spec: { arms, tier: 'low' | 'medium', flow (medium, two-arm pieces: the arm traffic leaves by), h (slope), ground }
-export function drawRoad({ arms, tier = 'low', flow, h = SLOPES[0], ground: withGround = false }) {
-  const K = kit(1, 1, false, 34, withGround ? 6 : 0), G = ground(h), n = arms.length;
+// A bridge: a road over water. The road lies on a concrete slab a little wider than itself, a square in the middle of
+// the tile and a strip out along each arm, with a low rail down every open side, the slab's edge showing on the two
+// sides that face the viewer, a pier under each of those and its shadow on the water.
+const DW = 0.46, DECK = '#cfd2e4', RAIL = '#f4f5fd', PIER = '#8f96b8', SLAB = 4, RAILH = 3.2;
+const deckParts = (arms) => [[-DW, DW, -DW, DW], ...arms.map((k) => { const [du, dv] = DIR[k]; return du ? [du > 0 ? DW : -0.5, du > 0 ? 0.5 : -DW, -DW, DW] : [-DW, DW, dv > 0 ? DW : -0.5, dv > 0 ? 0.5 : -DW]; })];
+// the open sides of the slab, as [axis the side runs along, where it stands on the other axis, from, to]
+function deckSides(arms) {
+  const has = (k) => arms.includes(k), out = [];
+  for (const [k, ax, at] of [['SE', 'v', DW], ['NW', 'v', -DW], ['SW', 'u', DW], ['NE', 'u', -DW]]) if (!has(k)) out.push([ax, at, -DW, DW]); // the middle square, where no arm leaves it
+  for (const k of arms) { const [du, dv] = DIR[k], a = (du || dv) > 0 ? DW : -0.5, b = (du || dv) > 0 ? 0.5 : -DW; for (const at of [-DW, DW]) out.push([du ? 'u' : 'v', at, a, b]); }
+  return out;
+}
+const sidePts = ([ax, at, a, b], z0, z1) => (ax === 'u' ? [[a, at, z0], [b, at, z0], [b, at, z1], [a, at, z1]] : [[at, a, z0], [at, b, z0], [at, b, z1], [at, a, z1]]);
+function deckUnder(K, arms) { // what is under the road: shadow, piers and the slab's two near edges
+  const sides = deckSides(arms).filter((s) => s[1] > 0), sh = 'rgba(12,28,72,.2)';
+  for (const [u0, u1, v0, v1] of deckParts(arms)) K.poly([[u0, v0, -13], [u1, v0, -13], [u1, v1, -13], [u0, v1, -13]], sh);
+  for (const [ax, at, a, b] of sides) { const m = (a + b) / 2, [u, v] = ax === 'u' ? [m, at - 0.07] : [at - 0.07, m]; if (b - a > 0.5) K.box(u - 0.06, u + 0.06, v - 0.06, v + 0.06, -13, -SLAB, PIER); }
+  for (const sd of sides) K.poly(sidePts(sd, -SLAB, 0), tone('#aeb3cf', sd[0] === 'u' ? 0.9 : 0.74)); // (the side along u faces left, the lighter wall)
+}
+function deckRails(K, arms) { // the far rails first, then the near ones, which stand in front of the road
+  const sides = deckSides(arms);
+  for (const near of [false, true]) for (const sd of sides) if ((sd[1] > 0) === near) { K.poly(sidePts(sd, 0, RAILH), tone(RAIL, near ? (sd[0] === 'u' ? 0.98 : 0.84) : 0.9)); K.poly(sidePts(sd, RAILH - 0.9, RAILH), tone('#8c93b4', 1)); }
+}
+// spec: { arms, tier: 'low' | 'medium', flow (medium, two-arm pieces: the arm traffic leaves by), h (slope), ground, bridge }
+export function drawRoad({ arms, tier = 'low', flow, h = SLOPES[0], ground: withGround = false, bridge = false }) {
+  const K = kit(1, 1, false, 34, withGround ? 6 : bridge ? 16 : 0), G = ground(h), n = arms.length;
   if (tier === 'medium' && n === 2 && !flow) flow = arms[1];
   if (withGround) lawn(K, G);
-  drape(K, G, roadTexture(arms, tier, flow));
+  if (bridge) deckUnder(K, arms);
+  drape(K, G, roadTexture(arms, tier, flow, bridge));
+  if (bridge) deckRails(K, arms);
   if (n >= 3) {
     const props = arms.map((k) => { const [du, dv] = DIR[k], r = [dv, -du]; return { k, u: du * (RW + 0.06) + r[0] * (RW + 0.05), v: dv * (RW + 0.06) + r[1] * (RW + 0.05), r, du, dv }; })
       .sort((a, b) => a.u + a.v - (b.u + b.v));
@@ -3204,7 +3161,7 @@ export function drawRoad({ arms, tier = 'low', flow, h = SLOPES[0], ground: with
   }
   const what = tier === 'low' ? 'two-way street' : 'one-way street';
   const extra = n >= 3 ? (tier === 'low' ? ' · stop lines and a stop sign on every arm' : ' · zebra crossings, stop lines and traffic lights') : tier === 'medium' && n === 2 ? ` · flows out ${flow}` : n === 1 ? ' · turning circle' : '';
-  return { ...K.done(), desc: `${what} · ${shape(arms)}${extra} · ${slopeName(h)}` };
+  return { ...K.done(), desc: bridge ? `bridge · ${shape(arms)} · a concrete deck over the water with rails, piers and a shadow` : `${what} · ${shape(arms)}${extra} · ${slopeName(h)}` };
 }
 
 // --- water pipes ---------------------------------------------------------------------------------------------------
@@ -3275,8 +3232,9 @@ export const pipeFrames = (spec) => Array.from({ length: FRAMES }, (_, f) => dra
 // on insulators at its ends) and, where three or four lines meet, a second arm and a transformer. Each cable sags to
 // its lowest point at the tile edge, where the next tile's cable carries on.
 const PH = 38, SAG = 6, ARM = 0.12;
-// pole: false draws the cables only, slung low across the tile: a line crossing a road.
-export function drawPower({ arms, h = SLOPES[0], ground: withGround = false, pole = true }) {
+// pole: false draws the cables only, slung low across the tile: a line crossing a road. side: [u, v] stands the pole
+// there instead of in the middle (on the pavement), its arm reaching out over the carriageway: a line along a road.
+export function drawPower({ arms, h = SLOPES[0], ground: withGround = false, pole = true, side = null }) {
   const K = kit(1, 1, false, PH + 22, withGround ? 6 : 0), G = ground(h), z0 = G.z(0, 0), x = K.ctx;
   if (withGround) lawn(K, G);
   const axes = new Set(arms.map((k) => (DIR[k][0] ? 'u' : 'v'))); if (!axes.size) axes.add('u');
@@ -3293,17 +3251,19 @@ export function drawPower({ arms, h = SLOPES[0], ground: withGround = false, pol
   const back = arms.filter((k) => k === 'NW' || k === 'NE'), front = arms.filter((k) => !back.includes(k));
   back.forEach(wire);
   if (!pole) { front.forEach(wire); return { ...K.done(), desc: 'power line · crossing a road' }; }
-  K.box(-0.045, 0.045, -0.045, 0.045, z0 - 2, z0 + 2, '#c9cde0'); // footing
-  K.box(-0.02, 0.02, -0.02, 0.02, z0 + 2, z0 + 18, '#dfe3f3'); K.box(-0.015, 0.015, -0.015, 0.015, z0 + 18, z0 + PH + 2, '#eef0fa');
+  const [pu, pv] = side ?? [0, 0], zp = side ? G.z(pu, pv) : z0;
+  K.box(pu - 0.045, pu + 0.045, pv - 0.045, pv + 0.045, zp - 2, zp + 2, '#c9cde0'); // footing
+  K.box(pu - 0.02, pu + 0.02, pv - 0.02, pv + 0.02, zp + 2, zp + 18, '#dfe3f3'); K.box(pu - 0.015, pu + 0.015, pv - 0.015, pv + 0.015, zp + 18, z0 + PH + 2, '#eef0fa');
   for (const ax of ['u', 'v']) {
     if (!axes.has(ax)) continue;
-    const z = zArm(ax); // the arm lies across the line: along v for a line along u
-    if (ax === 'u') K.box(-0.012, 0.012, -ARM - 0.01, ARM + 0.01, z - 1.6, z, '#8c93b4'); else K.box(-ARM - 0.01, ARM + 0.01, -0.012, 0.012, z - 1.6, z, '#8c93b4');
+    const z = zArm(ax); // the arm lies across the line: along v for a line along u (and reaches back to a pole at the side)
+    if (ax === 'u') K.box(-0.012, 0.012, Math.min(pv, -ARM - 0.01), Math.max(pv, ARM + 0.01), z - 1.6, z, '#8c93b4'); else K.box(Math.min(pu, -ARM - 0.01), Math.max(pu, ARM + 0.01), -0.012, 0.012, z - 1.6, z, '#8c93b4');
     for (const o of [-ARM + 0.01, ARM - 0.01]) { const [u, v] = ax === 'u' ? [0, o] : [o, 0]; K.cyl(u, v, 0.012, z, z + 3, '#9fd8ff', '#d8f2ff', 8); }
   }
   if (arms.length >= 3) { K.cyl(0.05, 0.05, 0.034, z0 + 20, z0 + 28, '#b4bbd4', '#dfe3f3', 12); K.box(0.012, 0.03, 0.012, 0.03, z0 + 24, z0 + 25.5, '#8c93b4'); }
   front.forEach(wire);
   const kind = arms.length === 0 ? 'lone pole' : `${shape(arms)}`;
+  if (side) return { ...K.done(), desc: `power line · along a road: the pole on the pavement, its arm over the carriageway · ${slopeName(h)}` };
   return { ...K.done(), desc: `power line · ${kind}${arms.length >= 3 ? ' · junction pole with a second arm and a transformer' : ''} · ${slopeName(h)}` };
 }
 //# sourceURL=slop-town/src/infra.js
@@ -3820,27 +3780,6 @@ export class Life {
   }
 }
 //# sourceURL=slop-town/src/life.js
-// A household's car and a person's look: pure derivation from the town, with no DOM or Phaser, so tests and views
-// can share it. (See folk.js for what a ride and a look are.)
-import { rng } from 'slop/iso.js';
-import { makeRide, makeLook, CAR_TYPES } from 'slop/folk.js';
-
-const TIER = { low: 0, medium: 1, high: 2 }, rides = {}, looks = {};
-// A household's car: one of a few for each income (so a villa's is not a tenement's), always the same one for the
-// same household. { id, ride, name }.
-export function carOf(city, hid) {
-  const L = city.folk.home(hid); if (!L) return null;
-  const tier = TIER[city.kinds[L.kind].wealth] ?? 1, slot = tier * 4 + (hid % 4), id = `car-h${slot}`, ride = (rides[id] ||= makeRide(rng(slot * 7919 + 101), tier));
-  return { id, ride, name: CAR_TYPES[ride.type].name };
-}
-
-// A person's look on the street: one of a few for each income, sex and age (so a person always looks the same, and
-// only a handful of walkers are ever drawn). { id, look }.
-export function lookOf(city, p) {
-  const tier = TIER[city.kinds[p.L.kind].wealth] ?? 1, v = (p.pid * 7 + (p.pid >> 8)) % 3, id = `folk-${tier}${p.sex}${v}`;
-  return { id, look: (looks[id] ||= makeLook(rng(tier * 131 + v * 17 + (p.sex === 'f' ? 7 : 0) + 5), tier, p.sex)) };
-}
-//# sourceURL=slop-town/src/looks.js
 // Lots: zoned tiles grouped into 1x1, 1x2, 2x2 and 3x3 plots, one building each. No drawing here, so the town's rules
 // (sim.js) and the tests can use it without a browser.
 import { level } from 'slop/iso.js';
@@ -3917,9 +3856,8 @@ import { createUi } from 'slop/ui.js';
 import { view as viewOf, tint } from 'slop/overlay.js';
 import { skyTint } from 'slop/sky.js';
 import { Night, makeGlowArt, MAX_LIGHTS } from 'slop/night.js';
-import { Net } from 'slop/net.js';
-import { carOf, lookOf } from 'slop/looks.js';
-import { drawFace } from 'slop/face.js';
+import { Net, carOf, lookOf } from 'slop/net.js';
+import { ensureFolk, folkFeet } from 'slop/folk.js';
 import { NavLights } from 'slop/navlights.js';
 import { Sites, makeSiteArt } from 'slop/site.js';
 import { Pops } from 'slop/pops.js';
@@ -3933,10 +3871,6 @@ const NET_COLOR = 0xffd84a, NETS = ['road', 'power', 'pipe'], SAVE = 'slop-town:
 const $ = (id) => document.getElementById(id);
 const Q = new URLSearchParams(location.search), TEST = Q.has('test');
 const music = createMusic();
-music.start(); // the opening music fades in under the splash
-const GESTURES = ['pointerdown', 'keydown', 'touchstart'];
-const wake = () => { music.start(); for (const t of GESTURES) removeEventListener(t, wake, true); }; // browsers leave audio suspended until the first gesture
-for (const t of GESTURES) addEventListener(t, wake, { capture: true });
 const bus = new EventTarget(); // the settings panel tells the scene about new seeds
 const randomSeed = () => String(Math.floor(Math.random() * 1e6));
 const startSeed = Q.get('seed') || randomSeed();
@@ -3977,19 +3911,17 @@ function mipTextures(textures) {
   };
 }
 
-// A person's face for picking them out on the map (see face.js: drawFace), in a round frame with a point at the
-// bottom. Made once per person and look: a pid alone can come back with a different look after a new seed or a
-// rebuilt home, so the look's own id is in the key.
-function badgeOf(scene, pid, lk) {
-  const key = `badge:${pid}:${lk.id}`; if (scene.textures.exists(key)) return key;
-  const keys = (scene.badgeKeys ||= []);
-  if (keys.length >= 90) { const used = scene.badge?.texture?.key; for (const k of keys.splice(0)) if (k !== used) scene.textures.remove(k); if (used) keys.push(used); }
+// A person's portrait for picking them out on the map: the way they look (see Net: lookOf), standing in a round frame
+// with a point at the bottom. Made once per look.
+function badgeOf(scene, { id, look }) {
+  const key = 'badge:' + id; if (scene.textures.exists(key)) return key;
+  const fk = ensureFolk(scene, id, look, 'idle', 2)[0], src = scene.textures.get(fk), f = src.get(), img = src.getSourceImage();
   const c = document.createElement('canvas'); c.width = 72; c.height = 86; const x = c.getContext('2d'), R = 32;
   x.fillStyle = '#151837'; x.beginPath(); x.arc(36, 36, R, 0, 7); x.moveTo(26, 64); x.lineTo(36, 84); x.lineTo(46, 64); x.fill();
   x.save(); x.beginPath(); x.arc(36, 36, R - 4, 0, 7); x.clip(); x.fillStyle = '#2b3170'; x.fillRect(0, 0, 72, 72);
-  drawFace(x, lk.look, pid, 4, 6, 64); x.restore();
+  const s = 78 / f.height, w = f.width * s, foot = folkFeet(fk) ?? [0.5, 1]; x.drawImage(img, f.cutX, f.cutY, f.width, f.height, 36 - foot[0] * w, 9, w, f.height * s); x.restore(); // head and shoulders fill the frame
   x.strokeStyle = '#ffcf5a'; x.lineWidth = 4; x.beginPath(); x.arc(36, 36, R - 2, 0, 7); x.stroke();
-  scene.textures.addCanvas(key, c); keys.push(key); return key;
+  scene.textures.addCanvas(key, c); return key;
 }
 // A civic building's texture, made once per look. Returns { key, foot }.
 const civicFeet = new Map();
@@ -4022,7 +3954,7 @@ class Boot extends Phaser.Scene {
     $('load').classList.add('done');
     const play = $('play');
     play.disabled = false; play.textContent = 'Play';
-    play.addEventListener('click', () => { music.start(); start(this.game); }, { once: true }); // resumes the music already playing
+    play.addEventListener('click', () => { music.start(); start(this.game); }, { once: true }); // audio needs this click
     play.focus();
     this.scene.start('town');
   }
@@ -4099,7 +4031,7 @@ class Town extends Phaser.Scene {
       else if (this.drag) this.drag.to = this.cell(p);
       this.drawHover(p);
     });
-    this.game.canvas.addEventListener('pointerleave', () => { if (!this.drag) this.hover.clear(); this.lit = null; ui.peek(); });
+    this.game.canvas.addEventListener('pointerleave', () => { if (!this.drag) this.hover.clear(); this.lit = null; this.aim = null; ui.peek(); });
     input.on('wheel', (_p, _o, _dx, dy) => cam.setZoom(Phaser.Math.Clamp(cam.zoom * (dy > 0 ? 0.9 : 1.1), 0.2, 2.5)));
 
     this.last = Object.fromEntries(GROUPS.map((g) => [g.g, g.kinds[0]]));
@@ -4259,18 +4191,27 @@ class Town extends Phaser.Scene {
     debug.part('see-through', () => this.xray(dt));
     debug.frame(delta, performance.now() - t0); debug.paint(time, () => this.stats());
   }
-  // What the camera looks at (the middle of the screen) is never hidden: a building standing in front of it, over
-  // something further back, turns see-through, and fills in again once the view moves on. Worked out every few frames;
-  // the fading itself is smooth.
+  // What is pointed at is never hidden. Nothing is see-through until the pointer rests on something: a building, a
+  // car, a tile, or the spot a tool is about to work on. Then whatever stands in front of it, and over it on screen,
+  // fades for as long as it is pointed at, and fills in again after; so does whatever stands in front of the person
+  // being followed. Worked out every few frames; the fading itself is smooth.
   xray(dt) {
-    const faded = (this.faded ||= new Map()), cam = this.cameras.main;
+    const faded = (this.faded ||= new Map()), SEE = 0.28;
     if ((this.xrayN = (this.xrayN || 0) + 1) % 4 === 0) {
       for (const k of faded.keys()) faded.set(k, 1);
+      const shown = []; // what must stay in view: { r: its box on screen, depth, img }
+      // a sprite's box, drawn in at the sides (an iso building's picture is empty at its lower corners)
+      const box = (img, k) => { const w = img.displayWidth, h = img.displayHeight, x0 = img.x - img.originX * w, y0 = img.y - img.originY * h; return [x0 + w * k, y0, x0 + w * (1 - k), y0 + h]; };
       if (this.view === 'town' && !this.demo && this.city) {
-        const v = cam.worldView, cx = v.centerX, cy = v.centerY, R = 70 / cam.zoom, at = this.cell({ x: cam.width / 2, y: cam.height / 2 }), d0 = 3.5 + toScreen(at[0] + 0.5, at[1] + 0.5).y / 1e5;
-        const over = (img) => { const w = img.displayWidth, h = img.displayHeight, x0 = img.x - img.originX * w, y0 = img.y - img.originY * h; return cx + R > x0 && cx - R < x0 + w && cy + R > y0 && cy - R < y0 + h; };
-        const near = []; for (const b of this.builds.values()) if (b.img.visible && over(b.img)) near.push(b.img); for (const c of this.civs.values()) if (over(c)) near.push(c);
-        for (const img of near) if (img.depth > d0 + 2e-5 && near.some((o) => o !== img && o.depth < img.depth)) faded.set(img, 0.4); // in front of the middle, with something behind it
+        const a = this.aim, t = this.terrain;
+        if (a?.img?.active && a.img.visible) shown.push({ r: box(a.img, a.mover ? 0 : 0.14), depth: a.img.depth, img: a.img });
+        else if (a?.o) { const o = a.o, q = [corner(t, o.x, o.y), corner(t, o.x + o.a, o.y), corner(t, o.x + o.a, o.y + o.b), corner(t, o.x, o.y + o.b)], w = (q[1].x - q[3].x) * 0.2; shown.push({ r: [q[3].x + w, q[0].y, q[1].x - w, q[2].y], depth: 3.5 + (q[0].y + q[2].y) / 2e5 }); }
+        const f = this.focus != null && this.focusOn; if (f?.active && f.visible && f !== a?.img) shown.push({ r: box(f, 0), depth: f.depth, img: f });
+      }
+      if (shown.length) {
+        const over = (img) => { const r = box(img, 0.14); for (const s of shown) if (img !== s.img && img.depth > s.depth + 1e-7 && r[0] < s.r[2] && r[2] > s.r[0] && r[1] < s.r[3] && r[3] > s.r[1]) return true; return false; };
+        for (const b of this.builds.values()) if (b.img.visible && over(b.img)) faded.set(b.img, SEE);
+        for (const c of this.civs.values()) if (over(c)) faded.set(c, SEE);
       }
     }
     const k = Math.min(1, dt * 8);
@@ -4332,6 +4273,7 @@ class Town extends Phaser.Scene {
     const N = E.networks, u = this.city.spec(z);
     if (ZONES.includes(z)) return `${{ r: 'Residential', c: 'Commercial', i: 'Industrial' }[z]} zone · ${coin(E.zoning.permit_per_tile[z])} a tile · drag a rectangle`;
     if (z === 'demolish') return this.view === 'water' ? 'Demolish pipes · drag a rectangle' : 'Demolish · drag a rectangle';
+    if (z === 'road') return `Road · ${coin(N.road.build)} a tile · ${coin(N.road.bridge.build)} over water, as a bridge · drag a line`;
     if (NETS.includes(z)) return `${toolName(z)} · ${coin(N[z].build)} a tile · drag a line`;
     return `${toolName(z)} · ${coin(u.build)}, then ${coin(u.upkeep)} a year${u.size[0] !== u.size[1] ? ' · R turns it' : ''}`;
   }
@@ -4365,20 +4307,22 @@ class Town extends Phaser.Scene {
   // The tool's footprint under the pointer (or the whole drag), in its colour where it can go and red where it can't,
   // with what it would cost. With no tool: the outline of whatever is under the pointer.
   drawHover(p) {
-    const g = this.hover.clear(); this.lit = null; if (this.demo) return;
+    const g = this.hover.clear(); this.lit = null; this.aim = null; if (this.demo) return; // aim: what is pointed at, which is kept in view (see xray)
     if (p.event?.target?.tagName !== 'CANVAS') return void ui.peek();
     const at = this.cell(p), t = this.terrain, outline = (pts, col, w = 2) => g.lineStyle(w, col, 1).strokePoints(pts.map(([a, b]) => ({ x: a, y: b })), true);
     if (!this.tool) { // what a click would look at
       if (!inBounds(...at) || this.pan?.moved > 6) return void ui.peek();
       const m = p.wasTouch ? null : this.moverAt(p);
-      if (m) { this.lit = m.s; return void ui.peekWho(m.trip.pid); } // a car (whose it is) or somebody walking (who)
+      if (m) { this.lit = m.s; this.aim = { img: m.s, mover: true }; return void ui.peekWho(m.trip.pid); } // a car (whose it is) or somebody walking (who)
       if (!p.wasTouch) ui.peek(...at); // its details, for as long as the pointer is on it (a click keeps them open)
       const a = this.city.at(...at), o = a.civic || (a.lot?.state !== 'empty' && a.lot) || { x: at[0], y: at[1], a: 1, b: 1 };
       if (!p.wasTouch) this.lit = (a.civic ? this.civs.get(a.civic.id) : a.lot && a.lot.state !== 'empty' ? this.builds.get(a.lot.key)?.img : null) ?? null; // a building lights up
+      if (!p.wasTouch) this.aim = this.lit ? { img: this.lit } : { o };
       return void outline([corner(t, o.x, o.y), corner(t, o.x + o.a, o.y), corner(t, o.x + o.a, o.y + o.b), corner(t, o.x, o.y + o.b)].map((q) => [q.x, q.y]), 0xffcf5a, 1.5);
     }
     const civic = isCivic(this.tool), tiles = this.drag ? this.selection() : [at], plan = this.city.plan(this.tool, tiles, this.opts());
     const col = this.tool === 'demolish' ? COLORS.bad : COLORS[this.tool] ?? NET_COLOR, ok = new Set(plan.ok.map(([x, y]) => `${x},${y}`));
+    if (inBounds(...at)) this.aim = { o: (civic && plan.footprint) || { x: at[0], y: at[1], a: 1, b: 1 } }; // where the tool is about to work
     const shown = civic ? (() => { const f = plan.footprint, out = []; for (let j = 0; j < f.b; j++) for (let i = 0; i < f.a; i++) out.push([f.x + i, f.y + j]); return out; })() : tiles;
     for (const [x, y] of shown) {
       if (!inBounds(x, y)) continue;
@@ -4391,7 +4335,7 @@ class Town extends Phaser.Scene {
       ring(u.radius ?? u.pollution_radius, 0.75); ring(u.contain_radius, 0.4);
     }
     const n = plan.ok.length, poor = plan.cost > this.city.coins;
-    const free = plan.bridged ? ` · ${plan.bridged} across buildings, free` : '';
+    const free = (plan.bridged ? ` · ${plan.bridged} across buildings, free` : '') + (plan.spans ? ` · ${plan.spans} of bridge` : '');
     if (this.drag || civic) this.hint(n ? `${civic ? toolName(this.tool) : `${n} tile${n > 1 ? 's' : ''}`} · ${coin(plan.cost)}${free}${poor ? ' · not enough coins' : ''}` : plan.why, n > 0 && !poor, 1e9);
   }
   // do what the tool does to these tiles, and say what it cost or why it could not be done
@@ -4421,7 +4365,7 @@ class Town extends Phaser.Scene {
       if (!m && !this.focusTried) { this.focusTried = true; const now = this.clock(), out = F.moving(now.hour, now.day), t = [...out.cars, ...out.foot].find((v) => v.pid === pid); if (t && this.net.roads?.size) m = this.net.spawn(out.cars.includes(t) ? 'car' : 'folk', F.route(t), Math.random); }
       const s = F.status(pid, this.clock().hour, this.clock().day), at = s?.at;
       this.focusOn = m ? m.s : at ? (at.zone ? this.builds.get(at.key)?.img : this.civs.get(at.id)) ?? null : null; this.focusTop = m ? (m.kind === 'car' ? 16 : 24) : null;
-      const lk = lookOf(this.city, p), key = badgeOf(this, pid, lk);
+      const look = lookOf(this.city, p), key = badgeOf(this, look);
       if (this.badge.texture.key !== key) this.badge.setTexture(key);
     }
     const img = this.focusOn; if (!img?.active || !img.visible) { this.halo2.setVisible(false); this.badge.setVisible(false); return; }
@@ -4468,7 +4412,7 @@ class Town extends Phaser.Scene {
   drawZones() { const g = this.zoneGfx.clear(); for (const [k, z] of this.city.zones) { const [x, y] = k.split(',').map(Number); poly(g, tileAt(this.terrain, x, y, 0.96), COLORS[z], 0.35); } }
   syncNet() {
     const c = this.city, sig = `${[...c.roads].join(';')}|${[...c.lines].join(';')}`; if (sig === this.netSig) return; this.netSig = sig;
-    this.net.build(this.terrain, c.roads, c.lines, this.seedNum); this.traffic();
+    this.net.build(this.terrain, c.roads, c.lines, this.seedNum); this.sea.bridges(c.bridges); this.traffic();
   }
   // the cars and people on the streets: whoever is out at this hour (see Net.streets). Asked again every second or so.
   traffic() { this.streetT = 0; this.net.streets(this.clock(), { most: this.demo ? { car: 70, folk: 60 } : { car: 60, folk: 50 } }); }
@@ -4482,7 +4426,7 @@ class Town extends Phaser.Scene {
     }
     for (const [id, img] of this.civs) if (!keep.has(id)) { img.destroy(); this.civs.delete(id); }
   }
-  clearBuilds() { this.lit = null; this.halo?.setVisible(false); this.halo2?.setVisible(false); this.badge?.setVisible(false); this.focus = null; this.links = []; this.pops?.clear(); this.sites?.clear(); this.fires?.clear(); this.pinGfx?.clear(); for (const b of this.builds.values()) b.img.destroy(); this.builds.clear(); for (const c of this.civs.values()) c.destroy(); this.civs.clear(); for (const m of this.marks.values()) m.destroy(); this.marks.clear(); }
+  clearBuilds() { this.lit = null; this.aim = null; this.halo?.setVisible(false); this.halo2?.setVisible(false); this.badge?.setVisible(false); this.focus = null; this.links = []; this.pops?.clear(); this.sites?.clear(); this.fires?.clear(); this.pinGfx?.clear(); for (const b of this.builds.values()) b.img.destroy(); this.builds.clear(); for (const c of this.civs.values()) c.destroy(); this.civs.clear(); for (const m of this.marks.values()) m.destroy(); this.marks.clear(); }
   // One building per lot that has one. Its look comes from the map seed and the lot, so it stays the same until the
   // lot's state changes: a site (the building rising from the ground), the building, its abandoned self, or rubble.
   syncLots() {
@@ -4571,6 +4515,10 @@ async function selfTest(scene) {
   try {
     const c = scene.city, t = scene.terrain, n = c.n;
     step('a town was founded on the map', c && c.coins === E.start.coins.normal && c.lots.size === 0, `coins ${c.coins}`);
+    { // the advisor: a face, and the first thing a new mayor is told
+      const first = $('notes-list').querySelector('li.say');
+      step('the advisor greets a new mayor with the first step: a road', !!$('notes-toggle').querySelector('.face svg') && c.alerts()[0]?.code === 'start-road' && /Welcome, Mayor/.test(first?.textContent ?? '') && first.classList.contains('nudge'), first?.textContent);
+    }
     // the flattest dry 14 x 10 patch, beside water if there is one
     let best = null;
     for (let y0 = 3; y0 < n - 13; y0++) for (let x0 = 3; x0 < n - 17; x0++) {
@@ -4583,6 +4531,7 @@ async function selfTest(scene) {
     const act = (tool, tiles) => { scene.tool = tool; const before = c.coins, r = c.apply(tool, tiles, {}); scene.afterEdit(); return { ...r, paid: before - c.coins }; };
     const road = act('road', rect(0, 4, 14, 1));
     step('a road is laid and paid for', road.done && road.paid === road.cost && road.cost > 0 && c.roads.size === 14, `${road.cost} coins`);
+    step('and the advisor moves on to the next step: zoning', c.alerts()[0]?.code === 'start-zone' && /beside the road/.test($('notes-list').querySelector('li.say')?.textContent ?? ''), $('notes-list').querySelector('li.say')?.textContent);
     step('zoning costs a permit a tile', act('r', rect(0, 1, 6, 3)).paid >= 18 * E.zoning.permit_per_tile.r && act('c', rect(6, 1, 3, 3)).done && act('i', rect(0, 5, 6, 3)).done, `${c.zones.size} tiles zoned`);
     step('zoning on a road is refused', !c.apply('r', rect(0, 4, 3, 1)).done);
     const over = act('power', rect(2, 1, 1, 3)); step('a power line may be laid over zoned land', over.done && c.lines.has(`${x0 + 2},${y0 + 2}`) && c.zones.has(`${x0 + 2},${y0 + 2}`), `${over.cost} coins`);
@@ -4639,19 +4588,16 @@ async function selfTest(scene) {
       const pid = [...F.job.keys()][0], f = F.feelings(pid); ui.details.open(`p:${pid}`);
       const said = win.querySelector('.feel') && win.querySelectorAll('.feel li').length === f.good.length + f.bad.length;
       step('a person says how they feel, and why', said && f.good.length + f.bad.length > 0, `${f.word}: ${[...f.good, ...f.bad].slice(0, 2).join('; ')}`);
-      const face = win.querySelector('.portrait svg.face');
-      step('a person shows their face in the details window', !!face && face.getAttribute('viewBox') === '0 0 100 100', face?.getAttribute('data-part'));
       scene.focusT = 0; scene.follow(0.016, 0);
-      const badgeKey = `badge:${pid}:${lookOf(c, F.person(pid)).id}`;
-      step('the person shown is picked out on the map, with their face over them', scene.focus === pid && scene.badge.visible && scene.badge.texture.key === badgeKey && scene.halo2.visible, scene.focusOn?.texture?.key?.slice(0, 24));
+      step('the person shown is picked out on the map, with their portrait over them', scene.focus === pid && scene.badge.visible && scene.badge.texture.key.startsWith('badge:') && scene.halo2.visible, scene.focusOn?.texture?.key?.slice(0, 24));
       ui.details.close(); scene.follow(0.016, 0); step('and let go when the window closes', scene.focus === null && !scene.badge.visible);
     }
-    { // a building in front of what the camera looks at turns see-through, and fills in again
-      const cam = scene.cameras.main, z = cam.zoom; cam.setZoom(1.2); let found = null;
-      look: for (const L of [...c.lots.values()].filter((v) => v.state === 'built')) { const img = scene.builds.get(L.key)?.img; if (!img) continue; for (const k of [0, 0.3, 0.6]) { cam.centerOn(img.x, img.y - img.displayHeight * k); cam.preRender(); scene.xrayN = 3; scene.xray(1); if (scene.faded?.size) { found = L; break look; } } }
-      const n = scene.faded?.size ?? 0, see = found && [...scene.faded.values()].every((a) => a < 1) && [...scene.faded.keys()].every((img) => img.alpha < 1);
-      scene.view = 'value'; scene.xrayN = 3; scene.xray(1); const back = !scene.faded?.size; scene.view = 'town'; cam.setZoom(z);
-      step('a building in front of the middle of the view turns see-through, and is whole again in a map view', see && back, found && `${n} faded, looking at a ${found.kind}`);
+    { // nothing is see-through until something is pointed at: then what stands in front of it fades, and fills in again after
+      const look = (aim, view = 'town') => { scene.aim = aim; scene.view = view; scene.xrayN = 3; scene.xray(1); scene.view = 'town'; return [...(scene.faded?.keys() ?? [])]; };
+      const none = look(null).length === 0; let found = null, front = [];
+      for (const L of [...c.lots.values()].filter((v) => v.state === 'built')) { const img = scene.builds.get(L.key)?.img; if (!img) continue; front = look({ img }); if (front.length) { found = img; break; } }
+      const see = !!found && found.alpha === 1 && front.every((img) => img.alpha < 0.5 && img.depth > found.depth), inView = !!found && look({ img: found }, 'value').length === 0, back = look(null).length === 0 && front.every((img) => img.alpha === 1);
+      step('nothing is see-through until a building is pointed at: then what stands in front of it fades, and fills in again after', none && see && inView && back, `${front.length} faded`);
     }
     { // the debug readout, from the settings
       const box = $('opt-debug'), was = box.checked; box.checked = true; box.dispatchEvent(new Event('change')); debug.frame(16.7, 2); debug.paint(1e9, () => scene.stats()); // (a frame's numbers, in case the browser draws none while it is tested in the background)
@@ -4684,17 +4630,17 @@ async function selfTest(scene) {
       const row = [...c.lots.values()].filter((l) => l.state !== 'empty' && l.y + l.b === y0 + 4); // the lots just above the road
       step('buildings beside a street turn their fronts to it', row.length > 0 && row.every((l) => l.face === 'y'), `${row.length} lots`);
     }
-    { // an abandoned building and a refund float over the spot, and are not notifications
+    { // an abandoned building and a refund float over the spot, and are not the advisor's business
       const before = $('notes-count').textContent, n = scene.pops.list.length;
       c.events.push({ type: 'abandoned', text: 'tax', x: x0 + 1, y: y0 + 1, week: c.week }, { type: 'refund', text: 'home', n: 1, coins: 4, x: x0 + 2, y: y0 + 1, week: c.week }); ui.refresh();
-      step('abandoned and refunded show over the spot, not in the notifications', scene.pops.list.length === n + 2 && $('notes-count').textContent === before, `${scene.pops.list.map((q) => q.t.text).slice(-2).join(', ')}`); scene.pops.clear();
+      step('abandoned and refunded show over the spot, not in the advisor\'s list', scene.pops.list.length === n + 2 && $('notes-count').textContent === before, `${scene.pops.list.map((q) => q.t.text).slice(-2).join(', ')}`); scene.pops.clear();
     }
-    { // the notifications: a list that scrolls five at a time, can be dismissed and folded away
+    { // what the advisor has to say: a list that scrolls five at a time, can be dismissed and folded away
       for (let i = 0; i < 7; i++) c.events.push({ type: 'fire', text: 'home', week: c.week }); // enough happenings to fill the list
       ui.refresh(); const list = $('notes-list'), rows = () => list.children.length, first = rows();
-      step('the notifications list what needs attention and what happened', first >= 7 && $('notes-count').textContent === String(first) && !$('alerts').hidden, `${first} showing`);
+      step('the advisor lists what needs attention and what happened', first >= 7 && $('notes-count').textContent === String(first) && !$('alerts').hidden, `${first} showing`);
       const room = list.getBoundingClientRect().height; step('five show at a time, the rest scroll', room > 0 && room <= 5 * 50 && list.scrollHeight > list.clientHeight, `${Math.round(room)}px for ${rows()}`);
-      list.querySelector('.x')?.click(); step('a notification can be dismissed', rows() === first - 1 && $('notes-count').textContent === String(first - 1));
+      list.querySelector('.x')?.click(); step('a line of advice can be dismissed', rows() === first - 1 && $('notes-count').textContent === String(first - 1));
       $('notes-toggle').click(); const hidden = getComputedStyle(list).display === 'none' && $('notes-toggle').getAttribute('aria-expanded') === 'false'; $('notes-toggle').click();
       step('the list folds away and opens again', hidden && getComputedStyle(list).display !== 'none');
     }
@@ -4703,6 +4649,19 @@ async function selfTest(scene) {
     step('at 20% tax buildings are abandoned, and shown derelict', gone.length > 0 && gone.every((L) => /^(ruin|rubble):/.test(scene.builds.get(L.key)?.img.texture.key)), `${gone.length} derelict`);
     const copy = City.from(E, t, JSON.parse(JSON.stringify(c.toJSON())));
     step('a saved town comes back the same', Math.round(copy.coins) === Math.round(c.coins) && copy.lots.size === c.lots.size && Math.round(copy.stats.residents) === Math.round(c.stats.residents));
+    { // a power line is never in the way: a park goes up over one (and its cost comes back), and a line may run along a street
+      const back = c.refunded, laid = act('power', rect(1, 9, 3, 1)), park = act('park', [[x0 + 2, y0 + 9]]), under = c.lines.has(`${x0 + 2},${y0 + 9}`);
+      const along = act('power', rect(6, 4, 3, 1)), both = [6, 7, 8].every((i) => c.lines.has(`${x0 + i},${y0 + 4}`) && c.roads.has(`${x0 + i},${y0 + 4}`));
+      step('a power line is never in the way: a park goes up over one, and a line runs along a street on roadside poles', laid.done && park.done && !under && c.refunded - back === E.networks.power.build * E.networks.power.refund_when_built_over && along.done && both && scene.textures.getTextureKeys().some((k) => k.startsWith('power:') && k.includes('"side"')), park.why || along.why || `${c.refunded - back} coins back`);
+    }
+    { // a bridge: a road carried over water, at its own price
+      let at = null; const wet = (x, y) => t[y]?.[x] === 'w', dry = (x, y) => t[y]?.[x] && !wet(x, y) && !c.at(x, y).lot && !c.at(x, y).civic;
+      find: for (let y = 2; y < n - 2; y++) for (let x = 2; x < n - 4; x++) if (dry(x, y) && wet(x + 1, y) && wet(x + 2, y)) { at = [x, y]; break find; }
+      const tiles = at ? [[at[0], at[1]], [at[0] + 1, at[1]], [at[0] + 2, at[1]]] : [], r = at ? act('road', tiles) : {}, N = E.networks.road;
+      const drawn = scene.textures.getTextureKeys().some((k) => k.startsWith('road:') && k.includes('"bridge":true')), pipe = at ? act('pipe', [tiles[1]]).done : false;
+      step('a road over water is a bridge, at a bridge\'s price, and a pipe may follow it across', !!at && r.done && r.spans === 2 && r.cost >= 2 * N.bridge.build + N.build && c.bridges.size === 2 && drawn && pipe, at ? `${r.cost} coins for 3 tiles at ${at}` : 'no shore found');
+      if (at) { act('demolish', tiles); step('and comes down with what hung on it', c.bridges.size === 0 && !c.pipes.has(tiles[1].join(',')) && !tiles.some((q) => c.roads.has(q.join(','))), `${c.roads.size} road tiles left`); }
+    }
     const dem = act('demolish', rect(0, 0, 14, 10));
     step('demolishing clears it all', dem.done && c.lots.size === 0 && c.roads.size === 0 && c.civics.size === 0 && scene.builds.size === 0 && scene.civs.size === 0 && scene.sites.size === 0, `${dem.cost} coins`);
     scene.traffic(); step('the streets empty with the town', scene.net.movers.length === 0);
@@ -4814,7 +4773,6 @@ new Phaser.Game({
 // Slow jazzy 8-bar loop (maj9 / m9 / 13 chords), electric piano, warm pad, soft bass, brushes,
 // and a sparse pentatonic melody that is different every time. start() must run from a user gesture.
 const BPM = 66, BEAT = 60 / BPM, STEP = BEAT / 2, BAR = BEAT * 4;
-export const FADE_IN = 2.5; // seconds the opening music takes to come up from silence
 const hz = (m) => 440 * 2 ** ((m - 69) / 12);
 const CHORDS = [
   { c: [48, 52, 55, 59, 62], b: 36 }, // Cmaj9
@@ -4873,17 +4831,7 @@ export function createMusic() {
   function tick() {
     while (next < ctx.currentTime + 0.5) { schedule(next, step); next += STEP; step = (step + 1) % (8 * CHORDS.length); }
   }
-  const level = () => (state.muted ? 0 : state.volume * 0.9);
-  const hold = (g, t) => (g.cancelAndHoldAtTime ? g.cancelAndHoldAtTime(t) : g.cancelScheduledValues(t));
-  const fadeIn = () => {
-    const g = master.gain, t = ctx.currentTime;
-    hold(g, t); g.setValueAtTime(0, t); g.linearRampToValueAtTime(level(), t + FADE_IN);
-  };
-  const apply = () => {
-    if (!master) return;
-    const g = master.gain, t = ctx.currentTime;
-    hold(g, t); g.setTargetAtTime(level(), t, 0.15);
-  };
+  const apply = () => { if (master) master.gain.setTargetAtTime(state.muted ? 0 : state.volume * 0.9, ctx.currentTime, 0.15); };
 
   function start() {
     if (ctx) { ctx.resume(); return; }
@@ -4898,7 +4846,7 @@ export function createMusic() {
     echo = ctx.createDelay(2); echo.delayTime.value = BEAT * 0.75; const fb = ctx.createGain(); fb.gain.value = 0.32; const lpf = ctx.createBiquadFilter();
     lpf.type = 'lowpass'; lpf.frequency.value = 2200; echo.connect(lpf); lpf.connect(fb); fb.connect(echo); lpf.connect(master);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const nd = noiseBuf.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-    next = ctx.currentTime + 0.15; timer = setInterval(tick, 150); tick(); fadeIn();
+    next = ctx.currentTime + 0.15; timer = setInterval(tick, 150); tick(); apply();
     document.addEventListener('visibilitychange', () => { if (document.hidden) ctx.suspend(); else ctx.resume(); });
   }
   return {
@@ -4956,20 +4904,35 @@ export class NavLights {
   }
 }
 //# sourceURL=slop-town/src/navlights.js
-// Roads, power lines, lamp posts and the cars that drive on them, placed on the map. (Players can't build these yet:
-// the splash screen's night town is the first place they appear. The lights are the point: lamps along the road,
-// headlights and tail lights on every car.)
+// Roads (bridges where they cross water), power lines, lamp posts and the cars that drive on them, placed on the map.
+// The lights are the point: lamps along the road, headlights and tail lights on every car.
 import Phaser from 'phaser';
 import { drawRoad, drawPower, SLOPES, DIR, SIDES } from 'slop/infra.js';
 import { toScreen, level, lift, rng } from 'slop/iso.js';
 import { LH } from 'slop/config.js';
-import { ensureCar, ensureFolk, folkFeet, CAR_ANIMS, CAR_FPS, FOLK_ANIMS, FOLK_FPS } from 'slop/folk.js';
-import { carOf, lookOf } from 'slop/looks.js';
+import { makeRide, makeLook, ensureCar, ensureFolk, folkFeet, CAR_ANIMS, CAR_FPS, FOLK_ANIMS, FOLK_FPS, CAR_TYPES } from 'slop/folk.js';
 
 const K = (x, y) => `${x},${y}`;
 const slope = (t, x, y) => { const c = [level(t, x, y), level(t, x + 1, y), level(t, x + 1, y + 1), level(t, x, y + 1)], m = Math.min(...c), h = c.map((v) => v - m); return { h: SLOPES.find((s) => s.every((v, i) => v === h[i])) || SLOPES[0], base: m }; };
 const hash = (x, y, s) => { let h = (x * 73856093) ^ (y * 19349663) ^ (s * 83492791); h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); return ((h ^ (h >>> 15)) >>> 0) / 4294967296; };
 const WARM = 0xffd08a, LAMP_GAP = 3;
+// A household's car: one of a few for each income (so a villa's is not a tenement's), always the same one for the
+// same household. { id, ride, name }.
+const TIER = { low: 0, medium: 1, high: 2 }, rides = {};
+export function carOf(city, hid) {
+  const L = city.folk.home(hid); if (!L) return null;
+  const tier = TIER[city.kinds[L.kind].wealth] ?? 1, slot = tier * 4 + (hid % 4), id = `car-h${slot}`, ride = (rides[id] ||= makeRide(rng(slot * 7919 + 101), tier));
+  return { id, ride, name: CAR_TYPES[ride.type].name };
+}
+
+// A person's look on the street: one of a few for each income, sex and age (so a person always looks the same, and
+// only a handful of walkers are ever drawn). { id, look }.
+const looks = {};
+export function lookOf(city, p) {
+  const tier = TIER[city.kinds[p.L.kind].wealth] ?? 1, v = (p.pid * 7 + (p.pid >> 8)) % 3, id = `folk-${tier}${p.sex}${v}`;
+  return { id, look: (looks[id] ||= makeLook(rng(tier * 131 + v * 17 + (p.sex === 'f' ? 7 : 0) + 5), tier, p.sex)) };
+}
+
 // a street lamp: a slim pole and an arm reaching over the road, drawn at double size (shown at half)
 function lampArt(scene) {
   if (scene.textures.exists('lamp')) return;
@@ -5011,10 +4974,14 @@ export class Net {
     };
     const armsAt = new Map();
     for (const k of roads) {
-      const [x, y] = k.split(',').map(Number), a = place('road', roads, x, y, (o) => drawRoad({ ...o, tier: 'low' }), 3.1);
+      const [x, y] = k.split(',').map(Number), a = place('road', roads, x, y, (o) => drawRoad({ ...o, tier: 'low' }), 3.1, terrain[y]?.[x] === 'w' ? { bridge: true } : {}); // over water: a bridge
       this.tiles.set(k, 'road'); armsAt.set(k, a); if (a.length >= 3) this.cross.add(k);
     }
-    for (const k of power) { const [x, y] = k.split(',').map(Number); place('power', power, x, y, (o) => drawPower(o), 3.5, roads.has(k) ? { pole: false } : {}); if (!roads.has(k)) this.tiles.set(k, 'power'); } // over a road, just the cables
+    // A line over a road: crossing it, just the cables; running along a straight street, the pole stands on the far
+    // pavement with its arm out over the carriageway (and the street's lamps keep to the near side: see below).
+    const straight = (a) => a.length === 2 && DIR[a[0]][0] === -DIR[a[1]][0] && DIR[a[0]][1] === -DIR[a[1]][1];
+    const along = (k) => { const a = armsAt.get(k), [x, y] = k.split(',').map(Number), l = arms(power, x, y); return !!a && straight(a) && l.length > 0 && l.every((s) => !!DIR[s][0] === !!DIR[a[0]][0]); };
+    for (const k of power) { const [x, y] = k.split(',').map(Number); place('power', power, x, y, (o) => drawPower(o), 3.5, !roads.has(k) ? {} : along(k) ? { side: DIR[armsAt.get(k)[0]][0] ? [0, -0.42] : [-0.42, 0] } : { pole: false }); if (!roads.has(k)) this.tiles.set(k, 'power'); }
     // Lamps: one on a corner of each junction, then one every LAMP_GAP tiles along the streets leading away from it,
     // on alternate sides. None is put within two tiles of another, so a junction never gets a cluster.
     const dist = new Map(), queue = [...(this.cross.size ? this.cross : [...roads].slice(0, 1))], lamps = [];
@@ -5024,7 +4991,7 @@ export class Net {
       if (n % LAMP_GAP === 0 && !lamps.some(([lx, ly]) => Math.max(Math.abs(lx - x), Math.abs(ly - y)) <= 2)) {
         lamps.push([x, y]);
         if (a.length !== 2 || DIR[a[0]][0] !== -DIR[a[1]][0] || DIR[a[0]][1] !== -DIR[a[1]][1]) this.lamp(x, y, -0.4, -0.4); // a junction, bend or street end: on the far corner
-        else { const d = DIR[a[0]], s = (n / LAMP_GAP) % 2 ? 1 : -1; this.lamp(x, y, -d[1] * 0.42 * s, d[0] * 0.42 * s); }
+        else { const d = DIR[a[0]], s = power.has(k) && along(k) ? (d[0] || -d[1]) : (n / LAMP_GAP) % 2 ? 1 : -1; this.lamp(x, y, -d[1] * 0.42 * s, d[0] * 0.42 * s); } // (beside a line: the side the poles are not on)
       }
       for (const s of a) { const j = K(x + DIR[s][0], y + DIR[s][1]); if (!dist.has(j)) { dist.set(j, n + 1); queue.push(j); } }
     }
@@ -6130,9 +6097,16 @@ export class Sea {
     for (let h = 0; h < q.length; h++) { const k = q[h], x = k % n, y = (k / n) | 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < n && Y < n && dist[Y * n + X] > dist[k] + 1) { dist[Y * n + X] = dist[k] + 1; q.push(Y * n + X); } } }
     const sea = new Uint8Array(n * n);
     for (const b of bodies) if (b.edge && b.tiles.length >= 150) for (const k of b.tiles) sea[k] = 1;
-    this.map = { n, dist, sea, ok: (x, y, d) => x >= 0 && y >= 0 && x < n && y < n && sea[y * n + x] && dist[y * n + x] >= d };
+    this.shut = new Uint8Array(n * n); // tiles a bridge stands on or beside: no ship goes there (see bridges)
+    this.map = { n, dist, sea, ok: (x, y, d) => x >= 0 && y >= 0 && x < n && y < n && sea[y * n + x] && dist[y * n + x] >= d && !this.shut[y * n + x] };
     this.ports = []; for (let i = 0; i < n; i++) for (const [x, y] of [[i, 0], [i, n - 1], [0, i], [n - 1, i]]) if (this.map.ok(x, y, 2)) this.ports.push([x, y]);
     this.open = []; for (let i = 0; i < n * n; i++) if (this.map.ok(i % n, (i / n) | 0, 3)) this.open.push([i % n, (i / n) | 0]);
+  }
+
+  // the town's bridges ('x,y' of every road tile over water): a ship's way is found round them, or not at all
+  bridges(set) {
+    if (!this.map) return; const n = this.map.n; this.shut.fill(0);
+    for (const k of set) { const [x, y] = k.split(',').map(Number); for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (x + i >= 0 && y + j >= 0 && x + i < n && y + j < n) this.shut[(y + j) * n + x + i] = 1; }
   }
 
   stop() {
@@ -6262,7 +6236,11 @@ export class Sea {
 //                          road are counted, and a jammed street drags down the land beside it and wears on its buildings
 //   fire                   a building catches fire and burns for a while. Close to a fire station the fire is put
 //                          out and the building saved; further out (the station's second, wider ring) the building
-//                          is lost but the fire is held there; beyond that it may jump to the buildings beside it
+//                          is lost but the fire is held there; beyond that it may jump to the buildings beside it.
+//                          No fire starts until the town has had a fire station (see onboarding in economy.json)
+//   what residents demand  past a certain size the town expects a school, a fire station, police and a hospital: homes
+//                          out of their reach are under stress and fewer people want to move in (demands)
+//   bridges                a road over water is a bridge: dearer to build and keep. Pipes and power lines may follow it
 import { packLots, makeLot, lotKey, flatEnough, span, hash } from 'slop/lots.js';
 import { People } from 'slop/people.js';
 
@@ -6277,12 +6255,12 @@ const BUILT = new Set(['building', 'built', 'abandoned', 'rubble']); // a lot in
 export class City {
   constructor(E, terrain, { seed = 1, mode = 'normal' } = {}) {
     const n = terrain.length, n2 = n * n;
-    Object.assign(this, { E, t: terrain, n, seed, mode, ticks: 0, lost: false, low: 0, yearNet: 0, spent: 0, nextId: 1, accrued: 0, lastMonth: 0, refunded: 0, roadVer: 0, mapVer: 0 });
+    Object.assign(this, { E, t: terrain, n, seed, mode, ticks: 0, lost: false, low: 0, yearNet: 0, spent: 0, nextId: 1, accrued: 0, lastMonth: 0, refunded: 0, roadVer: 0, mapVer: 0, kindled: !E.onboarding.fires_wait_for_first_station });
     this.rs = (Math.imul(seed | 0, 2654435761) + 12345) >>> 0;
     this.coins = E.start.coins[mode] ?? E.start.coins.normal;
     this.tax = { r: E.tax.rate.default, c: E.tax.rate.default, i: E.tax.rate.default };
     this.funding = Object.fromEntries(Object.keys(SERVICES).map((k) => [k, E.services.funding.default]));
-    this.zones = new Map(); this.roads = new Set(); this.lines = new Set(); this.pipes = new Set();
+    this.zones = new Map(); this.roads = new Set(); this.lines = new Set(); this.pipes = new Set(); this.bridges = new Set(); // bridges: the road tiles that stand over water
     this.civics = new Map(); this.civicAt = new Map(); this.lots = new Map(); this.lotAt = new Map(); this.caps = new Map();
     this.dem = { r: 0, c: 0, i: 0 }; this.raw = { r: 0, c: 0, i: 0 }; this.history = []; this.trends = []; this.events = [];
     this.f = { road: new Uint8Array(n2).fill(255), power: new Uint8Array(n2), water: new Uint8Array(n2) };
@@ -6420,6 +6398,7 @@ export class City {
   census() {
     const s = { residents: 0, jobs: { c: 0, i: 0 }, lots: { empty: 0, building: 0, built: 0, abandoned: 0, rubble: 0 }, need: { power: 0, water: 0 }, tiles: { r: 0, c: 0, i: 0 } };
     const sum = { value: 0, pollution: 0, crime: 0, traffic: 0, cover: 0, edu: 0, health: 0, police: 0, fire: 0 }; let homes = 0, calm = 0, standing = 0;
+    const min = this.E.services.cover_min, lack = Object.fromEntries(Object.keys(SERVICES).map((k) => [k, { p: 0, x: 0, y: 0 }])); // the residents out of each service's reach, and where they live
     for (const z of this.zones.values()) s.tiles[z]++;
     for (const L of this.lots.values()) {
       s.lots[L.state]++;
@@ -6427,7 +6406,7 @@ export class City {
       if (L.state !== 'built') continue;
       standing++; calm += Math.min(1, L.stress / 0.9);
       const b = this.kinds[L.kind], p = this.cap(L) * L.occ;
-      if (L.zone === 'r') { s.residents += p; homes += p; sum.value += this.avg(this.f.value, L) * p; sum.pollution += this.avg(this.f.pollution, L) * p; sum.crime += this.avg(this.f.crime, L) * p; sum.traffic += this.max(this.f.jam, L) * p; for (const [kind, k] of Object.entries(SERVICES)) { const v = Math.min(1, this.max(this.f[k], L)); sum[k] += v * p; sum.cover += v / 4 * p; } }
+      if (L.zone === 'r') { s.residents += p; homes += p; sum.value += this.avg(this.f.value, L) * p; sum.pollution += this.avg(this.f.pollution, L) * p; sum.crime += this.avg(this.f.crime, L) * p; sum.traffic += this.max(this.f.jam, L) * p; for (const [kind, k] of Object.entries(SERVICES)) { const v = Math.min(1, this.max(this.f[k], L)); sum[k] += v * p; sum.cover += v / 4 * p; if (v < min) { const o = lack[kind]; o.p += p; o.x += (L.x + L.a / 2) * p; o.y += (L.y + L.b / 2) * p; } } }
       else s.jobs[L.zone] += p;
       if (this.max(this.f.power, L) > 0) s.need.power += b.power;
       if (this.max(this.f.water, L) > 0) s.need.water += b.water;
@@ -6436,6 +6415,8 @@ export class City {
     s.unemployment = s.workers > this.E.decay.stress.no_jobs.min_people ? Math.max(0, (s.workers - s.jobsAll) / s.workers) : 0;
     s.vacancy = s.jobsAll > this.E.decay.stress.no_jobs.min_people ? Math.max(0, (s.jobsAll - s.workers) / s.jobsAll) : 0;
     s.served = { power: s.need.power ? Math.min(1, this.supply.power / s.need.power) : 1, water: s.need.water ? Math.min(1, this.supply.water / s.need.water) : 1 };
+    s.unserved = {}; s.unservedAt = {}; // the share of residents with no school (fire station, ...) in reach, and the middle of where they live
+    for (const [k, o] of Object.entries(lack)) { s.unserved[k] = homes ? o.p / homes : 0; s.unservedAt[k] = o.p ? [o.x / o.p, o.y / o.p] : null; }
     s.homes = Object.fromEntries(Object.entries(sum).map(([k, v]) => [k, homes ? v / homes : 0])); // what the average resident lives with
     s.mood = standing ? 1 - (calm + s.lots.abandoned) / standing : null; // 1 is content, 0 is leaving; nothing to say before there is a town
     s.abandoned = s.lots.abandoned / Math.max(1, s.lots.built + s.lots.abandoned);
@@ -6451,7 +6432,8 @@ export class City {
     this.raw = {
       r: Math.max(D.r.floor, D.r.base * Math.max(0, 1 - s.residents / D.r.base_fades_by_residents)) + D.r.jobs_weight * (s.jobsAll - s.workers) / Math.max(s.workers, 40) + tax('r')
         + D.services.per_covered_share * s.homes.cover + Math.min(D.parks.max, parks * D.parks.per_park_per_100_residents * 100 / Math.max(100, s.residents))
-        + D.r.pollution_per_point * s.homes.pollution + D.r.crime_per_point * s.homes.crime + D.r.traffic_per_point * s.homes.traffic,
+        + D.r.pollution_per_point * s.homes.pollution + D.r.crime_per_point * s.homes.crime + D.r.traffic_per_point * s.homes.traffic
+        + Object.keys(SERVICES).reduce((a, k) => a + E.demands[k].demand_per_share * this.expects(k) * s.unserved[k], 0), // word gets round that there is no school
       c: (cWant - s.jobs.c) / Math.max(cWant, 10) + tax('c') + D.c.crime_per_point * s.homes.crime,
       i: (iWant - s.jobs.i) / Math.max(iWant, 20) + tax('i'),
     };
@@ -6459,6 +6441,8 @@ export class City {
     for (const z of ZONES) this.dem[z] += (clamp(this.raw[z]) - this.dem[z]) * ease;
   }
 
+  // How strongly the town now expects a service: 0 below the size at which people start to ask for it, rising to 1
+  expects(kind) { const D = this.E.demands, from = D[kind].from_residents; return clamp((this.stats.residents - from) / (from * (D.full_at - 1)), 0, 1); }
   // what this lot is short of to hold a building of this kind
   missing(kind, L) {
     const { f, E } = this, out = [];
@@ -6484,14 +6468,14 @@ export class City {
     return { cap: 1, want };
   }
   // A power line under a lot that is about to be built on goes: the building carries the power itself. Its cost comes back.
-  begin(L, kind, value) {
-    const under = []; this.tiles(L, (_, x, y) => { if (this.lines.has(K(x, y))) under.push(K(x, y)); });
-    if (under.length) {
-      const N = this.E.networks.power, back = Math.round(under.length * N.build * N.refund_when_built_over * 100) / 100;
-      for (const k of under) this.lines.delete(k);
-      this.coins += back; this.refunded += back; this.say('refund', kind, L); Object.assign(this.events.at(-1), { n: under.length, coins: back });
-    }
-    this.start(L, kind, value);
+  begin(L, kind, value) { this.unwire(L, kind); this.start(L, kind, value); }
+  // the power lines under o (a lot, or a civic building's footprint) are taken away and paid back; kind: what is going up there
+  unwire(o, kind) {
+    const under = []; this.tiles(o, (_, x, y) => { if (this.lines.has(K(x, y))) under.push(K(x, y)); });
+    if (!under.length) return;
+    const N = this.E.networks.power, back = Math.round(under.length * N.build * N.refund_when_built_over * 100) / 100;
+    for (const k of under) this.lines.delete(k);
+    this.coins += back; this.refunded += back; this.say('refund', kind, o); Object.assign(this.events.at(-1), { n: under.length, coins: back });
   }
   start(L, kind, value) { Object.assign(L, { state: 'building', kind, value, t: this.kinds[kind].build_weeks, total: this.kinds[kind].build_weeks, occ: 0, dark: 0, dry: 0, why: [], stress: 0, fire: null, face: this.facing(L) }); }
   // Which way a building going up on this lot turns its front. Of a lot's four sides the viewer sees two: 'y' (the
@@ -6532,6 +6516,9 @@ export class City {
     if (L.dark >= T.no_power_after_weeks.weeks) add(T.no_power_after_weeks.stress, 'power');
     if (L.dry >= T.no_water_after_weeks.weeks) add(T.no_water_after_weeks.stress, 'water');
     for (const m of this.missing(L.kind, L)) if (m in SERVICES) add(T.lost_a_need, m);
+    if (L.zone === 'r') for (const k of Object.keys(SERVICES)) { // what a town this size expects to have near home
+      const e = this.expects(k); if (e > 0 && !why.includes(k) && !(this.max(f[SERVICES[k]], L) >= E.services.cover_min)) add(E.demands[k].stress * e, k);
+    }
     const d = this.dem[L.zone], nd = T.negative_demand;
     if (d < nd.per_point_below) add((nd.per_point_below - d) * nd.stress_per_point, 'demand');
     if (this.tax[L.zone] > T.tax_above.rate) add((this.tax[L.zone] - T.tax_above.rate) * T.tax_above.stress_per_point * E.tax.wealth_sensitivity[b.wealth], 'tax');
@@ -6545,15 +6532,15 @@ export class City {
 
   // --- decay: stressed buildings are abandoned; abandoned ones are moved back into, or fall down; fires ---
   decay(dw) {
-    const { E, stats: s } = this, Dc = E.decay, A = Dc.abandoned, F = E.fire;
+    const { E, stats: s } = this, Dc = E.decay, A = Dc.abandoned, F = E.fire, luck = this.week < E.onboarding.calm_weeks ? 0 : Dc.base_per_week; // a new town loses nothing to bad luck alone
     for (const L of this.lots.values()) {
       if (L.state === 'built') {
         const b = this.kinds[L.kind];
         L.dark = this.max(this.f.power, L) > 0 && (s.served.power >= 1 || this.rand() < s.served.power) ? 0 : L.dark + dw;
         L.dry = !b.needs.includes('water') || (this.max(this.f.water, L) > 0 && (s.served.water >= 1 || this.rand() < s.served.water)) ? 0 : L.dry + dw;
         const { st, why } = this.stressOf(L); L.stress = st; L.why = why;
-        if (this.rand() < (Dc.base_per_week + st * Dc.per_stress) * dw) { L.state = 'abandoned'; L.t = 0; L.occ = 0; this.say('abandoned', why[0] || 'luck', L); continue; }
-        if (!L.fire && this.rand() < F.per_week * dw * (L.zone === 'i' ? F.industry_factor : 1)) this.ignite(L);
+        if (this.rand() < (luck + st * Dc.per_stress) * dw) { L.state = 'abandoned'; L.t = 0; L.occ = 0; this.say('abandoned', why[0] || 'luck', L); continue; }
+        if (this.kindled && !L.fire && this.rand() < F.per_week * dw * (L.zone === 'i' ? F.industry_factor : 1)) this.ignite(L); // (kindled: the town has had a fire station)
       } else if (L.state === 'abandoned') {
         L.t += dw; L.dark = L.dry = 0;
         const { st, why } = this.stressOf(L); L.stress = st; L.why = why;
@@ -6632,7 +6619,7 @@ export class City {
 
   // --- money: a share of the year's taxes and upkeep builds up every tick and is banked at the end of each month ---
   money(dw) {
-    const { E } = this, W = E.time.weeks_per_year, N = E.networks, income = { r: 0, c: 0, i: 0 }, upkeep = { roads: this.roads.size * N.road.upkeep, power: this.lines.size * N.power.upkeep, water: this.pipes.size * N.pipe.upkeep, services: 0, parks: 0 };
+    const { E } = this, W = E.time.weeks_per_year, N = E.networks, income = { r: 0, c: 0, i: 0 }, upkeep = { roads: this.roads.size * N.road.upkeep + this.bridges.size * (N.road.bridge.upkeep - N.road.upkeep), power: this.lines.size * N.power.upkeep, water: this.pipes.size * N.pipe.upkeep, services: 0, parks: 0 };
     for (const L of this.lots.values()) if (L.state === 'built') { const b = this.kinds[L.kind]; income[L.zone] += this.cap(L) * L.occ * E.tax.per_capita[L.zone] * this.rate(L.kind) * this.tax[L.zone] / 100; }
     for (const c of this.civics.values()) {
       const u = this.spec(c.kind);
@@ -6739,23 +6726,21 @@ export class City {
     return false;
   }
   planNet(kind, list) {
-    const N = this.E.networks, ok = [], bridged = new Set(); let cost = 0, why = '';
-    const set = kind === 'road' ? this.roads : kind === 'power' ? this.lines : this.pipes, other = kind === 'road' ? this.lines : this.roads, mine = new Set(list.map(([x, y]) => K(x, y)));
-    const both = (x, y) => { const k = K(x, y); return (set.has(k) || mine.has(k)) && other.has(k); }; // a road with a line over it
+    const N = this.E.networks, ok = [], bridged = new Set(); let cost = 0, why = '', spans = 0; // spans: tiles of bridge
+    const set = kind === 'road' ? this.roads : kind === 'power' ? this.lines : this.pipes;
     for (const [x, y] of list) {
       const k = K(x, y), wet = this.inb(x, y) && this.water(x, y);
       let bad = !this.inb(x, y) ? 'Off the map' : set.has(k) ? 'Already here' : '';
       if (!bad && kind === 'power' && !wet && (this.civicAt.has(k) || !this.free(x, y))) { ok.push([x, y]); bridged.add(k); continue; } // across a standing building: the building carries the power, so no line and no charge
-      if (!bad && kind === 'pipe') bad = wet ? 'Pipes need ground' : '';
-      else if (!bad) {
-        bad = wet ? (kind === 'road' ? 'Roads need ground. No bridges' : this.narrow(x, y) ? '' : 'Too wide for a power line to cross') : this.civicAt.has(k) ? 'A building is here' : !this.free(x, y) ? 'Demolish the building first' : '';
-        if (!bad && other.has(k) && D4.some(([dx, dy]) => both(x + dx, y + dy))) bad = 'Power lines cross a road, they do not run along it';
-      }
-      if (bad) { why ||= bad; mine.delete(k); continue; }
-      ok.push([x, y]);
-      cost += kind === 'power' ? (wet ? N.power.over_water : N.power.build) : N[kind].build + N[kind].slope_extra_per_level * this.slope(x, y);
+      const deck = wet && this.roads.has(k); // a bridge is here: pipes and power lines may follow it across
+      if (!bad && kind === 'pipe') bad = wet && !deck ? 'Pipes need ground, or a bridge to cross on' : '';
+      else if (!bad && kind === 'power') bad = wet ? (deck || this.narrow(x, y) ? '' : 'Too wide for a power line to cross without a bridge') : '';
+      else if (!bad && !wet) bad = this.civicAt.has(k) ? 'A building is here' : !this.free(x, y) ? 'Demolish the building first' : ''; // (a road over water is a bridge)
+      if (bad) { why ||= bad; continue; }
+      ok.push([x, y]); if (kind === 'road' && wet) spans++;
+      cost += kind === 'power' ? (wet && !deck ? N.power.over_water : N.power.build) : kind === 'road' && wet ? N.road.bridge.build : N[kind].build + N[kind].slope_extra_per_level * this.slope(x, y);
     }
-    return { ok, cost, why, bridged: bridged.size, do: () => { for (const [x, y] of ok) if (!bridged.has(K(x, y))) set.add(K(x, y)); if (kind === 'road') { this.roadVer++; this.unzone(ok); this.repack(); } } }; // a new street may turn the empty lots beside it
+    return { ok, cost, why, bridged: bridged.size, spans, do: () => { for (const [x, y] of ok) if (!bridged.has(K(x, y))) { set.add(K(x, y)); if (kind === 'road' && this.water(x, y)) this.bridges.add(K(x, y)); } if (kind === 'road') { this.roadVer++; this.unzone(ok); this.repack(); } } }; // a new street may turn the empty lots beside it
   }
 
   // a civic building's footprint when the pointer is on (x, y): that tile is its front corner
@@ -6765,13 +6750,13 @@ export class City {
     for (let j = 0; j < fp.b; j++) for (let i = 0; i < fp.a; i++) cells.push([fp.x + i, fp.y + j]);
     for (const [x, y] of cells) {
       const k = K(x, y);
-      why ||= !this.inb(x, y) ? 'Off the map' : this.water(x, y) ? 'That needs ground' : this.roads.has(k) || this.lines.has(k) ? 'A road or power line is in the way' : this.civicAt.has(k) || !this.free(x, y) ? 'A building is in the way' : '';
+      why ||= !this.inb(x, y) ? 'Off the map' : this.water(x, y) ? 'That needs ground' : this.roads.has(k) ? 'A road is in the way' : this.civicAt.has(k) || !this.free(x, y) ? 'A building is in the way' : '';
       if (D4.some(([dx, dy]) => this.inb(x + dx, y + dy) && this.water(x + dx, y + dy))) shore = true;
     }
     why ||= !flatEnough(this.t, fp.x, fp.y, fp.a, fp.b) ? 'Too steep here' : u.where === 'shore' && !shore ? 'A water pump must stand beside water' : '';
     return {
       ok: why ? [] : cells, cost: u.build, why, footprint: fp,
-      do: () => { const c = { id: this.nextId++, kind, ...fp, turn: !!o.turn, seed: 1 + Math.floor(this.rand() * 1e6) }; this.civics.set(c.id, c); for (const [x, y] of cells) this.civicAt.set(K(x, y), c.id); this.unzone(cells); },
+      do: () => { const c = { id: this.nextId++, kind, ...fp, turn: !!o.turn, seed: 1 + Math.floor(this.rand() * 1e6) }; this.civics.set(c.id, c); for (const [x, y] of cells) this.civicAt.set(K(x, y), c.id); this.unwire(fp, kind); this.unzone(cells); if (kind === 'fire') this.kindled = true; }, // (a line under it goes, paid back: the building carries the power)
     };
   }
 
@@ -6784,7 +6769,7 @@ export class City {
       if (this.civicAt.has(k)) { civ.add(this.civicAt.get(k)); hit = true; }
       if (L && L.state !== 'empty') { if (!lots.has(L)) { lots.add(L); cost += L.a * L.b * (L.state === 'abandoned' ? B.abandoned_per_tile : L.state === 'rubble' ? B.rubble_per_tile : B.building_per_tile); } hit = true; }
       else if (this.zones.has(k)) { zoned.push([x, y]); hit = true; }
-      if (this.roads.has(k)) { roads.push(k); cost += N.road.remove; hit = true; }
+      if (this.roads.has(k)) { roads.push(k); cost += N.road.remove; hit = true; if (this.bridges.has(k) && this.pipes.has(k)) { pipes.push(k); cost += N.pipe.remove; } } // a bridge takes the pipe slung under it
       if (this.lines.has(k)) { lines.push(k); cost += N.power.remove; hit = true; }
       if (!hit && this.pipes.has(k)) { pipes.push(k); cost += N.pipe.remove; hit = true; }
       if (hit) ok.push([x, y]);
@@ -6795,7 +6780,7 @@ export class City {
       do: () => {
         for (const id of civ) { const c = this.civics.get(id); this.tiles(c, (_, x, y) => this.civicAt.delete(K(x, y))); this.civics.delete(id); }
         for (const L of lots) { this.lots.delete(L.key); this.tiles(L, (_, x, y) => zoned.push([x, y])); }
-        for (const k of roads) this.roads.delete(k); if (roads.length) this.roadVer++; for (const k of lines) this.lines.delete(k); for (const k of pipes) this.pipes.delete(k);
+        for (const k of roads) { this.roads.delete(k); this.bridges.delete(k); } if (roads.length) this.roadVer++; for (const k of lines) this.lines.delete(k); for (const k of pipes) this.pipes.delete(k);
         for (const [x, y] of zoned) { this.zones.delete(K(x, y)); this.caps.delete(K(x, y)); }
         this.repack();
       },
@@ -6820,12 +6805,21 @@ export class City {
     const add = (code, on, n, at) => { if (on) out.push({ code, n, at }); }; // at: a tile to go and look at
     add('bankrupt', this.lost); add('debt', this.coins < 0 && !this.lost);
     const burning = lots.filter((L) => L.fire); add('fire', burning.length > 0, burning.length, burning[0] && [burning[0].x + burning[0].a / 2, burning[0].y + burning[0].b / 2]);
+    // a new town's first steps, one at a time: a road, zones, power; then the wait, work for the people, and water
+    const begun = lots.length > empty.length, D = this.E.demands;
+    add('start-road', !this.roads.size && !this.zones.size && !this.civics.size);
+    add('start-zone', this.roads.size > 0 && !this.zones.size);
     add('noplant', this.zones.size > 0 && !this.supply.power);
     add('power', this.supply.power > 0 && s.served.power < 1, Math.round((1 - s.served.power) * 100));
     add('unpowered', this.supply.power > 0 && empty.some((L) => L.why?.[0] === 'power'));
     add('noroad', empty.filter((L) => L.why?.[0] === 'road').length > 0, empty.filter((L) => L.why?.[0] === 'road').length);
+    add('start-grow', !begun && this.supply.power > 0 && empty.some((L) => !L.why?.length));
+    add('start-jobs', s.tiles.r > 0 && !s.tiles.c && !s.tiles.i);
+    add('start-water', s.lots.built >= 6 && !this.supply.water);
     add('water', s.served.water < 1 && s.need.water > 0, Math.round((1 - s.served.water) * 100));
     add('nowater', lots.some((L) => L.state === 'built' && L.why?.includes('water')));
+    // what a town this size expects: said a little before it begins to hurt (soon), and from then on as trouble
+    for (const k of ['school', 'fire', 'police', 'hospital']) if (s.residents >= D[k].from_residents * D.warn_at && s.unserved[k] > D.warn_share) out.push({ code: 'need-' + k, n: Math.round(s.unserved[k] * 100), at: s.unservedAt[k], soon: !(this.expects(k) > 0) });
     add('abandoned', s.abandoned > 0.05, Math.round(s.abandoned * 100));
     add('tax', ZONES.some((z) => this.tax[z] > this.E.decay.stress.tax_above.rate));
     add('jobs', s.unemployment > this.E.decay.stress.no_jobs.unemployment_above, Math.round(s.unemployment * 100));
@@ -6840,14 +6834,14 @@ export class City {
   // --- keeping a town: plain data out, a City back ---
   toJSON() {
     const lots = [...this.lots.values()].filter((L) => L.state !== 'empty').map(({ x, y, a, b, zone, state, kind, value, t, total, occ, dark, dry, face, fire }) => ({ x, y, a, b, zone, state, kind, value, t, total, occ, dark, dry, face: face ?? undefined, fire: fire ? { ...fire } : undefined }));
-    return { v: 1, seed: this.seed, mode: this.mode, ticks: this.ticks, rs: this.rs, coins: this.coins, tax: this.tax, funding: this.funding, dem: this.dem, low: this.low, lost: this.lost, yearNet: this.yearNet, spent: this.spent, nextId: this.nextId, accrued: this.accrued, lastMonth: this.lastMonth, refunded: this.refunded,
+    return { v: 1, seed: this.seed, mode: this.mode, ticks: this.ticks, rs: this.rs, coins: this.coins, tax: this.tax, funding: this.funding, dem: this.dem, low: this.low, lost: this.lost, yearNet: this.yearNet, spent: this.spent, nextId: this.nextId, accrued: this.accrued, lastMonth: this.lastMonth, refunded: this.refunded, kindled: this.kindled,
       zones: [...this.zones], roads: [...this.roads], lines: [...this.lines], pipes: [...this.pipes], civics: [...this.civics.values()].map(({ works, ...c }) => c), caps: [...this.caps], lots, history: this.history, trends: this.trends, folk: this.folk.toJSON() };
   }
   clone() { return City.from(this.E, this.t, JSON.parse(JSON.stringify(this.toJSON()))); } // through the saved form, as a reload would
   static from(E, terrain, d) {
     const c = new City(E, terrain, { seed: d.seed, mode: d.mode });
-    Object.assign(c, { ticks: d.ticks, rs: d.rs, coins: d.coins, tax: { ...d.tax }, funding: { ...d.funding }, dem: { ...d.dem }, low: d.low, lost: d.lost, yearNet: d.yearNet, spent: d.spent, nextId: d.nextId, accrued: d.accrued ?? 0, lastMonth: d.lastMonth ?? 0, refunded: d.refunded ?? 0, history: d.history.slice(), trends: (d.trends ?? []).slice() });
-    c.zones = new Map(d.zones); c.roads = new Set(d.roads); c.lines = new Set(d.lines); c.pipes = new Set(d.pipes); c.caps = new Map(d.caps);
+    Object.assign(c, { ticks: d.ticks, rs: d.rs, coins: d.coins, tax: { ...d.tax }, funding: { ...d.funding }, dem: { ...d.dem }, low: d.low, lost: d.lost, yearNet: d.yearNet, spent: d.spent, nextId: d.nextId, accrued: d.accrued ?? 0, lastMonth: d.lastMonth ?? 0, refunded: d.refunded ?? 0, kindled: d.kindled ?? (!E.onboarding.fires_wait_for_first_station || d.civics.some((v) => v.kind === 'fire') || d.lots.some((l) => l.fire)), history: d.history.slice(), trends: (d.trends ?? []).slice() });
+    c.zones = new Map(d.zones); c.roads = new Set(d.roads); c.lines = new Set(d.lines); c.pipes = new Set(d.pipes); c.caps = new Map(d.caps); for (const k of c.roads) if (c.water(...XY(k))) c.bridges.add(k);
     for (const v of d.civics) { c.civics.set(v.id, { ...v }); c.tiles(v, (_, x, y) => c.civicAt.set(K(x, y), v.id)); }
     for (const s of d.lots) { const L = { ...makeLot(terrain, d.seed, s.x, s.y, s.a, s.b, s.zone), ...s, fire: s.fire ? { ...s.fire } : null, stress: 0, why: [] }; L.key = lotKey(L); c.lots.set(L.key, L); }
     c.repack(); c.folk.load(d.folk); c.refresh();
@@ -7046,12 +7040,13 @@ export function narrow(water, inb, x0, y0) {
   return false;
 }
 // '' if the tool may go on this tile, else why not.
-export function netProblem(k, water, inb, x, y) {
+export function netProblem(k, water, inb, x, y, deck = false) { // deck: a bridge is on this tile already
   if (!inb(x, y)) return 'Off the map';
-  if (!water(x, y)) return '';
-  if (k === 'power') return narrow(water, inb, x, y) ? '' : 'Too wide for a power line to cross';
+  if (!water(x, y) || deck) return '';
+  if (k === 'road') return ''; // over water a road is a bridge
+  if (k === 'power') return narrow(water, inb, x, y) ? '' : 'Too wide for a power line to cross without a bridge';
   if (isCivic(k)) return `${civicName(k)} needs ground`;
-  return k === 'pipe' ? 'Pipes need ground' : 'Roads need ground. No bridges';
+  return 'Pipes need ground, or a bridge to cross on';
 }
 //# sourceURL=slop-town/src/tools.js
 // The graphs: a window of line charts, one tab for each thing worth watching (people, money, demand, mood, crime,
@@ -7221,14 +7216,15 @@ export function createTrends($, getCity) {
 }
 //# sourceURL=slop-town/src/trends.js
 // The panels around the map that explain the town: the map-view tabs and their legend, the budget (taxes, service
-// funding, the year's income and costs), the inspector (what is on a tile and what it needs), the list of things that
-// need attention, and passing messages. Plain DOM; the scene tells it what to show.
+// funding, the year's income and costs), the inspector (what is on a tile and what it needs), the mayor's advisor (who
+// says what needs attention, the most pressing thing first), and passing messages. Plain DOM; the scene tells it what
+// to show.
 import { VIEWS, VIEW_GROUPS, groupOf, view, css } from 'slop/overlay.js';
 import { ZONES, SERVICES } from 'slop/sim.js';
 import { NAMES } from 'slop/buildings.js';
 import { CIVIC } from 'slop/civic.js';
 import { fmt, signed, getPeriod, setPeriod, perPeriod } from 'slop/hud.js';
-import { VIEW_ICONS, GROUP_ICONS, BACK_ICON, BUDGET_ICON, GRAPH_ICON, MENU_ICON, LAYERS_ICON, BULLDOZER, BELL, CHEVRON, FULL_ICON, UNFULL_ICON } from 'slop/icons.js';
+import { VIEW_ICONS, GROUP_ICONS, BACK_ICON, BUDGET_ICON, GRAPH_ICON, MENU_ICON, LAYERS_ICON, BULLDOZER, ADVISOR, ADVISOR_ICON, CHEVRON, FULL_ICON, UNFULL_ICON } from 'slop/icons.js';
 import { createTrends } from 'slop/trends.js';
 import { Notes, newsOf, popsOf } from 'slop/notes.js';
 import { createDetails } from 'slop/details.js';
@@ -7241,29 +7237,39 @@ export const WHY = {
   hospital: 'Needs a hospital in reach', police: 'Needs a police station in reach', fire: 'Needs a fire station in reach', value: 'Land value too low',
   tax: 'Taxes are too high', pollution: 'Too much pollution', crime: 'Too much crime', traffic: 'The road outside is jammed', jobs: 'Not enough jobs in town', workers: 'Not enough workers in town', luck: 'Fell out of use',
 };
-// alerts: text, the map view that shows it, and whether it is bad news, good news (a chance) or a nudge
+// What the advisor says about each thing the town reports (City.alerts): the words, the map view that shows it, and
+// how it is said: 'bad' (trouble now), 'nudge' (a new mayor's next step, or something the town will want soon), 'good' (a chance), or plain advice. A function
+// is given the alert's number and whether it is only on its way (soon).
+const want = (what, view) => (n, soon) => [soon ? `The town has grown: people are asking for ${what}. ${n}% of residents have none in reach` : `People are leaving for want of ${what}: ${n}% of residents have none in reach`, view, soon ? 'nudge' : 'bad'];
 const ALERT = {
   bankrupt: ['The town is bankrupt', null, 'bad'],
-  debt: ['In debt: nothing can be built until the coins are back above zero', null, 'bad'],
-  noplant: ['No power station yet: nothing will grow', 'power', 'bad'],
-  power: (n) => [`Power is ${n}% short: build another plant`, 'power', 'bad'],
-  unpowered: ['Some zoned land has no power in reach', 'power'],
-  noroad: (n) => [`${n} lot${n > 1 ? 's are' : ' is'} too far from a road`, null],
-  water: (n) => [`Water is ${n}% short: add a pump or tower`, 'water', 'bad'],
+  debt: ['We are in debt, Mayor: nothing can be built until the coins are back above zero', null, 'bad'],
+  fire: (n) => [n > 1 ? `${n} buildings are on fire!` : 'A building is on fire!', null, 'bad'],
+  'start-road': ['Welcome, Mayor. Every town starts with a road: pick Road and drag a line over open land', null, 'nudge'],
+  'start-zone': ['Now mark out land beside the road for homes, shops and industry: people build within 3 tiles of a road', null, 'nudge'],
+  noplant: ['Nothing will grow without power: build a power station, a little way from the homes (it smokes)', 'power', 'bad'],
+  power: (n) => [`Power is ${n}% short: we need another plant`, 'power', 'bad'],
+  unpowered: ['Some zoned land has no power in reach: zone up to it, or run a power line there', 'power'],
+  noroad: (n) => [`${n} lot${n > 1 ? 's are' : ' is'} too far from a road to be built on`, null],
+  'start-grow': ['Roads, land and power are in place. Give people a few weeks to arrive: the ▶▶ button hurries time along', null, 'nudge'],
+  'start-jobs': ['People need work near home: zone some shops and industry as well', null, 'nudge'],
+  'start-water': ['Without water only small buildings come: put up a water tower and run a pipe under the street', 'water', 'nudge'],
+  water: (n) => [`Water is ${n}% short: add a pump or a tower`, 'water', 'bad'],
   nowater: ['Buildings are going without water', 'water', 'bad'],
-  fire: (n) => [n > 1 ? `${n} buildings are on fire` : 'A building is on fire', null, 'bad'],
-  abandoned: (n) => [`${n}% of buildings are abandoned`, 'mood', 'bad'],
+  'need-school': want('a school', 'edu'), 'need-fire': want('a fire station', 'fire'), 'need-police': want('a police station', 'police'), 'need-hospital': want('a hospital', 'health'),
+  abandoned: (n) => [`${n}% of our buildings stand abandoned`, 'mood', 'bad'],
   tax: ['Taxes above 14% are driving people out', 'mood', 'bad'],
   jobs: (n) => [`${n}% of workers have no job: zone shops or industry`, null],
   workers: (n) => [`${n}% of jobs are unfilled: zone more homes`, null],
   traffic: (n) => [`${n} stretches of road are jammed: lay more streets, or bring work nearer to homes`, 'traffic', 'bad'],
   crime: ['Crime is high where people live: build police', 'crime', 'bad'],
-  pollution: ['Homes are choking on pollution', 'pollution', 'bad'],
-  losing: ['The town is losing money each year', null, 'bad'],
+  pollution: ['Homes are choking on smoke: keep industry and power stations away from them', 'pollution', 'bad'],
+  losing: ['We are spending more than we earn', null, 'bad'],
   'want-r': ['People want homes: zone more residential', null, 'good'],
   'want-c': ['Shops are wanted: zone more commercial', null, 'good'],
   'want-i': ['Industry is wanted: zone more industrial', null, 'good'],
 };
+const CALM = 'All is well, Mayor. Nothing needs you just now.';
 const article = (s) => (/^[aeiou]/.test(s) ? 'an ' : 'a ') + s;
 
 export function createUi($, on) {
@@ -7272,7 +7278,7 @@ export function createUi($, on) {
   try { folded = localStorage.getItem(COLLAPSED) === '1'; } catch { /* no storage */ }
 
   // --- map views ---
-  $('bud').innerHTML = BUDGET_ICON; $('gra').innerHTML = GRAPH_ICON; $('menu').innerHTML = MENU_ICON; $('vw').innerHTML = LAYERS_ICON; $('nt').insertAdjacentHTML('afterbegin', BELL); $('dozer').innerHTML = BULLDOZER;
+  $('bud').innerHTML = BUDGET_ICON; $('gra').innerHTML = GRAPH_ICON; $('menu').innerHTML = MENU_ICON; $('vw').innerHTML = LAYERS_ICON; $('nt').insertAdjacentHTML('afterbegin', ADVISOR_ICON); $('dozer').innerHTML = BULLDOZER;
   // full screen: the button (or F) takes the whole screen and gives it back. Hidden where the browser can't (an iPhone).
   { const b = $('full'), el = document.documentElement, can = !!(document.fullscreenEnabled ?? document.webkitFullscreenEnabled), now = () => !!(document.fullscreenElement ?? document.webkitFullscreenElement);
     const paint = () => { b.innerHTML = now() ? UNFULL_ICON : FULL_ICON; b.setAttribute('aria-pressed', String(now())); b.dataset.label = now() ? 'Leave full screen' : 'Full screen'; b.title = `${b.dataset.label} (F)`; };
@@ -7364,7 +7370,7 @@ export function createUi($, on) {
     el.classList.toggle('kept', !!spot);
     const a = city.at(at[0], at[1]), L = a.lot, c = a.civic, E = city.E, items = []; let title = 'Open land', sub = '';
     const bad = (t) => items.push(`<li class="bad">${t}</li>`), good = (t) => items.push(`<li class="good">${t}</li>`), say = (t) => items.push(`<li>${t}</li>`);
-    if (a.water) title = 'Water';
+    if (a.water) { title = a.road ? (a.line ? 'Bridge, with a power line along it' : 'Bridge') : a.line ? 'Power line over the water' : 'Water'; if (a.road) sub = `Upkeep ${fmt(E.networks.road.bridge.upkeep)} a year`; }
     else if (c) {
       const u = city.spec(c.kind); title = CIVIC[c.kind].name; sub = `Upkeep ${fmt(u.upkeep * (city.funding[c.kind] ?? 1))} a year`;
       if (u.makes) say(`Makes ${u.units} units of ${u.makes}`);
@@ -7389,9 +7395,9 @@ export function createUi($, on) {
         if (L.state === 'built' && L.dark > 0 && !L.why.includes('power')) bad('Power is cutting out');
       }
       if (L.fire) bad(`On fire: ${{ saved: 'a fire engine is on its way', contained: 'too far from a fire station to be saved, but the fire will be held here', wild: 'no fire station reaches it, and the fire may spread' }[L.fire.fate]}`);
-    } else if (a.road) title = a.line ? 'Road, with a power line across' : 'Road';
+    } else if (a.road) title = a.line ? 'Road, with a power line over it' : 'Road';
     else if (a.line) title = 'Power line';
-    if (a.pipe && !a.water) say(a.wet ? 'A water pipe runs under here' : 'A dry pipe runs under here: join it to a pump or tower');
+    if (a.pipe) say(a.wet ? 'A water pipe runs under here' : 'A dry pipe runs under here: join it to a pump or tower');
     const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`, cover = (v) => (v >= E.services.cover_min ? `${Math.round(v * 100)}%` : 'none');
     el.innerHTML = `${spot ? '<button class="ghost x" type="button" aria-label="Close">✕</button>' : ''}<h3>${title}</h3><div class="sub">${sub}</div>${items.length ? `<ul>${items.join('')}</ul>` : ''}
       ${a.water ? '' : `<dl>${row('Land value', Math.round(a.value))}${row('Pollution', Math.round(a.pollution))}${row('Crime', Math.round(a.crime))}${row('Power · water', `${a.power ? 'yes' : 'no'} · ${a.wet ? 'yes' : 'no'}`)}${row('School · hospital', `${cover(a.edu)} · ${cover(a.health)}`)}${row('Police · fire', `${cover(a.police)} · ${cover(a.fire)}`)}${row(a.road ? 'Traffic' : 'Traffic near by', Math.round(a.road ? a.traffic : a.jam))}</dl>`}${spot ? '' : '<p class="tip">Click to keep this open</p>'}`;
@@ -7408,11 +7414,12 @@ export function createUi($, on) {
   const hand = (name) => { $('hand').innerHTML = name ? `<b>${name}</b> in hand · <kbd>Esc</kbd> puts it down` : ''; $('hand').hidden = !name; $('hand').classList.toggle('busy', !!name); };
   hand(null);
 
-  // --- notifications: what needs attention and what has happened, in one list that can be folded away ---
-  $('notes-toggle').querySelector('.bell').innerHTML = BELL; $('notes-toggle').querySelector('.chev').innerHTML = CHEVRON;
+  // --- the advisor: what needs attention (the most pressing first, said out loud at the top) and what has just
+  // happened, in one list that can be folded away ---
+  $('notes-toggle').querySelector('.face').innerHTML = ADVISOR; $('notes-toggle').querySelector('.chev').innerHTML = CHEVRON;
   const alerts = () => {
     if (!city) return;
-    notes.setAlerts(city.alerts().map((a) => { const t = ALERT[a.code], [text, view, cls] = typeof t === 'function' ? t(a.n) : t; return { code: a.code, text, view: view || null, cls: cls || '', at: a.at || null }; }));
+    notes.setAlerts(city.alerts().filter((a) => ALERT[a.code]).map((a) => { const t = ALERT[a.code], [text, view, cls] = typeof t === 'function' ? t(a.n, a.soon) : t; return { code: a.code, text, view: view || null, cls: cls || '', at: a.at || null }; }));
     drawNotes();
   };
   const drawNotes = () => {
@@ -7423,15 +7430,16 @@ export function createUi($, on) {
     el.classList.toggle('folded', folded); el.classList.toggle('empty', !items.length); el.classList.toggle('fresh', fresh);
     $('notes-toggle').setAttribute('aria-expanded', String(!folded)); $('notes-count').textContent = items.length; $('notes-count').hidden = !items.length; $('nt-count').textContent = items.length; $('nt-count').hidden = !items.length; $('menu').classList.toggle('has', items.length > 0); $('notes-clear').hidden = !items.length || folded;
     const top = list.scrollTop;
-    list.innerHTML = items.map((i) => `<li data-key="${i.key}"${i.view ? ` data-view="${i.view}"` : ''}${i.at ? ` data-at="${i.at.join(',')}"` : ''} class="${i.cls}" title="${i.text}${i.at ? ' (click to go there)' : i.view ? ` (shows the ${view(i.view).name.toLowerCase()} map)` : ''}"><span class="t">${i.text}</span><button class="x" type="button" aria-label="Dismiss">✕</button></li>`).join('');
+    // the first is what the advisor is saying; the rest wait their turn under it. With nothing to say, a word of calm.
+    list.innerHTML = items.map((i, at) => `<li data-key="${i.key}"${i.view ? ` data-view="${i.view}"` : ''}${i.at ? ` data-at="${i.at.join(',')}"` : ''} class="${i.cls}${at ? '' : ' say'}" title="${i.text}${i.at ? ' (click to go there)' : i.view ? ` (shows the ${view(i.view).name.toLowerCase()} map)` : ''}"><span class="t">${i.text}</span><button class="x" type="button" aria-label="Dismiss">✕</button></li>`).join('') || `<li class="calm say"><span class="t">${CALM}</span></li>`;
     list.scrollTop = top;
   };
   $('notes-toggle').addEventListener('click', () => { folded = !folded; try { localStorage.setItem(COLLAPSED, folded ? '1' : '0'); } catch { /* no storage */ } lastNotes = ''; drawNotes(); });
   $('notes-clear').addEventListener('click', () => { notes.clear(); drawNotes(); });
   $('notes-list').addEventListener('click', (e) => {
-    const li = e.target.closest('li'); if (!li) return;
+    const li = e.target.closest('li'); if (!li?.dataset.key) return;
     if (e.target.closest('.x')) { notes.dismiss(li.dataset.key); drawNotes(); }
-    else if (li.dataset.at) { if (cur !== 'town') setView('town'); on.goto(...li.dataset.at.split(',').map(Number)); if (small()) document.body.classList.remove('notes-open'); }
+    else if (li.dataset.at) { const v = li.dataset.view || 'town'; if (cur !== v) setView(v); on.goto(...li.dataset.at.split(',').map(Number)); if (small()) document.body.classList.remove('notes-open'); } // go and look, in the map view that shows it
     else if (li.dataset.view) setView(li.dataset.view);
   });
 

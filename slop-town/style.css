@@ -161,23 +161,25 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #legend .ends { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
 #legend p { margin: 6px 0 0; color: var(--muted); line-height: 1.35; }
 #legend .now { float: right; font-variant-numeric: tabular-nums; color: var(--text); }
-/* the notifications: one folding list, five rows on show, the rest a scroll away */
+/* the mayor's advisor: a face, and one folding list under it. The first row is what the advisor is saying (a speech
+   bubble); the rest wait under it, five rows' worth on show and the others a scroll away */
 #alerts { position: fixed; top: calc(var(--inset) + var(--rail)); right: 14px; z-index: 5; width: min(300px, calc(100vw - 28px)); padding: 6px; border-radius: 16px; }
 #alerts header { display: flex; align-items: center; gap: 4px; }
 #notes-toggle { flex: 1; display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 0; border-radius: 11px; background: none; cursor: pointer; font-weight: 800; font-size: 12px; color: var(--text); text-align: left; }
 #notes-toggle:hover { background: rgba(255, 255, 255, .08); }
 #notes-toggle b { flex: 1; font-size: 12px; }
-#notes-toggle .bell .ic, #notes-toggle .chev .ic { width: 16px; height: 16px; display: block; }
-#notes-toggle .bell { color: var(--accent); display: grid; }
+#notes-toggle .chev .ic { width: 16px; height: 16px; display: block; }
+#notes-toggle .face { flex: none; width: 28px; height: 28px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 2px var(--accent); }
+#notes-toggle .face svg { display: block; width: 100%; height: 100%; }
 #notes-toggle .chev { display: grid; color: var(--muted); transform: rotate(180deg); transition: transform .2s; }
 #alerts.folded .chev { transform: none; }
 .badge { min-width: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: #3b1d00; font-size: 11px; font-weight: 900; text-align: center; line-height: 18px; }
-#alerts.empty .bell { color: var(--muted); }
+#alerts.empty .face { box-shadow: 0 0 0 2px rgba(255, 255, 255, .25); }
 #alerts.fresh .badge { animation: ping 1.2s ease-in-out infinite; }
 @keyframes ping { 50% { transform: scale(1.3); box-shadow: 0 0 0 5px rgba(255, 178, 56, .25); } }
 #notes-clear { padding: 4px 8px; font-size: 11px; font-weight: 800; }
 #notes-list { list-style: none; margin: 6px 0 0; padding: 0 2px 0 0; display: grid; gap: 5px; max-height: calc(5 * 44px + 4 * 5px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .25) transparent; }
-#alerts.folded #notes-list, #alerts.empty #notes-list { display: none; }
+#alerts.folded #notes-list { display: none; }
 #notes-list li { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 4px 0 11px; border-radius: 12px; font-size: 12px; font-weight: 700; line-height: 1.25; background: rgba(46, 30, 62, .88); border: 1px solid rgba(255, 178, 56, .45); color: #ffd9a0; cursor: default; }
 #notes-list li .t { flex: 1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 #notes-list li .x { flex: none; width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: inherit; opacity: .55; cursor: pointer; font-size: 11px; }
@@ -186,6 +188,10 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #notes-list li[data-view]:hover, #notes-list li[data-at]:hover { border-color: var(--accent); color: #fff; }
 #notes-list li.bad { border-color: rgba(255, 90, 110, .6); color: #ffb3bd; }
 #notes-list li.good { border-color: rgba(70, 211, 154, .5); color: #b9f3dc; background: rgba(20, 50, 60, .88); }
+#notes-list li.nudge { border-color: rgba(63, 182, 255, .6); color: #d3ecff; background: rgba(24, 40, 84, .9); }
+#notes-list li.say { height: auto; min-height: 44px; padding: 8px 4px 8px 12px; border-radius: 4px 14px 14px 14px; font-size: 12.5px; border-width: 1.5px; }
+#notes-list li.say .t { -webkit-line-clamp: 4; }
+#notes-list li.calm { padding-right: 12px; color: var(--muted); font-weight: 600; border-color: rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .04); }
 /* what is on a tile: on the left, under the status, while the pointer is on the tile (a click keeps it open). With no
    room between the status and the tools (body.tight, set by the page) it sits just right of them, at the same height. */
 #inspect { position: fixed; left: 14px; top: var(--below, 260px); z-index: 6; width: min(290px, calc(100vw - 28px)); max-height: calc(100dvh - var(--below, 260px) - var(--dock, 0px) - 10px); overflow-y: auto; padding: 11px 14px; border-radius: 16px; font-size: 12px; pointer-events: none; }
@@ -210,10 +216,6 @@ body.tight #inspect { left: calc(var(--col) + 28px); max-height: calc(100dvh - v
 #details .rows li > small { grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
 #details .facts, #details .foot { margin: 0 0 4px; color: var(--muted); line-height: 1.45; } #details .foot { margin-top: 8px; font-size: 11.5px; }
 #details .nowdoing { margin: 0 0 6px; padding: 6px 9px; border-radius: 10px; background: rgba(255, 178, 56, .12); }
-#details .intro { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 6px; }
-#details .intro .nowdoing { flex: 1; margin: 0; }
-#details .portrait { flex: none; width: 84px; height: 84px; border-radius: 16px; border: 2px solid rgba(255, 178, 56, .55); background: #2b3170; overflow: hidden; box-shadow: 0 4px 12px rgba(0, 0, 0, .35); }
-#details .portrait svg.face { display: block; width: 100%; height: 100%; }
 #details dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 6px; padding-top: 6px; border-top: var(--edge); }
 #details dt { color: var(--muted); } #details dd { margin: 0; }
 #details .story { margin: 0 0 6px; line-height: 1.5; }
@@ -409,7 +411,6 @@ body.compact #legend .x { display: block; margin-top: 4px; font-size: 10px; font
 body.compact #alerts { display: none; }
 body.compact.notes-open #alerts { display: block; bottom: auto; top: var(--below); left: 8px; right: 8px; width: auto; z-index: 8; }
 body.compact.notes-open #alerts.folded #notes-list:not(:empty) { display: grid; }
-body.compact.notes-open #alerts.empty #notes-list { display: none; }
 body.compact #notes-list { max-height: 40dvh; }
 
 body.compact #tools { left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); width: auto; max-height: none; flex-direction: row; align-items: center; gap: 1px; padding: 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }

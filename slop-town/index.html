@@ -61,7 +61,7 @@
     <button id="menu" class="pane round" type="button" aria-label="Menu" aria-expanded="false" aria-controls="menu-items" title="Menu"></button>
     <div class="btns" id="menu-items">
     <button id="vw" class="pane round" type="button" aria-label="Map views" aria-expanded="false" data-label="Map views" title="Map views"></button>
-    <button id="nt" class="pane round" type="button" aria-label="Notifications" aria-expanded="false" data-label="Notifications" title="Notifications"><b id="nt-count" class="badge" hidden>0</b></button>
+    <button id="nt" class="pane round" type="button" aria-label="Your advisor" aria-expanded="false" data-label="Advisor" title="Your advisor"><b id="nt-count" class="badge" hidden>0</b></button>
     <button id="bud" class="pane round" type="button" aria-label="Budget and taxes" aria-expanded="false" aria-controls="budget" data-label="Budget" title="Budget and taxes"></button>
     <button id="gra" class="pane round" type="button" aria-label="Graphs" aria-haspopup="dialog" data-label="Graphs" title="Graphs (G)"></button>
     <button id="full" class="pane round" type="button" aria-label="Full screen" aria-pressed="false" data-label="Full screen" title="Full screen (F)"></button>
@@ -85,10 +85,10 @@
 
   <div id="trends" hidden></div>
   <div id="budget" class="pane panel" hidden role="dialog" aria-label="Budget and taxes"></div>
-  <section id="alerts" class="pane" hidden aria-label="Notifications">
+  <section id="alerts" class="pane" hidden aria-label="The mayor's advisor">
     <header>
-      <button id="notes-toggle" type="button" aria-expanded="true" aria-controls="notes-list" title="Show or hide the notifications"><i class="bell"></i><b>Notifications</b><span id="notes-count" class="badge">0</span><i class="chev"></i></button>
-      <button id="notes-clear" class="ghost" type="button" title="Dismiss them all">Clear</button>
+      <button id="notes-toggle" type="button" aria-expanded="true" aria-controls="notes-list" title="Show or hide what your advisor has to say"><i class="face"></i><b>Your advisor</b><span id="notes-count" class="badge">0</span><i class="chev"></i></button>
+      <button id="notes-clear" class="ghost" type="button" title="Wave it all away">Clear</button>
     </header>
     <ul id="notes-list" aria-live="polite"></ul>
   </section>
