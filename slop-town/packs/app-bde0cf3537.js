@@ -5270,7 +5270,7 @@ const CIVIC_NAME = { school: 'school', hospital: 'hospital', police: 'police sta
 const article = (s) => (/^[aeiou]/i.test(s) ? 'an ' : 'a ') + s;
 
 export class People {
-  constructor(city) { Object.assign(this, { c: city, staff: new Map(), job: new Map(), cur: 0, plans: new WeakMap(), fields: new Map(), ver: -1, out: new Map(), way: new Map(), paths: new Map(), nearAt: -1, nearBy: new Map(), stats: { cars: 0, walk: 0, stuck: 0, tiles: 0 } }); }
+  constructor(city) { Object.assign(this, { c: city, staff: new Map(), job: new Map(), cur: 0, plans: new WeakMap(), fields: new Map(), ver: -1, out: new Map(), way: new Map(), paths: new Map(), nearAt: -1, nearVer: -1, nearBy: new Map(), stats: { cars: 0, walk: 0, stuck: 0, tiles: 0 } }); }
   tile(o) { return o.y * this.c.n + o.x; }
   xy(t) { return [t % this.c.n, Math.floor(t / this.c.n)]; }
   home(pid) { const [x, y] = this.xy(pid >> 8), L = this.c.lotAt.get(`${x},${y}`); return L && L.zone === 'r' && L.x === x && L.y === y && L.kind ? L : null; }
@@ -5508,7 +5508,7 @@ export class People {
   }
   // The places a home's people go: the school that takes its children, and shops, parks and a hospital near by.
   near(L) {
-    const c = this.c; if (this.nearAt !== c.ticks) { this.nearAt = c.ticks; this.nearBy.clear(); }
+    const c = this.c; if (this.nearAt !== c.ticks || this.nearVer !== c.mapVer) { this.nearAt = c.ticks; this.nearVer = c.mapVer; this.nearBy.clear(); }
     let v = this.nearBy.get(L); if (v) return v;
     const cx = L.x + L.a / 2, cy = L.y + L.b / 2, far = (o) => Math.hypot(o.x + o.a / 2 - cx, o.y + o.b / 2 - cy), S = c.E.services, by = (list, R) => list.map((o) => [far(o), o]).filter((p) => p[0] <= R).sort((p, q) => p[0] - q[0]).slice(0, 6).map((p) => p[1]);
     const civ = [...c.civics.values()];
@@ -6131,7 +6131,7 @@ const BUILT = new Set(['building', 'built', 'abandoned', 'rubble']); // a lot in
 export class City {
   constructor(E, terrain, { seed = 1, mode = 'normal' } = {}) {
     const n = terrain.length, n2 = n * n;
-    Object.assign(this, { E, t: terrain, n, seed, mode, ticks: 0, lost: false, low: 0, yearNet: 0, spent: 0, nextId: 1, accrued: 0, lastMonth: 0, refunded: 0, roadVer: 0 });
+    Object.assign(this, { E, t: terrain, n, seed, mode, ticks: 0, lost: false, low: 0, yearNet: 0, spent: 0, nextId: 1, accrued: 0, lastMonth: 0, refunded: 0, roadVer: 0, mapVer: 0 });
     this.rs = (Math.imul(seed | 0, 2654435761) + 12345) >>> 0;
     this.coins = E.start.coins[mode] ?? E.start.coins.normal;
     this.tax = { r: E.tax.rate.default, c: E.tax.rate.default, i: E.tax.rate.default };
@@ -6546,7 +6546,7 @@ export class City {
   // lots are always gone through in map order, so a town plays on the same whether or not it was saved and loaded
   sortLots() { this.lots = new Map([...this.lots].sort(([, a], [, b]) => a.y - b.y || a.x - b.x)); }
   // after the player changes anything: the maps and counts are brought up to date at once
-  refresh() { this.settle(0); }
+  refresh() { this.mapVer++; this.settle(0); }
 
   // --- what the player may do. plan() says what it would do and cost; apply() does it if there are the coins. ---
   // tiles: [[x, y], ...]. Returns { ok: tiles it applies to, cost, why: the first reason a tile was left out }
