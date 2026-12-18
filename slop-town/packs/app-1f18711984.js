@@ -3776,6 +3776,10 @@ const NET_COLOR = 0xffd84a, NETS = ['road', 'power', 'pipe'], SAVE = 'slop-town:
 const $ = (id) => document.getElementById(id);
 const Q = new URLSearchParams(location.search), TEST = Q.has('test');
 const music = createMusic();
+music.start(); // the opening music fades in under the splash
+const GESTURES = ['pointerdown', 'keydown', 'touchstart'];
+const wake = () => { music.start(); for (const t of GESTURES) removeEventListener(t, wake, true); }; // browsers leave audio suspended until the first gesture
+for (const t of GESTURES) addEventListener(t, wake, { capture: true });
 const bus = new EventTarget(); // the settings panel tells the scene about new seeds
 const randomSeed = () => String(Math.floor(Math.random() * 1e6));
 const startSeed = Q.get('seed') || randomSeed();
@@ -3859,7 +3863,7 @@ class Boot extends Phaser.Scene {
     $('load').classList.add('done');
     const play = $('play');
     play.disabled = false; play.textContent = 'Play';
-    play.addEventListener('click', () => { music.start(); start(this.game); }, { once: true }); // audio needs this click
+    play.addEventListener('click', () => { music.start(); start(this.game); }, { once: true }); // resumes the music already playing
     play.focus();
     this.scene.start('town');
   }
@@ -4648,6 +4652,7 @@ new Phaser.Game({
 // Slow jazzy 8-bar loop (maj9 / m9 / 13 chords), electric piano, warm pad, soft bass, brushes,
 // and a sparse pentatonic melody that is different every time. start() must run from a user gesture.
 const BPM = 66, BEAT = 60 / BPM, STEP = BEAT / 2, BAR = BEAT * 4;
+export const FADE_IN = 2.5; // seconds the opening music takes to come up from silence
 const hz = (m) => 440 * 2 ** ((m - 69) / 12);
 const CHORDS = [
   { c: [48, 52, 55, 59, 62], b: 36 }, // Cmaj9
@@ -4706,7 +4711,17 @@ export function createMusic() {
   function tick() {
     while (next < ctx.currentTime + 0.5) { schedule(next, step); next += STEP; step = (step + 1) % (8 * CHORDS.length); }
   }
-  const apply = () => { if (master) master.gain.setTargetAtTime(state.muted ? 0 : state.volume * 0.9, ctx.currentTime, 0.15); };
+  const level = () => (state.muted ? 0 : state.volume * 0.9);
+  const hold = (g, t) => (g.cancelAndHoldAtTime ? g.cancelAndHoldAtTime(t) : g.cancelScheduledValues(t));
+  const fadeIn = () => {
+    const g = master.gain, t = ctx.currentTime;
+    hold(g, t); g.setValueAtTime(0, t); g.linearRampToValueAtTime(level(), t + FADE_IN);
+  };
+  const apply = () => {
+    if (!master) return;
+    const g = master.gain, t = ctx.currentTime;
+    hold(g, t); g.setTargetAtTime(level(), t, 0.15);
+  };
 
   function start() {
     if (ctx) { ctx.resume(); return; }
@@ -4721,7 +4736,7 @@ export function createMusic() {
     echo = ctx.createDelay(2); echo.delayTime.value = BEAT * 0.75; const fb = ctx.createGain(); fb.gain.value = 0.32; const lpf = ctx.createBiquadFilter();
     lpf.type = 'lowpass'; lpf.frequency.value = 2200; echo.connect(lpf); lpf.connect(fb); fb.connect(echo); lpf.connect(master);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const nd = noiseBuf.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-    next = ctx.currentTime + 0.15; timer = setInterval(tick, 150); tick(); apply();
+    next = ctx.currentTime + 0.15; timer = setInterval(tick, 150); tick(); fadeIn();
     document.addEventListener('visibilitychange', () => { if (document.hidden) ctx.suspend(); else ctx.resume(); });
   }
   return {
