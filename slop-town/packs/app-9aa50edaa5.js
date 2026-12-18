@@ -2179,24 +2179,24 @@ export function createDetails($, get, on) {
   "wealth": {"low": 0.7, "medium": 1.0, "high": 2.0, "$note": "How much each resident or job pays, against the per_capita rate."},
   "buildings": {
     "$note": "pop: residents (r, on average: homes is how many households live there, and each household's size comes from the map seed) or jobs (c, i). pays: how much more than its wealth says each of its people pays (a villa's one household is rich). power and water: units used. needs: what must reach the lot for it to grow; any lot also needs a road within road_reach_tiles. pollution: points spread around it (see land_value).",
-    "home": {"zone": "r", "size": "1x1", "tiles": 1, "homes": 1, "wealth": "low", "pop": 3, "power": 1, "water": 2, "needs": ["power"], "build_weeks": 2},
-    "duplex": {"zone": "r", "size": "1x2", "tiles": 2, "homes": 2, "wealth": "low", "pop": 5, "power": 2, "water": 4, "needs": ["power"], "build_weeks": 3},
-    "flats": {"zone": "r", "size": "2x2", "tiles": 4, "homes": 16, "wealth": "low", "pop": 40, "power": 5, "water": 9, "needs": ["power", "water"], "build_weeks": 4, "value": "low"},
-    "family": {"zone": "r", "size": "2x2", "tiles": 4, "homes": 4, "wealth": "medium", "pop": 14, "power": 4, "water": 8, "needs": ["power", "water"], "build_weeks": 4, "value": "medium"},
-    "villa": {"zone": "r", "size": "2x2", "tiles": 4, "homes": 1, "wealth": "high", "pays": 4, "pop": 3, "power": 5, "water": 10, "needs": ["power", "water", "school"], "build_weeks": 5, "value": "high"},
-    "tower": {"zone": "r", "size": "3x3", "tiles": 9, "homes": 72, "wealth": "medium", "pop": 200, "power": 18, "water": 30, "needs": ["power", "water", "school", "hospital"], "build_weeks": 8, "min_land_value": 55},
-    "shop": {"zone": "c", "size": "1x1", "tiles": 1, "wealth": "low", "pop": 3, "power": 2, "water": 1, "needs": ["power"], "build_weeks": 2},
-    "shoprow": {"zone": "c", "size": "1x2", "tiles": 2, "wealth": "low", "pop": 6, "power": 4, "water": 2, "needs": ["power"], "build_weeks": 3},
-    "gas": {"zone": "c", "size": "2x2", "tiles": 4, "wealth": "low", "pop": 12, "power": 4, "water": 2, "needs": ["power"], "build_weeks": 3, "value": "low", "pollution": 4, "share": 0.3},
-    "office": {"zone": "c", "size": "2x2", "tiles": 4, "wealth": "medium", "pop": 28, "power": 9, "water": 4, "needs": ["power", "water"], "build_weeks": 5, "value": "medium"},
-    "glass": {"zone": "c", "size": "2x2", "tiles": 4, "wealth": "high", "pop": 40, "power": 12, "water": 5, "needs": ["power", "water", "school"], "build_weeks": 6, "value": "high"},
-    "skyscraper": {"zone": "c", "size": "3x3", "tiles": 9, "wealth": "high", "pop": 160, "power": 36, "water": 14, "needs": ["power", "water", "school", "police"], "build_weeks": 10, "min_land_value": 60},
-    "workshop": {"zone": "i", "size": "1x1", "tiles": 1, "wealth": "low", "pop": 4, "power": 3, "water": 2, "needs": ["power"], "build_weeks": 2, "pollution": 3},
-    "warehouse": {"zone": "i", "size": "1x2", "tiles": 2, "wealth": "low", "pop": 6, "power": 4, "water": 2, "needs": ["power"], "build_weeks": 3, "pollution": 2},
-    "oldworks": {"zone": "i", "size": "2x2", "tiles": 4, "wealth": "low", "pop": 22, "power": 12, "water": 8, "needs": ["power"], "build_weeks": 4, "value": "low", "pollution": 14},
-    "factory": {"zone": "i", "size": "2x2", "tiles": 4, "wealth": "medium", "pop": 30, "power": 14, "water": 10, "needs": ["power", "water"], "build_weeks": 5, "value": "medium", "pollution": 10},
-    "cleantech": {"zone": "i", "size": "2x2", "tiles": 4, "wealth": "high", "pop": 26, "power": 12, "water": 8, "needs": ["power", "water", "school"], "build_weeks": 6, "value": "high", "pollution": 2},
-    "plant": {"zone": "i", "size": "3x3", "tiles": 9, "wealth": "medium", "pop": 150, "power": 40, "water": 30, "needs": ["power", "water", "fire"], "build_weeks": 9, "pollution": 30}
+    "home": {"zone": "r", "size": "1x1", "tiles": 1, "homes": 1, "wealth": "low", "pop": 3, "power": 1, "water": 2, "needs": ["power"], "build_weeks": 1},
+    "duplex": {"zone": "r", "size": "1x2", "tiles": 2, "homes": 2, "wealth": "low", "pop": 5, "power": 2, "water": 4, "needs": ["power"], "build_weeks": 2},
+    "flats": {"zone": "r", "size": "2x2", "tiles": 4, "homes": 16, "wealth": "low", "pop": 40, "power": 5, "water": 9, "needs": ["power", "water"], "build_weeks": 2, "value": "low"},
+    "family": {"zone": "r", "size": "2x2", "tiles": 4, "homes": 4, "wealth": "medium", "pop": 14, "power": 4, "water": 8, "needs": ["power", "water"], "build_weeks": 2, "value": "medium"},
+    "villa": {"zone": "r", "size": "2x2", "tiles": 4, "homes": 1, "wealth": "high", "pays": 4, "pop": 3, "power": 5, "water": 10, "needs": ["power", "water", "school"], "build_weeks": 3, "value": "high"},
+    "tower": {"zone": "r", "size": "3x3", "tiles": 9, "homes": 72, "wealth": "medium", "pop": 200, "power": 18, "water": 30, "needs": ["power", "water", "school", "hospital"], "build_weeks": 4, "min_land_value": 55},
+    "shop": {"zone": "c", "size": "1x1", "tiles": 1, "wealth": "low", "pop": 3, "power": 2, "water": 1, "needs": ["power"], "build_weeks": 1},
+    "shoprow": {"zone": "c", "size": "1x2", "tiles": 2, "wealth": "low", "pop": 6, "power": 4, "water": 2, "needs": ["power"], "build_weeks": 2},
+    "gas": {"zone": "c", "size": "2x2", "tiles": 4, "wealth": "low", "pop": 12, "power": 4, "water": 2, "needs": ["power"], "build_weeks": 2, "value": "low", "pollution": 4, "share": 0.3},
+    "office": {"zone": "c", "size": "2x2", "tiles": 4, "wealth": "medium", "pop": 28, "power": 9, "water": 4, "needs": ["power", "water"], "build_weeks": 3, "value": "medium"},
+    "glass": {"zone": "c", "size": "2x2", "tiles": 4, "wealth": "high", "pop": 40, "power": 12, "water": 5, "needs": ["power", "water", "school"], "build_weeks": 3, "value": "high"},
+    "skyscraper": {"zone": "c", "size": "3x3", "tiles": 9, "wealth": "high", "pop": 160, "power": 36, "water": 14, "needs": ["power", "water", "school", "police"], "build_weeks": 5, "min_land_value": 60},
+    "workshop": {"zone": "i", "size": "1x1", "tiles": 1, "wealth": "low", "pop": 4, "power": 3, "water": 2, "needs": ["power"], "build_weeks": 1, "pollution": 3},
+    "warehouse": {"zone": "i", "size": "1x2", "tiles": 2, "wealth": "low", "pop": 6, "power": 4, "water": 2, "needs": ["power"], "build_weeks": 2, "pollution": 2},
+    "oldworks": {"zone": "i", "size": "2x2", "tiles": 4, "wealth": "low", "pop": 22, "power": 12, "water": 8, "needs": ["power"], "build_weeks": 2, "value": "low", "pollution": 14},
+    "factory": {"zone": "i", "size": "2x2", "tiles": 4, "wealth": "medium", "pop": 30, "power": 14, "water": 10, "needs": ["power", "water"], "build_weeks": 2, "value": "medium", "pollution": 10},
+    "cleantech": {"zone": "i", "size": "2x2", "tiles": 4, "wealth": "high", "pop": 26, "power": 12, "water": 8, "needs": ["power", "water", "school"], "build_weeks": 3, "value": "high", "pollution": 2},
+    "plant": {"zone": "i", "size": "3x3", "tiles": 9, "wealth": "medium", "pop": 150, "power": 40, "water": 30, "needs": ["power", "water", "fire"], "build_weeks": 5, "pollution": 30}
   },
   "growth": {
     "$note": "Each week an empty lot with a road and power in reach may start building: chance = per_week * demand * (0.5 + land_value / 100). Nothing starts while its zone's demand is at or below 0. A lot whose building cannot be built here (no water, no school, land too cheap for a tower) is cut into smaller lots. When demand is above upgrade_min_demand, small buildings may be replaced by one bigger one and a 2x2 on dearer land rebuilt as the better building.",
@@ -4789,19 +4789,26 @@ async function selfTest(scene) {
     const over = act('power', rect(2, 1, 1, 3)); step('a power line may be laid over zoned land', over.done && c.lines.has(`${x0 + 2},${y0 + 2}`) && c.zones.has(`${x0 + 2},${y0 + 2}`), `${over.cost} coins`);
     act('power', rect(11, 1, 1, 3)); const zo = act('c', rect(10, 1, 2, 3));
     step('and zoned over', zo.done && zo.ok.length === 6 && c.lines.has(`${x0 + 11},${y0 + 2}`) && c.zones.has(`${x0 + 11},${y0 + 2}`), `${zo.ok.length} tiles`);
-    step('a power station and a water tower go up', act('powerstation', [[x0 + 12, y0 + 8]]).done && act('watertower', [[x0 + 9, y0 + 6]]).done && act('pipe', rect(0, 4, 10, 1)).done && act('pipe', rect(9, 5, 1, 1)).done, `${c.civics.size} civic buildings`);
+    act('r', rect(12, 1, 2, 3)); act('power', rect(1, 2, 5, 1));
+    step('a power station and a water tower go up', act('powerstation', [[x0 + 12, y0 + 8]]).done && act('watertower', [[x0 + 9, y0 + 6]]).done && act('pipe', rect(0, 4, 14, 1)).done && act('pipe', rect(9, 5, 1, 1)).done, `${c.civics.size} civic buildings`);
     step('they are drawn', scene.civs.size === c.civics.size && scene.net.tiles.size >= 14);
-    scene.pick(null); c.advance(6); hud.sync(); scene.afterTick(); scene.syncLots();
+    const linesBefore = c.lines.size;
+    scene.pick(null);
+    let waited = 0;
+    while (waited < 24 * c.tpw && ![...c.lots.values()].some((L) => L.state === 'building')) { c.tick(); waited++; }
+    hud.sync(); scene.afterTick(); scene.syncLots();
     const going = [...c.lots.values()].filter((L) => L.state === 'building'), site = [...scene.sites.sites.values()][0];
-    step('lots being built are marked as building sites', going.length > 0 && scene.sites.size === going.length && going.every((L) => scene.sites.has(L.key)), `${going.length} sites`);
+    step('lots being built are marked as building sites', going.length > 0 && scene.sites.size === going.length && going.every((L) => scene.sites.has(L.key)), `${going.length} sites after ${(waited / c.tpw).toFixed(2)} weeks`);
     step('each site has a hammer and a progress bar that is part way', !!site && site.hammers.length > 0 && site.shown > 0 && site.shown < 1, site && `${Math.round(site.shown * 100)}% done`);
-    scene.sites.update(scene.sim, 0.1, true); scene.cameras.main.centerOn(site.x, site.y); scene.sites.update(scene.sim, 0.1, true);
-    step('what is still to be built shows faintly, inside a dotted outline', site.ghost?.visible && site.dots?.visible && site.ghost.alpha < 0.5 && site.dots.texture.key.startsWith('dots:'), `${Math.round(site.shown * 100)}% risen`);
-    scene.sites.burst(site, true);
+    if (site) {
+      scene.sites.update(scene.sim, 0.1, true); scene.cameras.main.centerOn(site.x, site.y); scene.cameras.main.preRender(); scene.sites.update(scene.sim, 0.1, true);
+      step('what is still to be built shows faintly, inside a dotted outline', site.ghost?.visible && site.dots?.visible && site.ghost.alpha < 0.5 && site.dots.texture.key.startsWith('dots:'), `${Math.round(site.shown * 100)}% risen`);
+      scene.sites.burst(site, true);
+    }
     step('a finished site gives off dust', scene.sites.puffs.length > 5, `${scene.sites.puffs.length} puffs`);
-    c.advance(34); hud.sync(); scene.afterTick(); scene.syncLots();
+    c.advance((40 * c.tpw - waited) / c.tpw); hud.sync(); scene.afterTick(); scene.syncLots();
     const built = [...c.lots.values()].filter((L) => L.state === 'built').length;
-    step('a building that went up over a line paid its cost back, and the line went', c.refunded > 0 && c.lines.size < 6, `${c.refunded} coins back, ${c.lines.size} line tiles left`);
+    step('a building that went up over a line paid its cost back, and the line went', c.refunded > 0 && c.lines.size < linesBefore, `${c.refunded} coins back, ${c.lines.size} line tiles left`);
     step('money is banked at the end of each month', c.accrued === 0 && c.lastMonth !== 0 && c.weeksToPayday === E.time.weeks_per_month, `last month ${Math.round(c.lastMonth)}`);
     step('after a year people have moved in', c.stats.residents > 20 && built > 3, `${Math.round(c.stats.residents)} residents, ${built} buildings`);
     { // the streets: everybody on them is somebody out at this hour (at the busiest hour of the day, all of them shown), in the dead of night nobody
@@ -4812,7 +4819,7 @@ async function selfTest(scene) {
     step('every building has its picture', [...c.lots.values()].filter((L) => L.state !== 'empty').every((L) => scene.builds.get(L.key)?.img.active), `${scene.builds.size} pictures`);
     step('taxes come in', c.budget.in > 0, `${Math.round(c.budget.in)} a year`);
     { // the budget, by the month and by the year
-      const bud = $('budget'), net = () => { const t = bud.querySelector('.sum td:last-child').textContent; return +t.replace(/[^0-9]/g, '') * (/[−-]/.test(t) ? -1 : 1); };
+      const bud = $('budget'), net = () => { const t = bud.querySelector('.sum td:last-child').textContent; return parseFloat(t.replace(/[^0-9.]/g, '')) * (/[−-]/.test(t) ? -1 : 1); };
       bud.hidden = false; bud.querySelector('[data-per="month"]')?.click(); ui.openBudget(); const month = net(), head = bud.querySelector('h3:nth-of-type(3)')?.textContent; bud.querySelector('[data-per="year"]').click();
       const year = net(); step('the budget shows a month or a year', /month/i.test(head) && /year/i.test(bud.textContent) && Math.abs(year - month * 10) <= 10 && Math.abs(month) > 0, `${month} a month, ${year} a year`);
       bud.querySelector('[data-per="month"]').click(); bud.hidden = true;
@@ -4837,7 +4844,7 @@ async function selfTest(scene) {
       const F = c.folk, homes = [...c.lots.values()].filter((L) => L.zone === 'r' && L.state === 'built'), win = $('details');
       const crowded = homes.filter((L) => F.households(L).length > (E.buildings[L.kind].homes ?? 1));
       step('no home holds more households than it has dwellings', homes.length > 0 && crowded.length === 0, `${homes.length} homes${crowded.length ? `, ${crowded[0].kind} with ${F.households(crowded[0]).length}` : ''}`);
-      const pid = [...F.job.keys()][0], f = F.feelings(pid); ui.details.open(`p:${pid}`);
+      const now = scene.clock(), pid = [...F.job.keys()].find((id) => F.status(id, now.hour, now.day)?.at) ?? [...F.job.keys()][0], f = F.feelings(pid); ui.details.open(`p:${pid}`);
       const said = win.querySelector('.feel') && win.querySelectorAll('.feel li').length === f.good.length + f.bad.length;
       step('a person says how they feel, and why', said && f.good.length + f.bad.length > 0, `${f.word}: ${[...f.good, ...f.bad].slice(0, 2).join('; ')}`);
       scene.focusT = 0; scene.follow(0.016, 0);
