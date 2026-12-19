@@ -537,7 +537,7 @@ import { kit, C, LEAVES, tone, mix } from 'slop/kit.js';
 import { THEMES, homeSpec, drawHome, describe as describeHome } from 'slop/homes.js';
 import { abandoned, drawRubble } from 'slop/ruin.js';
 
-import { SIZES } from 'slop/lots.js';
+import { SIZES, nightspot } from 'slop/lots.js';
 import { blank } from 'slop/canvas.js';
 export { SIZES };
 export const VALUES = ['low', 'medium', 'high'];
@@ -554,18 +554,21 @@ export const NAMES = {
 const SHOP = { walls: ['#f4f1ff', '#ffe9d6', '#e3f0ff', '#fff6d8', '#e6f7ec'], accents: ['#ff5d73', '#3fb6ff', '#ffb238', '#7a5cff', '#2fbf8f'] };
 const WORKS = { walls: ['#c9cbd9', '#b9c4d6', '#d8c8b4', '#aab3cb'], roofs: ['#7d86a8', '#8c6b5a', '#5f7d8c', '#6b6f99'], accents: ['#ff8a3d', '#ffd23f', '#3fb6ff', '#ff5d73'] };
 const GLASS = ['#3f7fd8', '#2fa3b8', '#5b6fd8', '#3a9ad0'];
+// a place that keeps late hours: dark wood and brick, warm lamplit windows, a lit sign
+const NIGHT = { walls: ['#8a4a3c', '#6b4a6b', '#4f5d7a', '#9c5a2b', '#3f6b5a'], accents: ['#ff5fa2', '#ffd23f', '#3fd0c9', '#ff8a3d'], awnings: ['#7a2e3a', '#2e5a3f', '#2b3566', '#5b2a86'], glass: '#f2b45a', hi: '#ffe3a8', frame: '#2a2230' };
 
 // A building spec for a lot. long: a 1x2 lot running along the map's y axis. face: the side its front should be on,
 // 'x' or 'y' (the two the viewer sees: see City.facing), or nothing to leave that to the building's own look. Every
 // building is drawn with its front (door, path, car park) on its +v side, which is the map's y side, or its x side
 // when turned; a home's door may be on either wall. A 1x2's front is always on its long side.
-export function lotSpec({ zone, size, value = 'medium', seed, theme = 'mixed', drop = 0, long = false, face = null }) {
+// night: a shop or shop row that keeps late hours (a tavern, a bar: see nightspot); by default from the lot's place (x, y).
+export function lotSpec({ zone, size, value = 'medium', seed, theme = 'mixed', drop = 0, long = false, face = null, x, y, night: night0 }) {
   const kind = KINDS[zone][size === '2x2' ? value : size];
   if (kind === 'home') { const h = homeSpec(seed, theme); return { kind, ...h, turn: face ? (h.door === 'v') === (face === 'x') : h.turn, drop }; }
   const r = rng(seed), keys = Object.keys(THEMES);
   const t = zone !== 'r' ? undefined : THEMES[theme] ? theme : keys[Math.floor(r() * keys.length)];
-  const turn = size === '1x2' ? long : r() < 0.5;
-  return { kind, zone, size, value: size === '2x2' ? value : undefined, theme: t, seed, turn: size !== '1x2' && face ? face === 'x' : turn, drop };
+  const turn = size === '1x2' ? long : r() < 0.5, night = night0 ?? (x !== undefined && nightspot(kind, x, y, seed));
+  return { kind, zone, size, value: size === '2x2' ? value : undefined, theme: t, seed, turn: size !== '1x2' && face ? face === 'x' : turn, drop, ...(night ? { night: true } : {}) };
 }
 
 // Draws a spec. Returns { canvas, foot, desc }.
@@ -614,7 +617,7 @@ const feet = new Map();
 // between them now and then, so the windows come and go), or null for a building with no windows.
 export function buildingArt(spec) {
   const b = drawBuilding(spec), r = rng((spec.seed | 0) * 31 + 9), lights = [], base = [], cols = [];
-  const lit = Math.min(0.82, 0.45 + (b.glow?.length || 0) * 0.012); // a house has half its windows lit, a block or tower most of them
+  const lit = spec.night ? 0.97 : Math.min(0.82, 0.45 + (b.glow?.length || 0) * 0.012); // a house has half its windows lit, a block or tower most of them; a place open late nearly all
   for (let v = 0; v < 2 && b.glow?.length; v++) {
     const c = blank(b.canvas.width, b.canvas.height), x = c.getContext('2d');
     x.shadowBlur = 5;
@@ -626,7 +629,7 @@ export function buildingArt(spec) {
     });
     lights.push(c);
   }
-  return { canvas: b.canvas, normal: b.normal, height: b.height, foot: b.foot, lights: lights.length ? lights : null, cast: b.cast ?? [] };
+  return { canvas: b.canvas, normal: b.normal, height: b.height, foot: b.foot, lights: lights.length ? lights : null, cast: b.cast ?? [], bays: b.bays ?? [] };
 }
 // The texture for a spec, made once and shared by every building that looks the same. Returns { key, foot, lights }:
 // lights are the keys of its two night pictures (see buildingArt), or null.
@@ -637,7 +640,7 @@ export function buildingTexture(scene, spec, art) {
     const b = art ?? buildingArt(spec), lights = [];
     addTexture(scene, key, b);
     for (const [v, c] of (b.lights ?? []).entries()) { const lk = `${key}:lit${v}`; if (scene.textures.exists(lk)) scene.textures.remove(lk); scene.textures.addCanvas(lk, c); lights.push(lk); }
-    feet.set(key, { foot: b.foot, lights: lights.length ? lights : null, cast: b.cast ?? [] });
+    feet.set(key, { foot: b.foot, lights: lights.length ? lights : null, cast: b.cast ?? [], bays: b.bays ?? [] });
   }
   return { key, ...feet.get(key) };
 }
@@ -751,6 +754,7 @@ const GEN = {
 
   // ---------------------------------------------------------------------------------------------- commercial
   shop({ r, pick, spec }) {
+    if (spec.night) return GEN.tavern({ r, pick, spec });
     const K = kit(1, 1, spec.turn, 70), wall = pick(SHOP.walls), acc = pick(SHOP.accents), up = r() < 0.5, H = 1 + 15 + (up ? 12 : 0);
     K.pad(spec.drop, C.paving);
     const b = K.box(-0.38, 0.3, -0.38, 0.3, 1, H, wall);
@@ -765,13 +769,44 @@ const GEN = {
     K.box(0.36, 0.44, 0.36, 0.44, 1, 4, '#c9a07a'); K.tree(0.4, 0.4, 4, 0.45, LEAVES[0]);
     return { K, desc: `corner shop · ${up ? 'flat above' : 'one storey'} · shop windows, striped awning, rooftop sign` };
   },
+  // a corner shop that keeps late hours: a tavern, a bar, a diner. Lamplit windows, a lantern sign over the side
+  // street, a lit sign on the roof, barrels and a table under a parasol out front.
+  tavern({ r, pick, spec }) {
+    const K = kit(1, 1, spec.turn, 70), wall = pick(NIGHT.walls), acc = pick(NIGHT.accents), aw = pick(NIGHT.awnings), up = r() < 0.5, H = 1 + 15 + (up ? 12 : 0);
+    const warm = { trim: NIGHT.frame, glass: NIGHT.glass, hi: NIGHT.hi };
+    K.pad(spec.drop, C.paving);
+    K.cyl(0.39, -0.28, 0.05, 1, 7, '#8a5a44', '#6b4a33', 10); K.cyl(0.39, -0.15, 0.05, 1, 7, '#8a5a44', '#6b4a33', 10); // barrels
+    const b = K.box(-0.38, 0.3, -0.38, 0.3, 1, H, wall);
+    K.panel(b, 'v', 0.1, 0.24, 1, 11.5, NIGHT.frame); K.panel(b, 'v', 0.12, 0.22, 1, 10.5, '#7a4a2e'); // the door
+    for (const u of [-0.26, -0.06]) K.win(b, 'v', u, 7, 0.075, 3.6, warm);
+    for (const v of [-0.22, 0.1]) K.win(b, 'u', v, 7, 0.075, 3.6, warm);
+    K.awning(b, 'v', -0.36, 0.04, 13, 0.1, aw, NIGHT.hi, 4);
+    if (up) for (const side of ['u', 'v']) K.wins(b, side, 2, 22.5, 0.06, 3, { glass: C.glass });
+    K.box(0.3, 0.38, 0.215, 0.235, 12.5, 13.3, NIGHT.frame); const lan = K.box(0.345, 0.365, 0.14, 0.27, 7.5, 12.3, acc); // a sign hung over the side street
+    K.panel(lan, 'u', 0.16, 0.25, 8.5, 11.3, NIGHT.hi);
+    const z = K.flatRoof(b, wall, '#7d7a92');
+    const sb = K.box(-0.32, 0.24, 0.22, 0.28, z, z + 9, NIGHT.frame);
+    K.ribbon(sb, 'v', z + 2, z + 7, acc, NIGHT.frame, 0.05, 0.09); // the lit sign
+    K.cyl(0.38, 0.38, 0.012, 1, 11, '#ffffff'); K.cyl(0.38, 0.38, 0.1, 11, 11.2, aw, aw, 10, 3); K.box(0.33, 0.43, 0.33, 0.43, 1, 4.5, '#8a5a44'); // a table under a parasol
+    return { K, desc: `tavern · a corner bar ${up ? 'with rooms above' : 'of one storey'} · lamplit windows, a hanging sign, a lit sign on the roof, barrels and a table outside; open late` };
+  },
   shoprow({ r, pick, spec }) {
     const K = kit(2, 1, spec.turn, 60), n = 2 + (r() < 0.5 ? 1 : 0), H = 1 + 17;
     K.pad(spec.drop, C.paving);
     K.park(-0.8, 0.8, 0.18, 0.38, { out: 'v', at: [-0.6, 0.6], w: 0.2, bays: 7, depth: 0.15 });
     const b = K.box(-0.9, 0.9, -0.42, 0.12, 1, H, pick(SHOP.walls));
+    const bar = spec.night ? n - 1 : -1; // a row that keeps late hours has a bar at the end
     for (let i = 0; i < n; i++) {
       const a0 = -0.9 + (1.8 * i) / n, a1 = -0.9 + (1.8 * (i + 1)) / n, acc = pick(SHOP.accents);
+      if (i === bar) {
+        const lit = pick(NIGHT.accents);
+        K.panel(b, 'v', a0 + 0.02, a1 - 0.02, 1, H, pick(NIGHT.walls), 0.95);
+        K.panel(b, 'v', a1 - 0.2, a1 - 0.08, 1.5, 11, NIGHT.frame);
+        for (const s of [a0 + 0.12, a0 + 0.3]) K.win(b, 'v', s, 7, 0.07, 3.6, { trim: NIGHT.frame, glass: NIGHT.glass, hi: NIGHT.hi });
+        K.awning(b, 'v', a0 + 0.04, a1 - 0.04, 13, 0.1, pick(NIGHT.awnings), NIGHT.hi, 6);
+        K.ribbon({ ...b, u0: a0 + 0.1, u1: a1 - 0.1, v1: b.v1 + 0.004 }, 'v', 14.3, 17.6, lit, NIGHT.frame, 0, 0.08); // the lit sign, over this shop only
+        continue;
+      }
       K.panel(b, 'v', a0 + 0.05, a1 - 0.05, 2, 11, '#6fa8ff'); K.panel(b, 'v', a0 + 0.05, a0 + 0.05 + (a1 - a0) * 0.3, 6, 11, C.glassHi, 0.95);
       K.panel(b, 'v', a1 - 0.2, a1 - 0.08, 1.5, 11, '#3a5aa8');
       K.awning(b, 'v', a0 + 0.04, a1 - 0.04, 14, 0.1, acc, '#ffffff', 6);
@@ -782,7 +817,7 @@ const GEN = {
     const z = K.flatRoof(b, '#ffffff', '#a9acc9');
     for (const u of [-0.5, 0.3]) K.box(u - 0.08, u + 0.08, -0.25, -0.1, z, z + 4, '#c9cde0');
     for (const [a, b] of [[-0.96, -0.83], [-0.37, 0.37], [0.83, 0.96]]) K.box(a, b, 0.41, 0.46, 1, 4, C.hedge);
-    return { K, desc: `shop row · ${n} shops with awnings and signs, a car park out front with two ways in` };
+    return { K, desc: `shop row · ${n} shops with awnings and signs${bar >= 0 ? ', the end one a bar open late with a lit sign' : ''}, a car park out front with two ways in` };
   },
   gas({ r, pick, spec }) {
     const K = kit(2, 2, spec.turn, 90), acc = pick(SHOP.accents);
@@ -1212,10 +1247,10 @@ function lotUnder(c, [fx, fy], a, b, zone) {
 const RUIN_TEXT = ' · abandoned: faded and stained, the windows dark, boarded or broken, weeds along the front, no lights at night';
 const homeCard = (g, id, name, spec, extra = '', ruin = false) => { const b = ruin ? drawRuin({ kind: 'home', ...spec }) : drawHome(spec); card(g, { id, name, key: `home · ${spec.theme}${ruin ? ' · abandoned' : ''}`, desc: describe(spec) + (ruin ? RUIN_TEXT : '') + extra, c: b.canvas, scale: 0.5, foot: b.foot, under: [1, 1, 'r'], bg: 'light', ruin }); };
 const SIZE_TEXT = { '1x1': '1×1', '1x2': '1×2', '2x2': '2×2', '3x3': '3×3' };
-function lotCard(g, id, zone, size, value, seed, theme, long = false, pre = '', ruin = false) {
-  const spec = lotSpec({ zone, size, value, seed, theme, long }), b = ruin ? drawRuin(spec) : drawBuilding(spec), [a, bb] = size === '1x2' ? (long ? [1, 2] : [2, 1]) : size === '3x3' ? [3, 3] : size === '2x2' ? [2, 2] : [1, 1];
-  const label = `${pre}${SIZE_TEXT[size]}${size === '2x2' ? ` ${value} value` : size === '3x3' ? ' heavy' : ''} · ${NAMES[spec.kind]}${long ? ' (lot along y)' : ''}${ruin ? ' · abandoned' : ''}`;
-  card(g, { id, name: label, key: `${zone} ${size}${size === '2x2' ? ' ' + value : ''} · ${spec.kind} #${seed}${spec.theme ? ' · ' + spec.theme : ''}${ruin ? ' · abandoned' : ''}`, desc: ruin ? b.desc.replace(/ · abandoned$/, RUIN_TEXT) : b.desc, c: b.canvas, scale: 0.5, foot: b.foot, under: [a, bb, zone], bg: 'light', ruin });
+function lotCard(g, id, zone, size, value, seed, theme, long = false, pre = '', ruin = false, night = false) {
+  const spec = lotSpec({ zone, size, value, seed, theme, long, night }), b = ruin ? drawRuin(spec) : drawBuilding(spec), [a, bb] = size === '1x2' ? (long ? [1, 2] : [2, 1]) : size === '3x3' ? [3, 3] : size === '2x2' ? [2, 2] : [1, 1];
+  const label = `${pre}${SIZE_TEXT[size]}${size === '2x2' ? ` ${value} value` : size === '3x3' ? ' heavy' : ''} · ${spec.night ? (spec.kind === 'shop' ? 'tavern' : 'shop row with a bar') : NAMES[spec.kind]}${long ? ' (lot along y)' : ''}${ruin ? ' · abandoned' : ''}`;
+  card(g, { id, name: label, key: `${zone} ${size}${size === '2x2' ? ' ' + value : ''} · ${spec.kind}${spec.night ? ' · open late' : ''} #${seed}${spec.theme ? ' · ' + spec.theme : ''}${ruin ? ' · abandoned' : ''}`, desc: ruin ? b.desc.replace(/ · abandoned$/, RUIN_TEXT) : b.desc, c: b.canvas, scale: 0.5, foot: b.foot, under: [a, bb, zone], bg: 'light', ruin });
 }
 function* buildings() {
   chapter('zoned');
@@ -1244,6 +1279,10 @@ function* buildings() {
       for (let i = 0; i < n; i++) if (i !== long) lotCard(g, ids[i] + 'A', z, size, val, seedBase * mul + i, theme, false, '', true);
     };
     if (z !== 'r') both('1x1', undefined, 3, 31);
+    if (z === 'c') { // some shops and shop rows keep late hours: taverns, bars and diners, where people go of an evening
+      for (let i = 0; i < 3; i++) lotCard(g, next(z), z, '1x1', undefined, seedBase * 59 + i, theme, false, 'Open late · ', false, true);
+      for (let i = 0; i < 2; i++) lotCard(g, next(z), z, '1x2', undefined, seedBase * 61 + i, theme, false, 'Open late · ', false, true);
+    }
     both('1x2', undefined, 3, 37, 2);
     for (const val of ['low', 'medium', 'high']) both('2x2', val, 2, 41);
     both('3x3', undefined, 2, 43);
@@ -1916,7 +1955,7 @@ const GEN = {
     for (const u of [-0.78, -0.24]) K.box(u - 0.015, u + 0.015, 0.36, 0.39, 1, 13, '#e9ebf6');
     K.box(-0.82, -0.2, 0.05, 0.4, 13, 15.5, red, '#ffffff');                 // the canopy over the doors
     K.tree(-0.06, 0.6, 1, 0.7, pick(LEAVES));
-    return { K, desc: 'hospital · white block with glass bands and a red cross, a helipad on the roof, a lower wing, a covered drop-off and an empty car park' };
+    return { K, desc: 'hospital · white block with glass bands and a red cross, a helipad on the roof, a lower wing, a covered drop-off and a car park for the staff' };
   },
   fire({ r, pick, spec }) {
     const K = kit(2, 1, spec.turn, 110), wall = pick(['#d9533f', '#c94a3a', '#e0644c']), door = '#f2f2f8';
@@ -2144,7 +2183,7 @@ const SHOWN = 24; // rows of a long list on show before "show all"
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-const GROUP = { home: 'at home', sleep: 'at home', work: 'at work', school: 'at school', go: 'on the road', back: 'on the road', drive: 'on the road' };
+const GROUP = { home: 'at home', sleep: 'at home', work: 'at work', school: 'at school', go: 'on the road', back: 'on the road', drive: 'on the road', goout: 'on the road', homeward: 'on the road' };
 
 export function createDetails($, get, on) {
   const el = $('details'); let stack = [], sig = '', all = false, timer = 0;
@@ -3850,7 +3889,10 @@ export const parseSeed = (v) => { // a number, or any text hashed to one
 // The two walls facing the viewer are always +u (right, darker) and +v (left, lighter). Draw back to front.
 import { blank } from 'slop/canvas.js';
 
-const S = 2, ZW = 26; // ZW: pixels of height per tile width, for the lighting
+const S = 2, ZW = 26, BAY_HALF = 0.13; // ZW: pixels of height per tile width, for the lighting; BAY_HALF: half a parked car's length, in tiles
+// Kerbside bays (see verge): a car parked along the front edge of a lot needs a strip VERGE_DEEP tiles deep and
+// VERGE_LONG long, kept CORNER tiles clear of the lot's corners; it pulls in and out SWING tiles along the edge.
+const VERGE_DEEP = 0.17, VERGE_LONG = 0.32, CORNER = 0.17, SWING = 0.24;
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -3907,6 +3949,13 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 24) { // zMax / zMin
   // What throws a shadow (see shade.js): every solid as its points, [x, y, z] with x and y in tiles from the lot's middle
   // along the map's axes (turned already) and z in px above its ground. A solid lower than LOW px casts nothing worth drawing.
   const cast = [], LOW = 3;
+  // The bays of its car parks, where the cars of the people who live or work there stand (see Net.parking): each
+  // { x, y, d }, its middle in tiles from the lot's middle along the map's axes (turned already), and d the way a car
+  // parked in it faces, along the map's axes.
+  const bays = [];
+  // What stands or lies on the lot, as [u0, u1, v0, v1] (not turned): kerbside bays (see verge) keep clear of it all.
+  const taken = [], take = (u0, u1, v0, v1) => taken.push([Math.min(u0, u1), Math.max(u0, u1), Math.min(v0, v1), Math.max(v0, v1)]);
+  let padding = false; // (the pad is the ground itself, not something on it)
   const caster = (P) => { if (Math.max(...P.map((p) => p[2])) >= LOW) cast.push(P.map((p) => { const q = T(p); return [+q[0].toFixed(3), +q[1].toFixed(3), +q[2].toFixed(1)]; })); };
   // ways onto the lot: paths and drives that reach its front edges, [side, s0, s1, drive]; and the pad's drop (see pad)
   const ways = []; let padDrop = null;
@@ -3932,7 +3981,7 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 24) { // zMax / zMin
     const cc = [(u0 + u1) / 2, (v0 + v1) / 2, (z0 + z1) / 2], q = (z) => [[u0, v0, z], [u1, v0, z], [u1, v1, z], [u0, v1, z]];
     const a = q(z0), b = q(z1), f = [];
     for (let i = 0; i < 4; i++) f[i] = face([a[i], a[(i + 1) % 4], b[(i + 1) % 4], b[i]], col, cc);
-    face(b, top, cc); caster([...a, ...b]);
+    face(b, top, cc); caster([...a, ...b]); if (!padding) take(u0, u1, v0, v1);
     return { u0, u1, v0, v1, z0, z1, u: f[1], v: f[2] };
   };
   // A flat shape on a wall of box b: side 'u' (the +u wall; s runs along v) or 'v' (the +v wall; s runs along u).
@@ -4002,7 +4051,7 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 24) { // zMax / zMin
   // An upright prism of n sides (a cylinder at the default 18), with an optional cone (cap px tall) on top, or no top.
   const cyl = (cu, cv, r, z0, z1, col, top = col, n = 18, cap = 0) => {
     const ring = (z, rr = r) => Array.from({ length: n }, (_, i) => [cu + Math.cos((i / n) * Math.PI * 2) * rr, cv + Math.sin((i / n) * Math.PI * 2) * rr, z]);
-    const a = ring(z0), b = ring(z1), cc = [cu, cv, (z0 + z1) / 2];
+    const a = ring(z0), b = ring(z1), cc = [cu, cv, (z0 + z1) / 2]; take(cu - r, cu + r, cv - r, cv + r);
     for (let i = 0; i < n; i++) face([a[i], a[(i + 1) % n], b[(i + 1) % n], b[i]], col, cc);
     caster(cap ? [...a, [cu, cv, z1 + cap]] : [...a, ...b]);
     if (top === null) return; // null: no top, for a band round a taller cylinder
@@ -4015,6 +4064,7 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 24) { // zMax / zMin
   // A flat rectangle on the ground (or any height), lit as a top.
   // One laid on the lot's ground (z about 1) that runs out to its +v or +u edge is a way in: a path or a yard's mouth.
   const rect = (u0, u1, v0, v1, z, col, f = 1) => {
+    if (z >= 1 && Math.min(u1 - u0, v1 - v0) >= 0.06) take(u0, u1, v0, v1); // (a thin line across a plaza is only paint)
     if (z >= 1 && z < 1.1) { // (a thin strip, like the lines across a plaza, is not a way in; a broad one is a yard, for vehicles)
       if (v1 >= fv / 2 - 0.06 && u1 - u0 >= 0.08 && u1 - u0 < 1.4) ways.push(['v', u0, u1, u1 - u0 > 0.6]);
       else if (u1 >= fu / 2 - 0.06 && v1 - v0 >= 0.08 && v1 - v0 < 1.4) ways.push(['u', v0, v1, v1 - v0 > 0.6]);
@@ -4035,11 +4085,24 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 24) { // zMax / zMin
       if (alongU) { const u = u0 + 0.03 + (u1 - u0 - 0.06) * i / o.bays, [a, b] = o.row ? [v1 - d, v1] : [v0, v0 + d]; rect(u - 0.01, u + 0.01, a, b, 1.04, lc); }
       else { const v = v0 + 0.03 + (v1 - v0 - 0.06) * i / o.bays, [a, b] = o.row ? [u1 - d, u1] : [u0, u0 + d]; rect(a, b, v - 0.01, v + 0.01, 1.04, lc); }
     }
+    // where a car stands in each bay: nose in to the bay's back, as far out as a car is long (but on the asphalt)
+    const [s0, s1, c0, c1] = alongU ? [u0, u1, v0, v1] : [v0, v1, u0, u1], back = o.row ? c1 : c0, out = o.row ? -1 : 1;
+    const mid = Math.min(c1 - BAY_HALF, Math.max(c0 + BAY_HALF, back + out * BAY_HALF));
+    // and the way a car takes between the bay and the street, one for each driveway: out of the bay into the aisle,
+    // along the aisle to the driveway, and down it to the lot's edge (points from the bay to the edge)
+    const aisle = o.row ? (c0 + c1 - d) / 2 : (c0 + d + c1) / 2, at = (sv, cv) => (alongU ? [sv, cv] : [cv, sv]), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+    const mouths = ats.map((m) => (o.out === 'u' ? { inner: [u1 - 0.02, m], edge: [fu / 2, m] } : { inner: [m, v1 - 0.02], edge: [m, fv / 2] }));
+    const xy2 = (p) => { const q = T([p[0], p[1], 0]); return [+q[0].toFixed(3), +q[1].toFixed(3)]; }, n = T(o.out === 'u' ? [1, 0, 0] : [0, 1, 0]);
+    for (let i = 0; i < o.bays; i++) {
+      const s = s0 + 0.03 + (s1 - s0 - 0.06) * (i + 0.5) / o.bays, p = xy2(at(s, mid)), f = T(alongU ? [0, -out, 0] : [-out, 0, 0]);
+      const ways = mouths.map((m) => { const toward = alongU ? m.inner[0] : m.inner[1]; return [at(s, mid), at(s, aisle), at(clamp(toward, s0, s1), aisle), m.inner, m.edge].map(xy2); });
+      bays.push({ x: p[0], y: p[1], d: [f[0], f[1]], ways, n: [n[0], n[1]] });
+    }
   };
   // The lot's raised ground: a slab from the lowest corner of the lot (drop below) up to z=1, inset by m.
   // Where it stands proud of the ground (on a slope), each way in gets steps down to the ground, or a ramp for a drive:
   // see ingress, which done() calls once everything else is drawn.
-  const pad = (drop, top, side = C.stone, m = 0.035) => { box(-fu / 2 + m, fu / 2 - m, -fv / 2 + m, fv / 2 - m, -drop, 1, side, top); padDrop = { drop, side, edge: m }; return 1; };
+  const pad = (drop, top, side = C.stone, m = 0.035) => { padding = true; box(-fu / 2 + m, fu / 2 - m, -fv / 2 + m, fv / 2 - m, -drop, 1, side, top); padding = false; padDrop = { drop, side, edge: m }; return 1; };
   // Steps out from the +v (or +u) wall at e (tiles from the middle), across s0..s1, from z1 down to z0. Drawn from the
   // wall outward, each tread lower than the last, so each hides the riser behind it.
   const steps = (side, s0, s1, e, z1, z0, col = C.concrete) => {
@@ -4070,7 +4133,7 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 24) { // zMax / zMin
   // A round tree, s times the usual size, standing at (u, v, z).
   const tree = (u, v, z, s = 1, col = LEAVES[0]) => {
     const [x, y] = xy(T([u, v, z]));
-    caster(ring(u, v, 0.13 * s, z + 4 * s, z + 15 * s));
+    caster(ring(u, v, 0.13 * s, z + 4 * s, z + 15 * s)); take(u - 0.15 * s, u + 0.15 * s, v - 0.15 * s, v + 0.15 * s);
     ctx.fillStyle = C.trunk; ctx.fillRect(x - 1.7 * s, y - 13 * s, 3.4 * s, 13 * s);
     circle(x + 1.5 * s, y - 19 * s, 10.5 * s, tone(col, 0.78)); circle(x - 1.5 * s, y - 21 * s, 9 * s, tone(col, 1));
     circle(x - 4.5 * s, y - 25 * s, 3.6 * s, tone(col, 1.28));
@@ -4078,7 +4141,7 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 24) { // zMax / zMin
   // A slim cypress, for smart gardens.
   const cypress = (u, v, z, s = 1, col = '#2f8f5a') => {
     const [x, y] = xy(T([u, v, z]));
-    caster(ring(u, v, 0.07 * s, z + 2 * s, z + 15 * s));
+    caster(ring(u, v, 0.07 * s, z + 2 * s, z + 15 * s)); take(u - 0.09 * s, u + 0.09 * s, v - 0.09 * s, v + 0.09 * s);
     ctx.fillStyle = C.trunk; ctx.fillRect(x - 1.2 * s, y - 5 * s, 2.4 * s, 5 * s);
     ctx.fillStyle = tone(col, 0.8); ctx.beginPath(); ctx.ellipse(x, y - 17 * s, 6 * s, 14 * s, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = tone(col, 1.1); ctx.beginPath(); ctx.ellipse(x - 1.6 * s, y - 18 * s, 3.6 * s, 12 * s, 0, 0, Math.PI * 2); ctx.fill();
@@ -4108,11 +4171,37 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 24) { // zMax / zMin
     }
     circle(x, y, 3, '#dfe3f3');
   };
+  // Kerbside bays: wherever a strip along one of the lot's two front edges (+u, +v: the sides a lot turns to its
+  // street) is clear of everything drawn on it and of the ways in, and away from the lot's corners, a car can stand
+  // there side on to the street, as on a lay-by. Each is a bay like a car park's (see park), marked verge, that is
+  // driven into straight off the street (in: the way from the bay back to the edge it is entered by, behind it) and
+  // left forwards (ways: the way out, ahead of it). Whether there is a street beside it is the town's to say (see
+  // Net.usable): a lot's look is shared by every lot that looks the same.
+  const verge = () => {
+    for (const side of ['u', 'v']) {
+      const e = (side === 'v' ? fv : fu) / 2, len = side === 'v' ? fu : fv, c0 = e - VERGE_DEEP, cm = e - 0.035 - (VERGE_DEEP - 0.035) / 2;
+      const at = (s, c) => (side === 'v' ? [s, c] : [c, s]);
+      const clear = (s0, s1) => {
+        if (ways.some(([sd, a, b]) => sd === side && a < s1 + 0.04 && b > s0 - 0.04)) return false;
+        const [u0, v0] = at(s0, c0), [u1, v1] = at(s1, e);
+        return !taken.some((t) => t[0] < u1 && t[1] > u0 && t[2] < v1 && t[3] > v0);
+      };
+      const xy2 = ([u, v]) => { const q = T([u, v, 0]); return [+q[0].toFixed(3), +q[1].toFixed(3)]; }, n = T(side === 'u' ? [1, 0, 0] : [0, 1, 0]);
+      const f = T(side === 'v' ? [1, 0, 0] : [0, 1, 0]); // parked facing along the edge, toward +u (or +v)
+      for (let s = -len / 2 + CORNER; s + VERGE_LONG <= len / 2 - CORNER + 1e-6;) {
+        if (!clear(s, s + VERGE_LONG)) { s += 0.04; continue; }
+        const m = s + VERGE_LONG / 2, p = xy2(at(m, cm));
+        bays.push({ x: p[0], y: p[1], d: [f[0], f[1]], verge: true, fwd: true, n: [n[0], n[1]],
+          ways: [[at(m, cm), at(m + SWING, e)].map(xy2)], in: [[at(m, cm), at(m - SWING, e)].map(xy2)] });
+        s += VERGE_LONG + 0.02;
+      }
+    }
+  };
   // Crops off empty rows at the top; returns the canvas and its ground point (the lot's middle) as a fraction.
   // Crops off empty rows at the top and the bottom; returns the canvas and its ground point (the lot's middle) as a
   // fraction, and what casts a shadow.
   const done = () => {
-    ingress();
+    verge(); ingress();
     const d = ctx.getImageData(0, 0, W, H).data; let top = 0, bot = H;
     scan: for (; top < H; top++) for (let x = 0; x < W; x++) if (d[(top * W + x) * 4 + 3]) break scan;
     scan2: for (; bot > top; bot--) for (let x = 0; x < W; x++) if (d[((bot - 1) * W + x) * 4 + 3]) break scan2;
@@ -4126,7 +4215,7 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 24) { // zMax / zMin
       o4[j] = hd && hd[k + 3] ? hd[k] : g; o4[j + 1] = o4[j + 2] = o4[j + 3] = 255;
     }
     hx.putImageData(im, 0, 0);
-    return { canvas: o, normal: on, height: oh, foot: [OX / W, (OY - top) / h], glow: glow.map((q) => q.map(([x, y]) => [x, y - top])), cast };
+    return { canvas: o, normal: on, height: oh, foot: [OX / W, (OY - top) / h], glow: glow.map((q) => q.map(([x, y]) => [x, y - top])), cast, bays };
   };
   return { ctx, fu, fv, hu: fu / 2, hv: fv / 2, xy: (p) => xy(T(p)), poly, face, box, panel, win, wins, ribbon, awning, roof, flatRoof, cyl, pile, rect, park, pad, steps, ramp, tree, cypress, car, smoke, turbine, done };
 }
@@ -4374,6 +4463,11 @@ import { LH } from 'slop/config.js';
 export const SIZES = { '1x1': [1, 1], '1x2': [2, 1], '2x2': [2, 2], '3x3': [3, 3] };
 export const VARIANTS = 12; // looks per kind (each look is one texture)
 export const hash = (...n) => { let h = 0x811c9dc5; for (const v of n) { h = Math.imul(h ^ (v | 0), 0x01000193); h ^= h >>> 15; } h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+// Some shops and shop rows keep late hours: a tavern, a bar, a diner or a music hall, where people go of an evening
+// (see People.outing) and which is drawn as one (see buildings.js). Which ones comes from the lot's place and look, so
+// the same lot is always the same.
+export const NIGHT_SHARE = { shop: 0.4, shoprow: 0.5 };
+export const nightspot = (kind, x, y, seed) => hash(x, y, seed, 71) < (NIGHT_SHARE[kind] ?? 0);
 export const lotKey = (L) => `${L.zone}:${L.x},${L.y}:${L.a}x${L.b}`;
 // lowest and highest corner of an a x b patch of ground
 export const span = (terrain, x, y, a, b) => { let lo = 99, hi = -1; for (let j = 0; j <= b; j++) for (let i = 0; i <= a; i++) { const l = level(terrain, x + i, y + j); lo = Math.min(lo, l); hi = Math.max(hi, l); } return [lo, hi]; };
@@ -4447,6 +4541,7 @@ import { skyTint } from 'slop/sky.js';
 import { Shade, Auto, LEVELS } from 'slop/shade.js';
 import { Night, makeGlowArt, MAX_LIGHTS } from 'slop/night.js';
 import { Net } from 'slop/net.js';
+import { headingOf } from 'slop/ways.js';
 import { carOf, lookOf } from 'slop/looks.js';
 import { drawFace, badgeKey } from 'slop/face.js';
 import { NavLights } from 'slop/navlights.js';
@@ -4529,11 +4624,20 @@ function badgeOf(scene, pid, entry, age) {
   const key = badgeKey(scene.seedText, pid, entry, age); if (scene.textures.exists(key)) return key;
   return drawFace(scene, key, entry.look, pid, age);
 }
+// A car park's bays where a building stands on the map: each { u, w (map tiles), x, y (on screen, on the lot's
+// raised ground), z (that ground's height, px), k (the heading a parked car faces), depth (just over the building's
+// own, which holds the ground), ways (for each driveway, the points in map tiles from the bay to the lot's edge), n
+// (the way out of the lot at its edge); and for a kerbside bay (see kit's verge) verge, fwd and in (the way it is
+// driven into, from the bay back to the edge) }.
+const placeBays = (bays, o, hi, depth) => (bays ?? []).map((b) => {
+  const cx = o.x + o.a / 2, cy = o.y + o.b / 2, u = cx + b.x, w = cy + b.y, q = toScreen(u, w), z = hi * LH + 1, map = (ws) => ws.map((pts) => pts.map(([x, y]) => [cx + x, cy + y]));
+  return { u, w, x: q.x, y: q.y - z, z, k: headingOf(b.d), depth: depth + 2e-6, ways: map(b.ways ?? []), n: b.n ?? [0, 1], ...(b.verge ? { verge: true, fwd: true, in: map(b.in ?? []) } : {}) };
+});
 // A civic building's texture, made once per look (from art, its pictures, if a painter has made them). Returns { key, foot }.
 const civicFeet = new Map();
 function civicTexture(scene, spec, art) {
   const key = 'civ:' + JSON.stringify(spec);
-  if (!scene.textures.exists(key) || !civicFeet.has(key)) { const b = art ?? drawCivic(spec); addTexture(scene, key, b); civicFeet.set(key, { foot: b.foot, cast: b.cast ?? [] }); }
+  if (!scene.textures.exists(key) || !civicFeet.has(key)) { const b = art ?? drawCivic(spec); addTexture(scene, key, b); civicFeet.set(key, { foot: b.foot, cast: b.cast ?? [], bays: b.bays ?? [] }); }
   return { key, ...civicFeet.get(key) };
 }
 // A lot's texture as it stands (a site and a building look the same; abandoned and fallen ones have their own). { key, foot, lights }
@@ -5099,12 +5203,19 @@ class Town extends Phaser.Scene {
     const c = this.city, sig = netSig(c); if (sig === this.netSig) return; this.netSig = sig;
     this.net.build(this.terrain, c.roads, c.lines, this.seedNum); this.sea.bridges(c.bridges); this.traffic();
   }
+  // the bays of a place's car park, on the map (see placeBays): a lot's tile, or minus a civic building's id
+  baysAt(place) {
+    if (place < 0) return this.civs.get(-place)?.bays ?? null;
+    const n = this.city.n, x = place % n, y = (place - x) / n, L = this.city.lotAt.get(`${x},${y}`);
+    return L && L.x === x && L.y === y ? this.builds.get(L.key)?.img.bays ?? null : null;
+  }
   // the cars and people on the streets: whoever is out at this hour (see Net.streets). Asked again every second or so.
   traffic() { this.streetT = 0; this.net.streets(this.clock(), { most: this.demo ? { car: 70, folk: 60 } : { car: 60, folk: 50 } }); }
   civic(c) {
-    const { spec, hi } = civicLook(this.terrain, c), { key, foot, cast } = civicTexture(this, spec);
+    const { spec, hi } = civicLook(this.terrain, c), { key, foot, cast, bays } = civicTexture(this, spec);
     const p = toScreen(c.x + c.a / 2, c.y + c.b / 2); p.y -= hi * LH;
     const img = this.add.image(p.x, p.y, key).setOrigin(...foot).setScale(0.5).setDepth(3.5 + p.y / 1e5); this.civs.set(c.id, img);
+    img.bays = placeBays(bays, c, hi, img.depth);
     const id = 'c' + c.id; this.shade.set(id, p.x, p.y, cast, img, { kind: 'building', base: hi * LH, lot: [c.x, c.y, c.a, c.b] }); img.once('destroy', () => this.shade.drop(id, img));
     return img;
   }
@@ -5138,9 +5249,10 @@ class Town extends Phaser.Scene {
     this.sites.sync(city, this.builds); this.fires.sync(city, this.builds);
   }
   building(L) {
-    const { key, foot, lights, cast } = lotTexture(this, L);
+    const { key, foot, lights, cast, bays } = lotTexture(this, L);
     const p = toScreen(L.x + L.a / 2, L.y + L.b / 2); p.y -= L.hi * LH; const depth = 3.5 + p.y / 1e5;
     const img = this.add.image(p.x, p.y, key).setOrigin(...foot).setScale(0.5).setDepth(depth);
+    img.bays = L.state === 'built' ? placeBays(bays, L, L.hi, depth) : [];
     this.shade.set(L.key, p.x, p.y, cast, img, { kind: 'building', base: L.hi * LH, lot: [L.x, L.y, L.a, L.b] }); img.once('destroy', () => this.shade.drop(L.key, img)); // (only its own: a new look for the lot may already stand)
     if (L.state === 'building') img.setTint(0xc8cbe0);
     if (lights && L.state === 'built') this.windows(img, lights, depth, L);
@@ -5251,7 +5363,11 @@ async function selfTest(scene) {
     { // the streets: everybody on them is somebody out at this hour (at the busiest hour of the day, all of them shown), in the dead of night nobody
       const net = scene.net, size = (h) => { const o = c.folk.moving(h, 2); return o.cars.length + o.foot.length; }, busy = [7, 7.5, 8, 8.5, 9, 12.5, 17, 17.5].reduce((a, h) => (size(h) > size(a) ? h : a));
       const at = (hour) => { net.clearTraffic(); net.streets({ hour, day: 2 }, { share: 1 }); return net.movers; }, rush = at(busy).slice(), out = c.folk.moving(busy, 2), night = at(3).length; at(busy); // (clearing the streets sends everybody home: put the busy hour back before asking who is out)
-      step(`everybody on the streets is somebody on their way, as many as are out at the hour (${busy}h)`, rush.length > 0 && rush.every((m) => m.trip && c.folk.person(m.trip.pid) && c.folk.out.has(m.trip.pid)) && rush.filter((m) => m.kind === 'car').length <= out.cars.length && night === 0, `${rush.filter((m) => m.kind === 'car').length} cars of ${out.cars.length} driving, ${rush.filter((m) => m.kind === 'folk').length} walking; ${night} out at 3 in the morning`);
+      step(`everybody on the streets is somebody on their way, as many as are out at the hour (${busy}h)`, rush.length > 0 && rush.every((m) => m.trip && c.folk.person(m.trip.pid) && c.folk.out.has(m.trip.pid)) && rush.filter((m) => m.kind === 'car').length <= out.cars.length && night <= Math.max(2, rush.length / 4), `${rush.filter((m) => m.kind === 'car').length} cars of ${out.cars.length} driving, ${rush.filter((m) => m.kind === 'folk').length} walking; ${night} night owls out at 3 in the morning`);
+      const lots = [...net.lots.values()], parked = lots.flatMap((q) => q.who.filter((p) => p !== null)), road = new Set(net.movers.filter((m) => m.kind === 'car' && !m.dock).map((m) => m.trip.pid));
+      step('parked cars stand in the car parks, one to a bay, and none is on the road as well', lots.every((q) => q.who.length === q.bays.length) && new Set(parked).size === parked.length && parked.every((p) => !road.has(p) && c.folk.commute(p)?.mode === 'car'), `${parked.length} parked in ${lots.length} car parks`);
+      const kerb = lots.flatMap((q) => q.bays.filter((b, i) => b.verge && q.who[i] !== null));
+      step('cars parked at the kerb of a lot stand beside a straight stretch of street', kerb.every((b) => net.usable(b)), `${kerb.length} at the kerb, of ${lots.reduce((s, q) => s + q.bays.filter((b) => b.verge && net.usable(b)).length, 0)} kerbside bays in use`);
     }
     step('every building has its picture', [...c.lots.values()].filter((L) => L.state !== 'empty').every((L) => scene.builds.get(L.key)?.img.active), `${scene.builds.size} pictures`);
     step('taxes come in', c.budget.in > 0, `${Math.round(c.budget.in)} a year`);
@@ -5744,7 +5860,7 @@ import { wayThrough, way, along as onWay, headingOf } from 'slop/ways.js';
 const K = (x, y) => `${x},${y}`;
 const slope = (t, x, y) => { const c = [level(t, x, y), level(t, x + 1, y), level(t, x + 1, y + 1), level(t, x, y + 1)], m = Math.min(...c), h = c.map((v) => v - m); return { h: SLOPES.find((s) => s.every((v, i) => v === h[i])) || SLOPES[0], base: m }; };
 const hash = (x, y, s) => { let h = (x * 73856093) ^ (y * 19349663) ^ (s * 83492791); h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); return ((h ^ (h >>> 15)) >>> 0) / 4294967296; };
-const WARM = 0xffd08a, LAMP_GAP = 3;
+const WARM = 0xffd08a, LAMP_GAP = 3, PARK_SCALE = 0.26, CREEP = 0.55, BACK = 0.3, NONE = 0xffff; // CREEP: tiles a second across a car park, BACK: reversing out of a bay
 // the sides of tile x,y that join a neighbour in set; a straight piece; and a line running along a straight street (a: the road's arms, l: the line's)
 const arms = (set, x, y) => SIDES.filter((a) => set.has(K(x + DIR[a][0], y + DIR[a][1])));
 const straight = (a) => a.length === 2 && DIR[a[0]][0] === -DIR[a[1]][0] && DIR[a[0]][1] === -DIR[a[1]][1];
@@ -5774,13 +5890,13 @@ const CARS_CAST = Array.from({ length: 8 }, (_, k) => {
 const carCast = (k) => CARS_CAST[((k % 8) + 8) % 8];
 
 export class Net {
-  constructor(scene) { this.scene = scene; this.objs = []; this.srcs = []; this.movers = []; this.tiles = new Map(); this.made = {}; lampArt(scene); }
+  constructor(scene) { this.scene = scene; this.objs = []; this.srcs = []; this.movers = []; this.tiles = new Map(); this.made = {}; this.lots = new Map(); this.parked = []; lampArt(scene); }
   clear() {
     for (const o of this.objs) o.destroy();
     for (const id of this.shades) this.scene.shade?.drop(id); this.shades = [];
     for (const s of this.srcs) this.scene.night.remove(s);
     for (const c of this.movers) { c.s.destroy(); for (const o of c.fx) o.destroy(); if (c.src) this.scene.night.remove(c.src); c.fxs?.forEach((f) => this.scene.night.sources.delete(f)); }
-    this.folk?.out.clear();
+    this.folk?.out.clear(); this.clearParking();
     this.objs = []; this.srcs = []; this.movers = []; this.tiles.clear(); this.rr = null; this.made = {};
   }
   get folk() { return this.scene.city?.folk; } // the town's people: everybody on the street is one of them (see People.moving)
@@ -5863,8 +5979,48 @@ export class Net {
     if (c.src) this.scene.night.remove(c.src); c.fxs?.forEach((f) => this.scene.night.sources.delete(f));
     if (c.own) this.junc.delete(c.own);
     if (c.trip) this.folk?.out.delete(c.trip.pid);
+    { const D = c.dock; if (D && !D.out && D.P.who[D.i] === c.trip.pid && !D.P.s[D.i]) D.P.who[D.i] = null; } // a bay kept for it, never reached
     const i = this.movers.indexOf(c); if (i >= 0) this.movers.splice(i, 1);
   }
+  // --- parked cars ---
+  // Every car park drawn on a lot (its bays: see kit.park) holds the cars of the people who live or work there, or
+  // are out for the evening there (People.parking), as many as it has bays. A car keeps its bay while it is parked;
+  // one driving off leaves from its bay (see streets), and one that gets where it is going pulls into a free bay
+  // there (see dock). this.lots: place → { bays, who: [pid or null], s: [sprite or null] }; the scene says where a
+  // place's bays are (baysAt).
+  clearParking() { for (const P of this.lots.values()) for (const sp of P.s) sp?.destroy(); this.lots.clear(); this.parked = []; }
+  lotOf(place) {
+    const bays = this.scene.baysAt?.(place) ?? null; let P = this.lots.get(place);
+    if (P && P.bays !== bays) { for (let i = 0; i < P.s.length; i++) this.free(P, i); this.lots.delete(place); P = null; }
+    if (!bays?.length) return null;
+    if (!P) this.lots.set(place, (P = { bays, who: bays.map(() => null), s: bays.map(() => null) }));
+    return P;
+  }
+  free(P, i) { const sp = P.s[i]; if (sp) { sp.destroy(); const j = this.parked.indexOf(sp); if (j >= 0) this.parked.splice(j, 1); } P.who[i] = null; P.s[i] = null; }
+  // a free bay for a car that can be driven into, starting from its favourite (so the same car tends to stand in the
+  // same place); -1: full
+  bayFor(P, pid) { const n = P.who.length, k = Math.floor(hash(pid, n, 7) * n); for (let j = 0; j < n; j++) { const i = (k + j) % n; if (P.who[i] === null && this.usable(P.bays[i])) return i; } return -1; }
+  // the household's car, standing in bay i, engine off
+  fill(P, i, pid) {
+    const sc = this.scene, p = this.folk?.person(pid), car = p && carOf(sc.city, p.hid); if (!car) return;
+    const b = P.bays[i], key = ensureCar(sc, car.id, car.ride, 'drive', b.k)[0];
+    const sp = sc.add.image(b.x, b.y, key).setOrigin(...folkFeet(key)).setScale(PARK_SCALE).setDepth(b.depth);
+    sp.pid = pid; sp.k = b.k; P.who[i] = pid; P.s[i] = sp; this.parked.push(sp);
+  }
+  // Bring the car parks up to date with where the cars are at this hour. A car on the street (or pulling in) is not
+  // parked anywhere yet; one that got where it was going early keeps its bay there.
+  parking(now) {
+    const F = this.folk; if (!F) return;
+    const { at, bound } = F.parking(now.hour, now.day), live = new Set(this.movers.filter((m) => m.kind === 'car' && m.trip).map((m) => m.trip.pid));
+    for (const place of new Set([...this.lots.keys(), ...at.keys()])) {
+      const P = this.lotOf(place); if (!P) continue;
+      for (let i = 0; i < P.who.length; i++) if (P.who[i] !== null && !live.has(P.who[i]) && !this.usable(P.bays[i])) this.free(P, i); // no way in from a street: nobody parks there
+      const want = (at.get(place) ?? []).filter((pid) => !live.has(pid)), keep = new Set(want);
+      for (let i = 0; i < P.who.length; i++) { const pid = P.who[i]; if (pid !== null && !keep.has(pid) && !live.has(pid) && bound.get(pid) !== place) this.free(P, i); }
+      for (const pid of want) { if (P.who.includes(pid)) continue; const i = this.bayFor(P, pid); if (i < 0) break; this.fill(P, i, pid); }
+    }
+  }
+
   // drop every car and walker (the roads stay)
   clearTraffic() { for (const c of [...this.movers]) this.remove(c); this.movers = []; this.junc?.clear(); }
   // Bring the streets up to date with who is out (People.moving, at this hour): some of each kind are put on the road,
@@ -5872,6 +6028,13 @@ export class Net {
   streets(now, { share = 1 / 3, most = { car: 60, folk: 50 } } = {}) {
     const F = this.folk; if (!this.roads?.size || !F) return;
     const r = (this.rr ||= rng(this.scene.seedNum * 5 + 1)), out = F.moving(now.hour, now.day), n = this.scene.city.n;
+    // cars leaving a car park drive out of their bay: these are shown first
+    let leaving = this.movers.filter((m) => m.kind === 'car' && m.park === undefined).length;
+    for (const t of out.cars) {
+      if (leaving >= most.car) break; if (t.fromAt === undefined || F.out.has(t.pid) || !this.roads.has(K(t.from % n, Math.floor(t.from / n)))) continue;
+      if (!this.bayOf(t)) continue;
+      if (this.spawn('car', F.route(t), r)) leaving++;
+    }
     for (const [kind, list] of [['car', out.cars], ['folk', out.foot]]) {
       const mine = this.movers.filter((m) => m.kind === kind && m.park === undefined), want = Math.min(most[kind], Math.round(list.length * share));
       for (let k = mine.length, tries = 0; k < want && tries < want * 3; tries++) {
@@ -5880,9 +6043,26 @@ export class Net {
       }
     }
     this.made = { car: out.cars.length, folk: out.foot.length }; // how many are out, of whom some are shown
+    this.parking(now);
   }
+  // the bay a trip's car is parked in where the trip starts: { P, i }, or null
+  bayOf(t) { const P = t.fromAt === undefined ? null : this.lots.get(t.fromAt), i = P ? P.who.indexOf(t.pid) : -1; return i >= 0 && P.s[i] ? { P, i } : null; }
+  // put somebody on the street for a trip (a car parked where it starts drives out of its bay)
   spawn(kind, trip, r) {
     const F = this.folk, n = this.scene.city.n, p = F.person(trip.pid); if (!p) return null;
+    // A car parked where the trip starts drives out of its bay by a driveway that opens onto a street, and sets off
+    // from that street; one going where there is a car park drives to the street its driveway opens onto.
+    const bay = kind === 'car' ? this.bayOf(trip) : null; let out = null;
+    if (bay) {
+      const b = bay.P.bays[bay.i]; this.free(bay.P, bay.i);
+      for (const w of b.ways ?? []) { const t = this.mouthTile(b, w); if (t >= 0 && trip.F[t] !== NONE && (!out || trip.F[t] < trip.F[out.t])) out = { b, w, t }; }
+      if (out) trip.from = out.t;
+    }
+    if (kind === 'car' && trip.toAt !== undefined) {
+      const P = this.lotOf(trip.toAt); let best = -1, bf = null;
+      for (const t of new Set(P ? P.bays.filter((b) => this.usable(b)).flatMap((b) => (b.in ?? b.ways ?? []).map((w) => this.mouthTile(b, w))) : [])) { if (t < 0) continue; const G = F.field(t); if (G[trip.from] !== NONE && (best < 0 || G[trip.from] < bf[trip.from])) { best = t; bf = G; } }
+      if (best >= 0) { trip.to = best; trip.F = bf; }
+    }
     const m = { kind, x: trip.from % n, y: Math.floor(trip.from / n), din: null, dout: null, d: [1, 0], to: null, way: null, go: 0, keys: {}, fx: [], sp: 0, jam: 0, kt: 0, trip, fade: 0 };
     if (kind === 'car') {
       const car = carOf(this.scene.city, p.hid); m.id = car.id; m.ride = car.ride; m.v = 0.9 + r() * 0.3; m.side = 0.11; m.scale = 0.28;
@@ -5896,6 +6076,7 @@ export class Net {
     m.s = this.scene.add.image(0, 0, 'glow').setScale(m.scale).setVisible(false);
     this.movers.push(m); F.out.set(trip.pid, { code: trip.code, text: trip.text });
     this.pick(m); this.place(m); m.kk = headingOf(m.d);
+    if (out) { m.kk = out.b.k; m.dock = this.drive([...out.w.map(([u, w]) => [u, w, out.b.z]), [m.u, m.w, lift(this.terrain, m.u, m.w)]], true, out.b); m.fade = undefined; this.place(m); }
     return m;
   }
   // The way on from the tile it is on (m.x, m.y), coming in going m.din: the next tile, and the way through this one
@@ -5906,11 +6087,58 @@ export class Net {
     c.way = way(wayThrough(c.din, c.dout, c.side, { walk: c.kind === 'folk', junction: this.cross.has(K(c.x, c.y)) })); c.go = 0;
   }
   // where it is now on its way, in map tiles (u, w), and the way it faces (d)
-  place(c) { const { p, d } = onWay(c.way, c.go); c.u = c.x + 0.5 + p[0]; c.w = c.y + 0.5 + p[1]; c.d = d; }
+  place(c) {
+    const { p, d } = onWay(c.way, c.go); c.u = c.x + 0.5 + p[0]; c.w = c.y + 0.5 + p[1]; c.d = d;
+    c.z = null; const D = c.dock; if (!D) return;
+    // in or out of a car park, along its drive (see drive): where it has got to, how high, and which way it faces
+    let i = 0; while (i < D.seg.length - 1 && D.s > D.seg[i].end) i++;
+    const g = D.seg[i], k = Math.max(0, Math.min(1, (D.s - g.start) / g.len)), [a, b] = [D.pts[i], D.pts[i + 1]];
+    c.u = a[0] + (b[0] - a[0]) * k; c.w = a[1] + (b[1] - a[1]) * k; c.z = a[2] + (b[2] - a[2]) * k;
+    c.d = D.out && i === 0 && !D.fwd ? [-g.d[0], -g.d[1]] : g.d; // backing out of the bay, nose in, then off forwards (a kerbside bay is left forwards)
+  }
+  // Whether a bay can be driven into and out of: a car park's when one of its driveways opens onto a street; a
+  // kerbside one (see kit's verge) when it stands beside a straight stretch of street, not at a junction or a bend,
+  // where it is driven into straight off the street and left the same way.
+  usable(b) {
+    const mouths = [...(b.ways ?? []), ...(b.in ?? [])].map((w) => this.mouthTile(b, w));
+    if (!b.verge) return mouths.some((t) => t >= 0);
+    if (!mouths.length || mouths.some((t) => t < 0)) return false;
+    const n = this.scene.city.n; return mouths.every((t) => { const x = t % n, y = (t - x) / n; return !this.cross?.has(K(x, y)) && straight(arms(this.roads, x, y)); });
+  }
+  // the street tile a car park's driveway opens onto (just past the lot's edge), or -1 where there is no street
+  mouthTile(b, w) {
+    const n = this.scene.city.n, e = w[w.length - 1], x = Math.floor(e[0] + b.n[0] * 0.3), y = Math.floor(e[1] + b.n[1] * 0.3);
+    return x >= 0 && y >= 0 && x < n && y < n && this.roads.has(K(x, y)) ? y * n + x : -1;
+  }
+  // a drive through points [u, w, z (px above the map's zero)]: its pieces, for place() to follow at CREEP
+  drive(pts, out, b, extra = {}) {
+    const seg = []; let at = 0, P = [pts[0]];
+    for (const q of pts.slice(1)) { const a = P[P.length - 1], du = q[0] - a[0], dv = q[1] - a[1], len = Math.hypot(du, dv); if (len < 1e-3) continue; seg.push({ start: at, len, end: (at += len), d: [du / len, dv / len] }); P.push(q); }
+    return seg.length ? { pts: P, seg, total: at, s: 0, out, fwd: !!b.fwd, k: b.k, depth: b.depth, ...extra } : null;
+  }
+  // A car at the end of its trip, on the street a car park's driveway opens onto, pulls into a free bay there: up
+  // the driveway, along the aisle and in, nose first (the bay is kept for it). null: no bay to go to from here.
+  dock(c) {
+    const at = c.trip.toAt; if (c.kind !== 'car' || at === undefined) return null;
+    const P = this.lotOf(at); if (!P || P.who.includes(c.trip.pid)) return null;
+    const n = this.scene.city.n, here = c.y * n + c.x, k0 = this.bayFor(P, c.trip.pid); if (k0 < 0) return null;
+    for (let j = 0; j < P.bays.length; j++) {
+      const i = (k0 + j) % P.bays.length, b = P.bays[i]; if (P.who[i] !== null) continue;
+      if (!this.usable(b)) continue;
+      const w = (b.in ?? b.ways ?? []).find((v) => this.mouthTile(b, v) === here); if (!w) continue;
+      const D = this.drive([[c.u, c.w, lift(this.terrain, c.u, c.w)], ...[...w].reverse().map(([u, v]) => [u, v, b.z])], false, b, { P, i }); if (!D) continue;
+      P.who[i] = c.trip.pid; return D;
+    }
+    return null;
+  }
   update(dt) {
     const sc = this.scene, view = sc.cameras.main.worldView, all = this.movers, step = Math.min(dt, 0.1), gone = [], shades = [];
     for (const c of all) {
       const car = c.kind === 'car', [du, dv] = c.d; let stop = false, line = false, jam = false;
+      if (c.dock) {
+        const D = c.dock, back = D.out && !D.fwd && D.s < D.seg[0].end; D.s += step * (back ? BACK : CREEP); c.sp = D.s < D.total ? 0.5 : 0;
+        if (D.s >= D.total) { if (D.out) { c.dock = null; c.fade = undefined; } else { if (D.P.who[D.i] === c.trip.pid && this.lots.get(c.trip.toAt) === D.P) { D.P.who[D.i] = null; this.fill(D.P, D.i, c.trip.pid); } gone.push(c); continue; } }
+      } else {
       if (car) {
         for (const o of all) {
           if (o === c) continue;
@@ -5927,21 +6155,22 @@ export class Net {
       c.sp += Phaser.Math.Clamp((stop ? 0 : c.v) - c.sp, -(car ? 5 : 9) * step, (car ? 1.6 : 3) * step);
       c.go += step * c.sp; if (line && c.go > c.way.len * 0.85) { c.go = c.way.len * 0.85; c.sp = 0; }
       while (c.go >= c.way.len) {
-        if (!c.dout) { c.go = c.way.len; c.park ??= 0; break; } // there: it pulls in (or they step inside)
+        if (!c.dout) { c.go = c.way.len; if (c.park === undefined && !(c.dock = this.dock(c))) c.park = 0; break; } // there: it pulls into a bay, or in and out of sight (or they step inside)
         const over = c.go - c.way.len; c.x = c.to[0]; c.y = c.to[1]; c.din = c.dout; this.pick(c); c.go = over;
       }
       if (c.own && c.own !== K(c.to[0], c.to[1]) && c.own !== K(c.x, c.y)) { this.junc.delete(c.own); c.own = null; }
+      }
       this.place(c);
       // the way it faces turns a step at a time, following the curve of its way
       const want = headingOf(c.d); c.kt -= step;
       if (c.kk !== want && c.kt <= 0) { const turn = ((want - c.kk + 12) % 8) - 4; c.kk = (c.kk + (turn < 0 ? 7 : 1)) % 8; c.kt = car ? 0.06 : 0.04; }
 
-      const p = toScreen(c.u, c.w); p.y -= lift(this.terrain, c.u, c.w);
+      const p = toScreen(c.u, c.w); p.y -= c.z ?? lift(this.terrain, c.u, c.w);
       if (!(p.x > view.x - 80 && p.x < view.right + 80 && p.y > view.y - 80 && p.y < view.bottom + 80)) { c.s.visible = false; if (car) { c.src.on = 0; c.fxs.forEach((f) => { f.on = 0; }); } continue; }
       const still = c.sp < 0.03, anim = car ? (still ? 'idle' : 'drive') : (still ? 'idle' : 'walk');
       const n = (car ? CAR_ANIMS : FOLK_ANIMS)[anim], fps = (car ? CAR_FPS : FOLK_FPS)[anim];
       const list = (c.keys[anim + c.kk] ||= car ? ensureCar(sc, c.id, c.ride, anim, c.kk) : ensureFolk(sc, c.id, c.look, anim, c.kk)), key = list[Math.floor(sc.sim * fps) % n];
-      c.s.setTexture(key).setOrigin(...folkFeet(key)).setPosition(p.x, p.y).setDepth(3.5 + p.y / 1e5 + 1e-5).setVisible(true).setAlpha(c.park > 0.6 ? Math.max(0, 1.6 - c.park) : c.fade ?? 1); c.lit = c.s.alpha;
+      c.s.setTexture(key).setOrigin(...folkFeet(key)).setPosition(p.x, p.y).setDepth(Math.max(3.5 + p.y / 1e5 + 1e-5, c.dock?.depth ?? 0)).setVisible(true).setAlpha(c.park > 0.6 ? Math.max(0, 1.6 - c.park) : c.fade ?? 1); c.lit = c.s.alpha;
       if (c.s.alpha > 0.5) shades.push({ x: p.x, y: p.y, cast: car ? carCast(c.kk) : FOLK_CAST });
       if (!car) continue;
       { const lit = c.park > 0.6 || c.fade !== undefined ? 0 : 1; c.src.on = lit; c.fxs.forEach((f) => { f.on = lit; }); }
@@ -5955,6 +6184,7 @@ export class Net {
       c.tail[0].depth = c.tail[1].depth = c.s.depth + 1e-5; // (the beam stays down on the road, under trees, buildings and the car itself)
     }
     for (const c of gone) this.remove(c);
+    for (const sp of this.parked) if (sp.x > view.x - 40 && sp.x < view.right + 40 && sp.y > view.y - 40 && sp.y < view.bottom + 40) shades.push({ x: sp.x, y: sp.y, cast: carCast(sp.k ?? 0) });
     sc.shade?.moving(shades);
   }
 }
@@ -6344,7 +6574,7 @@ export function painters(most = 6) {
 //
 //   pid   a person: home lot's tile * 256 + their number in the building.  hid   a household: its first member's pid
 //   place a place of work: a lot's tile (>= 0), or minus a civic building's id
-import { hash } from 'slop/lots.js';
+import { hash, nightspot } from 'slop/lots.js';
 
 const NO = 0xffff, HIRES = 160; // HIRES: the most people given a job in one tick
 export const INFANT = 0, PUPIL = 1, WORKER = 2, HOME = 3, RETIRED = 4;
@@ -6355,6 +6585,12 @@ const WORKS = 0.645; // the share of adults under 65 who go out to work
 const SIZES = { low: [3, 3, 2, 2, 1], medium: [2, 3, 3, 2, 1], high: [1, 3, 3, 3, 2] }; // how likely a household of 1, 2, 3, 4, 5 is
 const HOUSE = { family: [1, 2, 3, 3, 2], villa: [0, 3, 3, 3, 2] }; // townhouses are mostly families; nobody rattles round a villa alone
 const MOST = 255; // the most people one building can hold (a person's number in it is one byte)
+// Leisure. OWL: the share of grown-ups (18 to 74) who like a night out, and OUT_NIGHTS the share of evenings they go,
+// to a tavern, bar or diner near home (see outing). WALKER (OLD_WALKER for the retired): those who like a walk, on
+// WALK_DAYS of the days; SLEEPLESS of them walk in the small hours instead, some nights. LATE: nightspot staff who work
+// the evening shift.
+const OWL = 0.22, OUT_NIGHTS = 0.55, WALKER = 0.3, OLD_WALKER = 0.5, WALK_DAYS = 0.5, SLEEPLESS = 0.06, LATE = 0.7;
+const NIGHT_SPOTS = [['Tavern', 'barkeep'], ['Bar & Grill', 'grill cook'], ['Diner', 'short-order cook'], ['Music Hall', 'stagehand'], ['Lounge', 'bartender'], ['Bowling Alley', 'lane keeper'], ['Pizzeria', 'pizza cook'], ['Jazz Club', 'pianist'], ['Taproom', 'cellar hand'], ['Supper Club', 'head waiter']];
 
 const FIRST = {
   f: 'Ada Bea Cora Dalia Edith Freya Greta Hana Ines Jun Kira Lena Mira Nora Ola Priya Quinn Rosa Sana Tess Uma Vera Wren Xena Yara Zofia Amara Bao Chidi Dara Esme Farah Gwen Hoa Imani Jaya Keiko Lucia Mei Nadia Orla Pilar Rhea Sofia Thandi Una Vida Wanda Yuki Zara'.split(' '),
@@ -6369,6 +6605,7 @@ const HATES = ['factory smoke', 'sitting in traffic', 'the tax office', 'rubble 
 const QUIRKS = ['keeps a jar of every coin ever found in the street', 'names the crows on the roof', 'has never once been on a boat', 'whistles the same four notes all day', 'can tell the hour by the light on the water', 'writes long letters and never posts them', 'is building a model of the town out of matchsticks', 'refuses to walk under power lines', 'knows every street lamp by number', 'still has the ticket for the ferry that brought the family here', 'waves at every fire engine', 'grows tomatoes on the window ledge', 'keeps a list of everyone who owes them a favour', 'has slept through two fires', 'counts steps on the way to work'];
 const DREAMS = ['a house by the water', 'a shop of their own', 'seeing the mainland once', 'a garden big enough for a tree', 'one whole week of doing nothing', 'a seat on the town council', 'teaching the children to sail', 'paying off the last of the debts', 'a street named after the family', 'a quieter job', 'a faster car', 'a room with a view of the hills'];
 const CHILD = ['wants to be a firefighter', 'collects bottle caps', 'is afraid of the dark', 'knows the name of every ship', 'draws on every wall', 'has a pet beetle in a matchbox', 'runs everywhere', 'asks why about everything', 'is saving up for a kite', 'can already whistle'];
+export const isNightspot = (o) => !!o && o.zone === 'c' && o.state === 'built' && nightspot(o.kind, o.x, o.y, o.seed);
 const SHOPS = [['Bakery', 'baker'], ['Grocery', 'grocer'], ['Barbershop', 'barber'], ['Flowers', 'florist'], ['Books', 'bookseller'], ['Hardware', 'ironmonger'], ['Café', 'cook'], ['Tailors', 'tailor'], ['Fishmonger', 'fishmonger'], ['Pharmacy', 'chemist']];
 const TITLES = {
   shop: ['shop assistant', 'cashier'], shoprow: ['shop assistant', 'cashier', 'stock hand'], gas: ['pump attendant', 'mechanic', 'cashier'],
@@ -6390,7 +6627,7 @@ const CIVIC_NAME = { school: 'school', hospital: 'hospital', police: 'police sta
 const article = (s) => (/^[aeiou]/i.test(s) ? 'an ' : 'a ') + s;
 
 export class People {
-  constructor(city) { Object.assign(this, { c: city, staff: new Map(), job: new Map(), cur: 0, plans: new WeakMap(), fields: new Map(), ver: -1, out: new Map(), way: new Map(), paths: new Map(), nearAt: -1, nearVer: -1, nearBy: new Map(), stats: { cars: 0, walk: 0, stuck: 0, tiles: 0 } }); }
+  constructor(city) { Object.assign(this, { c: city, staff: new Map(), job: new Map(), cur: 0, plans: new WeakMap(), fields: new Map(), ver: -1, out: new Map(), way: new Map(), paths: new Map(), nearAt: -1, nearVer: -1, nearBy: new Map(), memo: new Map(), memoDay: null, stats: { cars: 0, walk: 0, stuck: 0, tiles: 0 } }); }
   tile(o) { return o.y * this.c.n + o.x; }
   xy(t) { return [t % this.c.n, Math.floor(t / this.c.n)]; }
   home(pid) { const [x, y] = this.xy(pid >> 8), L = this.c.lotAt.get(`${x},${y}`); return L && L.zone === 'r' && L.x === x && L.y === y && L.kind ? L : null; }
@@ -6448,6 +6685,7 @@ export class People {
     const o = this.spot(place); if (!o) return null;
     if (place < 0) return { name: `the ${CIVIC_NAME[o.kind] ?? o.kind}`, kind: o.kind, titles: TITLES[o.kind] || ['hand'] };
     const r = rng(this.c.seed, place, 37), owner = pick(r, LAST), k = o.kind;
+    if (isNightspot(o)) { const [what, trade] = pick(r, NIGHT_SPOTS); return { name: `${owner}'s ${what}`, kind: k, night: true, titles: [trade, 'bartender', 'waiter', 'cook', 'dishwasher'] }; }
     if (k === 'shop' || k === 'shoprow') { const [what, trade] = pick(r, SHOPS); return { name: `${owner}'s ${what}`, kind: k, titles: [trade, ...TITLES[k]] }; }
     return { name: `${owner} ${pick(r, FIRM[k] || ['Works'])}`, kind: k, titles: TITLES[k] || ['hand'] };
   }
@@ -6622,9 +6860,85 @@ export class People {
   }
 
   // --- the day: when each worker leaves and comes back, and where everybody is at a given hour ---
+  // night: a night shift; late: an evening shift at a tavern or bar (till after midnight)
   shift(pid) {
-    const w = this.job.get(pid), o = this.spot(w), r = rng(this.c.seed, pid, 41), night = !!o && NIGHT.has(o.kind) && r() < 0.3, start = night ? 20 + r() * 2.5 : 6.5 + r() * 2.5, end = start + 8 + r() * 1.5, cm = this.commute(pid), trip = (cm?.mins ?? 0) / 60;
-    return { night, start, end, leave: start - trip, back: end + trip, cm };
+    const w = this.job.get(pid), o = this.spot(w), r = rng(this.c.seed, pid, 41), night = !!o && NIGHT.has(o.kind) && r() < 0.3, late = !night && isNightspot(o) && hash(pid, 59) < LATE;
+    const start = night ? 20 + r() * 2.5 : late ? 16 + hash(pid, 58) * 2 : 6.5 + r() * 2.5, end = start + 8 + r() * 1.5, cm = this.commute(pid), trip = (cm?.mins ?? 0) / 60;
+    return { night, late, start, end, leave: start - trip, back: end + trip, cm };
+  }
+
+  // --- time off: a night out, a walk ---
+  // what has been worked out for somebody for one day, kept for that day (and the one before: a night out runs past midnight)
+  daily(kind, pid, day, make) {
+    if (this.memoDay !== day) { const old = this.memo; this.memo = new Map(); if (this.memoDay === day - 1) for (const [k, v] of old) if (k.endsWith(':' + (day - 1))) this.memo.set(k, v); this.memoDay = day; }
+    const k = `${kind}${pid}:${day}`; let v = this.memo.get(k); if (v === undefined) { v = make() ?? null; this.memo.set(k, v); } return v;
+  }
+  // the way between two road tiles, for an evening out: on foot if it is not far, else by car if they have one (they
+  // drive to work), else not at all. { mode, mins } or null.
+  hop(pid, a, b) {
+    const T = this.c.E.traffic; if (a < 0 || b < 0) return null; const d = this.field(b)[a]; if (d === NO) return null;
+    if (d <= T.walk_tiles * 2) return { mode: 'foot', mins: Math.round(3 + d * T.walk_minutes_per_tile) };
+    return this.commute(pid)?.mode === 'car' ? { mode: 'car', mins: Math.round(2 + d * T.drive_minutes_per_tile) } : null;
+  }
+  // somebody who likes a night out (always the same people), and somebody who likes a walk
+  owl(pid) { const L = this.home(pid), a = L ? this.plan(L).age[pid & 255] : 0; return a >= 18 && a < 75 && hash(this.c.seed, pid, 61) < OWL; }
+  walker(pid) { const L = this.home(pid), p = L && this.plan(L), i = pid & 255; return !!p && p.age[i] >= 18 && hash(this.c.seed, pid, 67) < (p.role[i] === RETIRED ? OLD_WALKER : WALKER); }
+  // A night out on this day, or null: to one of the taverns, bars and diners near home, some evenings, never when they
+  // are at work. Hours from that day's midnight (past 24: after midnight). { o, place, name, mode, a, b, leave, arrive, depart, back }
+  outing(pid, day) {
+    return this.daily('o', pid, day, () => {
+      if (!this.owl(pid) || hash(pid, day, 73) > OUT_NIGHTS) return null;
+      const L = this.home(pid), N = this.near(L); if (!N.night.length || (pid & 255) >= this.present(L)) return null;
+      const o = N.night[Math.floor(hash(pid, day, 79) * Math.min(3, N.night.length))], place = this.tile(o), a = this.access(pid >> 8), b = this.access(place), go = this.hop(pid, a, b); if (!go) return null;
+      const trip = go.mins / 60, leave = 18.5 + hash(pid, day, 83) * 4.5, arrive = leave + trip, depart = arrive + 1.5 + hash(pid, day, 89) * 3, back = depart + trip;
+      if (this.job.has(pid) && this.spot(this.job.get(pid))) { const s = this.shift(pid); for (let h = leave - 0.5; h < back + 0.5; h += 0.25) if (within(h, s.leave - 0.5, s.back + 0.5)) return null; }
+      return { o, place, name: this.firm(place).name, mode: go.mode, a, b, leave, arrive, depart, back };
+    });
+  }
+  // the night out somebody is on at this hour, if any: { v: the outing, t: the hour in its day's terms }
+  tonight(pid, hour, day) {
+    for (const [d, t] of [[day, hour], [day - 1, hour + 24]]) { const v = this.outing(pid, d); if (v && t >= v.leave && t < v.back && this.spot(v.place) === v.o) return { v, t }; }
+    return null;
+  }
+  // A walk on this day, or null: out along the streets from home and back, half an hour to over an hour. The retired
+  // and those at home go in the morning or the afternoon, workers after work, and a few who cannot sleep in the small
+  // hours. { a, b (where they turn back: a road tile), start, mid, end }
+  stroll(pid, day) {
+    return this.daily('s', pid, day, () => {
+      if (!this.walker(pid) || hash(pid, day, 97) > WALK_DAYS) return null;
+      const L = this.home(pid); if ((pid & 255) >= this.present(L)) return null;
+      const a = this.access(pid >> 8); if (a < 0) return null;
+      const h = (k) => hash(pid, day, k), job = this.job.has(pid) && this.spot(this.job.get(pid)); let start;
+      if (hash(this.c.seed, pid, 101) < SLEEPLESS && h(103) < 0.5) start = 0.5 + h(107) * 4;
+      else if (job) { const s = this.shift(pid); start = s.night ? 15 + h(107) * 2 : s.late ? 11 + h(107) * 2.5 : (s.back % 24) + 0.4 + h(107) * 2.5; if (start > 21.5) return null; }
+      else start = h(109) < 0.5 ? 7.5 + h(107) * 3.5 : 14 + h(107) * 5;
+      const end = start + 0.5 + h(113) * 0.8, b = this.wander(a, pid * 31 + day, 4 + Math.floor(h(127) * 6)); if (b === a) return null;
+      const o = this.outing(pid, day); if (o && start < o.back && end > o.leave) return null;
+      return { a, b, start, mid: (start + end) / 2, end };
+    });
+  }
+  // where a walk along the roads from road tile a turns back: steps tiles on, never straight back the way it came
+  wander(a, salt, steps) {
+    const n = this.c.n, road = this.c.f.road; let cur = a, prev = -1;
+    for (let k = 0; k < steps; k++) {
+      const x = cur % n, nb = [x > 0 ? cur - 1 : -1, x < n - 1 ? cur + 1 : -1, cur - n, cur + n].filter((j) => j >= 0 && j < n * n && road[j] === 0 && j !== prev);
+      if (!nb.length) break; prev = cur; cur = nb[Math.floor(hash(salt, k, 109) * nb.length)];
+    }
+    return cur;
+  }
+  // on the way to work, at work or on the way back just now
+  busy(pid, hour) { const w = this.job.get(pid); if (w === undefined || !this.spot(w)) return false; const s = this.shift(pid); return within(hour, s.leave, s.back); }
+  // what a grown-up is doing with their time off just now, if anything (see status)
+  leisure(pid, hour, day) {
+    const g = this.tonight(pid, hour, day);
+    if (g) {
+      const { v, t } = g, by = v.mode === 'car' ? 'Driving' : 'Walking';
+      if (t < v.arrive) return { code: 'goout', text: `${by} to ${v.name} for the evening`, at: null };
+      if (t < v.depart) return { code: 'night', text: `Out for the evening at ${v.name}`, at: v.o };
+      return { code: 'homeward', text: `${by} home from ${v.name}`, at: null };
+    }
+    const s = this.stroll(pid, day); if (s && within(hour, s.start, s.end)) return { code: 'stroll', text: s.start < 5 ? 'Out for a walk: cannot sleep' : 'Out for a walk', at: null };
+    return null;
   }
   // The places a home's people go: the school that takes its children, and shops, parks and a hospital near by.
   near(L) {
@@ -6634,7 +6948,8 @@ export class People {
     const civ = [...c.civics.values()];
     v = { school: c.max(c.f.edu, L) >= S.cover_min ? by(civ.filter((o) => o.kind === 'school' && o.works), S.school.radius + 2)[0] ?? null : null,
       hospital: c.max(c.f.health, L) >= S.cover_min ? by(civ.filter((o) => o.kind === 'hospital' && o.works), S.hospital.radius + 2)[0] ?? null : null,
-      parks: by(civ.filter((o) => c.E.decor[o.kind]), 10), shops: by([...c.lots.values()].filter((o) => o.zone === 'c' && o.state === 'built'), 12) };
+      parks: by(civ.filter((o) => c.E.decor[o.kind]), 10), shops: by([...c.lots.values()].filter((o) => o.zone === 'c' && o.state === 'built'), 12),
+      night: by([...c.lots.values()].filter(isNightspot), 28) };
     this.nearBy.set(L, v); return v;
   }
   school(L) { return this.near(L).school; }
@@ -6655,9 +6970,11 @@ export class People {
       if (within(hour, s.leave, s.start)) return { code: 'go', text: `${by} to work`, at: null };
       if (within(hour, s.start, s.end)) return { code: 'work', text: `At work at ${name}`, at: o };
       if (within(hour, s.end, s.back)) return { code: 'back', text: `${by} home`, at: null };
+      const free = this.leisure(pid, hour, day); if (free) return free;
       if (within(hour, s.back, s.back + 1.5) && roll(2) < 0.3) { const v = shop(6); if (v) return v; }
-      return sleep(s.night ? s.back + 1.5 : 23, s.night ? s.back + 9 : 6) || home;
+      return sleep(s.night ? s.back + 1.5 : s.late ? s.back + 0.5 : 23, s.night ? s.back + 9 : s.late ? s.back + 8.5 : 6) || home;
     }
+    const free = this.leisure(pid, hour, day); if (free) return free;
     if (role === WORKER) return (within(hour, 9, 16) && { code: 'seek', text: 'Out looking for work', at: null }) || sleep(23, 7) || home;
     return (role === RETIRED && N.hospital && within(hour, 9, 11) && roll(5) < 0.08 && { code: 'care', text: 'At the hospital for a check-up', at: N.hospital }) || (within(hour, 10, 12) && roll(3) < 0.45 && shop(7))
       || (within(hour, 14, 16.5) && roll(4) < 0.4 && park(role === RETIRED ? 'Feeding the birds in the park' : 'Out in the park')) || sleep(22.5, 6.5) || home;
@@ -6667,7 +6984,7 @@ export class People {
     const out = [], cx = o.x + o.a / 2, cy = o.y + o.b / 2;
     for (const L of this.c.lots.values()) {
       if (L.zone !== 'r' || L.state !== 'built' || Math.hypot(L.x + L.a / 2 - cx, L.y + L.b / 2 - cy) > 19) continue;
-      const N = this.near(L); if (N.school !== o && N.hospital !== o && !N.parks.includes(o) && !N.shops.includes(o)) continue;
+      const N = this.near(L); if (N.school !== o && N.hospital !== o && !N.parks.includes(o) && !N.shops.includes(o) && !N.night.includes(o)) continue;
       const t = this.tile(L) * 256, n = this.present(L); for (let i = 0; i < n; i++) { const s = this.status(t + i, hour, day); if (s.at === o && s.code !== 'work') out.push(t + i); }
     }
     return out;
@@ -6686,7 +7003,8 @@ export class People {
     for (const [pid, place] of this.job) {
       const cm = this.way.get(pid); if (!cm || cm.mode === 'none' || cm.a < 0 || cm.b < 0 || !this.spot(place)) continue;
       const s = this.shift(pid), go = within(hour, s.leave, s.start), back = !go && within(hour, s.end, s.back); if (!go && !back) continue;
-      const by = cm.mode === 'car' ? 'Driving' : 'Walking', t = go ? { pid, from: cm.a, to: cm.b, code: cm.mode === 'car' ? 'drive' : 'walk', text: `${by} to work` } : { pid, from: cm.b, to: cm.a, code: cm.mode === 'car' ? 'drive' : 'walk', text: `${by} home` };
+      const by = cm.mode === 'car' ? 'Driving' : 'Walking', code = cm.mode === 'car' ? 'drive' : 'walk', home = pid >> 8;
+      const t = go ? { pid, from: cm.a, to: cm.b, fromAt: home, toAt: place, code, text: `${by} to work` } : { pid, from: cm.b, to: cm.a, fromAt: place, toAt: home, code, text: `${by} home` };
       (cm.mode === 'car' ? cars : foot).push(t);
     }
     // errands on foot: in the day, now and then somebody at home walks to a shop or a park near by
@@ -6699,7 +7017,42 @@ export class People {
       const shop = !!o.zone, name = shop ? this.firm(this.tile(o)).name : 'the park';
       foot.push({ pid, from: a, to: b, code: 'walk', text: shop ? `Walking to ${name}` : 'Walking to the park' });
     }
+    // time off: nights out (there and back, on foot or by car) and walks (out along the streets and back)
+    for (const L of c.lots.values()) {
+      if (L.zone !== 'r' || L.state !== 'built') continue;
+      const n = this.present(L), t0 = this.tile(L) * 256;
+      for (let i = 0; i < n; i++) {
+        const pid = t0 + i, g = this.owl(pid) ? this.tonight(pid, hour, day) : null;
+        if (g) {
+          const { v, t } = g, car = v.mode === 'car', by = car ? 'Driving' : 'Walking', code = car ? 'drive' : 'walk', list = car ? cars : foot;
+          if (t < v.arrive) list.push({ pid, from: v.a, to: v.b, fromAt: pid >> 8, toAt: v.place, code, text: `${by} to ${v.name} for the evening` });
+          else if (t >= v.depart) list.push({ pid, from: v.b, to: v.a, fromAt: v.place, toAt: pid >> 8, code, text: `${by} home from ${v.name}` });
+          continue;
+        }
+        if (!this.walker(pid)) continue;
+        const s = this.stroll(pid, day); if (!s || !within(hour, s.start, s.end) || this.busy(pid, hour)) continue;
+        const there = within(hour, s.start, s.mid);
+        foot.push({ pid, from: there ? s.a : s.b, to: there ? s.b : s.a, code: 'walk', text: s.start < 5 ? 'Out for a walk: cannot sleep' : 'Out for a walk' });
+      }
+    }
     return { cars, foot };
+  }
+  // Where every car is parked at this hour: { at: Map(place → [pid]), bound: Map(pid → place) }. A car is a driver's
+  // (one who drives to work): at home, at work while they work, or at the tavern while they are out for the evening
+  // there; bound: those on the road just now, and where they are going.
+  parking(hour, day) {
+    const at = new Map(), bound = new Map(), put = (place, pid) => (at.get(place) || at.set(place, []).get(place)).push(pid);
+    for (const [pid, place] of this.job) {
+      const cm = this.way.get(pid); if (!cm || cm.mode !== 'car' || !this.spot(place)) continue;
+      const s = this.shift(pid), home = pid >> 8;
+      if (within(hour, s.leave, s.start)) { bound.set(pid, place); continue; }
+      if (within(hour, s.start, s.end)) { put(place, pid); continue; }
+      if (within(hour, s.end, s.back)) { bound.set(pid, home); continue; }
+      const g = this.owl(pid) ? this.tonight(pid, hour, day) : null;
+      if (g && g.v.mode === 'car') { const { v, t } = g; if (t < v.arrive) bound.set(pid, v.place); else if (t < v.depart) put(v.place, pid); else bound.set(pid, home); continue; }
+      put(home, pid);
+    }
+    return { at, bound };
   }
   // the way for a trip from moving(), filled in when it is used (a field is made once per destination and kept)
   route(t) { return { ...t, F: this.field(t.to) }; }
