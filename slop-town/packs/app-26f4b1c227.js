@@ -7250,6 +7250,10 @@ const FIELD = 6; // px per tile of the town's height map, seen from above
 const STEP = 0.12; // tiles between the shader's steps toward the sun
 const HZ = 40; // a height map's red is (z + HZ) / 2 (see kit.js)
 const LINEAR = 0, NEAREST = 1; // (Phaser's texture filters)
+const BUDGET = 3; // ms a frame for working shadows out again (the rest wait for the next frame, showing what they had)
+const FADE = 450; // ms a shadow takes to fade in, once first worked out (as long as a building takes to appear: see Town.appear)
+const CELL = 4; // tiles a side of the cells that things are sorted into, to find who stands near whom
+const cell = (x, y) => (x + 4096) * 8192 + (y + 4096);
 const KINDS = { off: [], low: ['building'], medium: ['building', 'tree', 'prop'], high: ['building', 'tree', 'prop'] };
 
 // The sun at a time of day (phase: 0 midnight, .25 sunrise, .5 noon, .75 sunset): where a point h px up throws its
@@ -7390,12 +7394,12 @@ export class Shade {
   // { kind: 'building' | 'tree' | 'prop' (what it is, for the quality), base: px of ground under its foot,
   //   lot: [x, y, a, b] (the tiles it raises to its base) }. Its outlines are worked out again only when the sun moves on.
   set(id, x, y, cast, owner = null, o = {}) {
-    this.unpad(id);
+    this.unpad(id); const was = this.things.get(id);
     if (!cast?.length) { if (this.things.delete(id)) this.stamp++; return; }
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, top = 0;
     for (const P of cast) for (const [u, v, z] of P) { const px = (u - v) * TW / 2, py = (u + v) * TH / 2; x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); top = Math.max(top, z); }
     const base = o.base ?? 0, a = x / (TW / 2), b = (y + base) / (TH / 2), mark = (this.marks = this.marks % 254 + 1);
-    this.things.set(id, { id, x, y, cast, box: [x + x0, y + y0, x + x1, y + y1], top, cap: Infinity, at: -1, out: null, owner, kind: o.kind ?? 'prop', base, U: (a + b) / 2, V: (b - a) / 2, mark });
+    this.things.set(id, { id, x, y, cast, box: [x + x0, y + y0, x + x1, y + y1], top, cap: Infinity, at: -1, out: null, owner, kind: o.kind ?? 'prop', base, U: (a + b) / 2, V: (b - a) / 2, mark, born: was ? -Infinity : -1 });
     if (o.lot && this.pads) {
       const [lx, ly, la, lb] = o.lot, tiles = [];
       for (let j = ly; j < ly + lb; j++) for (let i = lx; i < lx + la; i++) if (i >= 0 && j >= 0 && i < this.n && j < this.n) { this.pads[j * this.n + i] = base; tiles.push(j * this.n + i); }
@@ -7430,16 +7434,24 @@ export class Shade {
     if (lvl === 'medium') this.onWalls(sun, bucket, v, a);
     if (lvl === 'high') this.fine(sun, bucket, v, z, view);
     const sig = `${lvl}|${bucket}|${view}|${this.stamp}`;
-    if (sig === this.last && !this.movers.length) return; this.last = sig;
-    const g = this.g.clear().fillStyle(COLOR, 1), land = lvl !== 'low' && this.ground;
+    if (sig === this.last && !this.movers.length && !this.busy) return; this.last = sig; this.busy = false;
+    // Outlines are worked out again for as long as BUDGET allows; the rest show the ones they had (the sun a little
+    // behind) or, the first time, nothing yet: and next frame goes on with them. Each fades in when it is first shown.
+    const g = this.g.clear(), land = lvl !== 'low' && this.ground, now = performance.now(), end = now + BUDGET;
     const tri = (o) => { for (let i = 2; i + 3 < o.length; i += 2) g.fillTriangle(o[0], o[1], o[i], o[i + 1], o[i + 2], o[i + 3]); };
     if (lvl !== 'high') for (const t of this.things.values()) {
       if (!kinds.includes(t.kind)) continue;
       const [bx0, by0, bx1, by1] = t.box, r = t.top * len; // (its shadow reaches no further from its foot than r)
       if (bx1 + r < v.x || bx0 - r > v.right || by1 + r < v.y || by0 - r > v.bottom) continue;
-      if (t.at !== bucket || t.land !== !!land) { t.at = bucket; t.land = !!land; t.out = t.cast.map((P) => (land ? shadowOnLand(P, t, sun, this.ground) : shadowOf(P, t.x, t.y, sun.x, sun.y, t.cap))); }
-      for (const o of t.out) tri(o);
+      if (t.at !== bucket || t.land !== !!land) {
+        if (performance.now() < end) { t.at = bucket; t.land = !!land; t.out = t.cast.map((P) => (land ? shadowOnLand(P, t, sun, this.ground) : shadowOf(P, t.x, t.y, sun.x, sun.y, t.cap))); if (t.born < 0) t.born = now; }
+        else this.busy = true;
+      }
+      if (!t.out) continue;
+      const k = Math.min(1, (now - t.born) / FADE); if (k < 1) this.busy = true; // (fading in: drawn again next frame)
+      if (k > 0) { g.fillStyle(COLOR, k); for (const o of t.out) tri(o); }
     }
+    g.fillStyle(COLOR, 1);
     if (lvl !== 'low') for (const m of this.movers) for (const P of m.cast) tri(shadowOf(P, m.x, m.y, sun.x, sun.y));
     g.setScale(z).setPosition(-v.x * z, -v.y * z);
     this.rt.clear(); this.rt.draw(g, 0, 0); this.rt.render();
@@ -7449,60 +7461,99 @@ export class Shade {
   // --- medium: shadows on the roofs and sunny walls of buildings, drawn just over each building ----------------------
   // Each box of a building (a solid of 8 points) takes the shadows of the solids that stand near it toward the sun: on
   // its top, and on its +u and +v walls (the two that can be seen) when they face the sun. Exact for boxes.
+  // A building's shadows are worked out again when the sun moves on or the town changes, a few buildings a frame (as
+  // many as fit in BUDGET); one not done yet keeps what it had, and one seen for the first time fades in once it is done.
   onWalls(sun, bucket, v, alpha) {
-    const kinds = KINDS.medium, len = Math.hypot(sun.du, sun.dv), stamp = this.slow(), sig = `${bucket}|${stamp}`;
-    if (this.gridAt !== stamp) { // the things in cells of 4 by 4 tiles, to find who stands near whom
-      this.gridAt = stamp; this.grid = new Map(); this.max = 0;
-      for (const t of this.things.values()) { if (!kinds.includes(t.kind)) continue; this.max = Math.max(this.max, t.top); const k = `${Math.floor(t.U / 4)},${Math.floor(t.V / 4)}`; let c = this.grid.get(k); if (!c) this.grid.set(k, (c = [])); c.push(t); }
+    const kinds = KINDS.medium, stamp = this.slow(), sig = `${bucket}|${stamp}`, now = performance.now(), end = now + BUDGET;
+    if (this.gridAt !== stamp) { // the things in cells of CELL tiles, to find who stands near whom
+      this.gridAt = stamp; this.grid = new Map(); this.wallTop = 0; this.span = 0;
+      for (const t of this.things.values()) {
+        if (!kinds.includes(t.kind)) continue; const s = this.solidOf(t);
+        this.wallTop = Math.max(this.wallTop, s.qt); this.span = Math.max(this.span, t.U - s.u0, s.u1 - t.U, t.V - s.v0, s.v1 - t.V);
+        const k = cell(Math.floor(t.U / CELL), Math.floor(t.V / CELL)); let c = this.grid.get(k); if (!c) this.grid.set(k, (c = [])); c.push(t);
+      }
     }
-    const reach = this.max * len + 2, seen = new Set();
+    const seen = new Set();
     for (const R of this.things.values()) {
       if (R.kind !== 'building' || !R.owner?.active) continue;
       const [bx0, by0, bx1, by1] = R.box; if (bx1 < v.x - 40 || bx0 > v.right + 40 || by1 < v.y - 40 || by0 - R.top > v.bottom + 40) continue;
       seen.add(R.id); let r = this.recv.get(R.id);
-      if (!r) { r = { g: this.scene.add.graphics(), sig: '' }; this.recv.set(R.id, r); }
-      r.g.setDepth(R.owner.depth + 5e-7).setAlpha(alpha).setVisible(R.owner.visible);
-      if (r.sig === sig) continue; r.sig = sig;
-      const g = r.g.clear().fillStyle(COLOR, 1), boxes = [];
-      for (const P of R.cast) {
-        if (P.length !== 8) continue;
-        let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-        for (const [u, vv, zz] of P) { u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, vv); v1 = Math.max(v1, vv); z0 = Math.min(z0, zz); z1 = Math.max(z1, Math.min(R.cap, zz)); }
-        if (z1 - z0 >= 3) boxes.push({ u0: R.U + u0, u1: R.U + u1, v0: R.V + v0, v1: R.V + v1, z0: R.base + z0, z1: R.base + z1, rz1: z1 });
-      }
-      for (const b of boxes) b.under = R.cast.some((P) => { // a roof (or anything broad) standing on this box's top hides it
-        let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-        for (const [u, vv, zz] of P) { u0 = Math.min(u0, R.U + u); u1 = Math.max(u1, R.U + u); v0 = Math.min(v0, R.V + vv); v1 = Math.max(v1, R.V + vv); z0 = Math.min(z0, zz); z1 = Math.max(z1, zz); }
-        const ou = Math.min(u1, b.u1) - Math.max(u0, b.u0), ov = Math.min(v1, b.v1) - Math.max(v0, b.v0);
-        return z0 >= b.rz1 - 8 && z1 > b.rz1 + 2 && ou > 0 && ov > 0 && ou * ov > 0.5 * (b.u1 - b.u0) * (b.v1 - b.v0);
-      });
-      if (!boxes.length) continue;
-      const near = [];
-      for (let cy = Math.floor((R.V - reach) / 4); cy <= Math.floor((R.V + reach) / 4); cy++) for (let cx = Math.floor((R.U - reach) / 4); cx <= Math.floor((R.U + reach) / 4); cx++) for (const C of this.grid.get(`${cx},${cy}`) ?? []) if (C !== R && C.base + Math.min(C.top, C.cap) > R.base) near.push(C);
-      const fan = (pts) => { for (let i = 1; i + 1 < pts.length; i++) g.fillTriangle(pts[0][0], pts[0][1], pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]); };
-      for (const C of near) {
-        // all of a neighbour's solids at once, so one face takes one outline from it (no darker where its parts overlap)
-        const Q = []; let qt = 0;
-        for (const P of C.cast) for (const [u, vv, zz] of P) { const q = [C.U + u, C.V + vv, C.base + Math.max(0, Math.min(C.cap, zz))]; Q.push(q); qt = Math.max(qt, q[2]); }
-        for (const b of boxes) {
-          if (qt <= b.z0) continue;
-          if (qt > b.z1 && !b.under) { // on its top (unless a roof sits on it)
-            const pts = clip(hullPts(Q.map(([u, vv, zz]) => { const d = Math.max(0, zz - b.z1); return [u + sun.du * d, vv + sun.dv * d]; })), b.u0, b.u1, b.v0, b.v1);
-            fan(pts.map(([u, vv]) => [(u - vv) * TW / 2, (u + vv) * TH / 2 - b.z1]));
-          }
-          // on its +u wall, if the sun is on that side (a shadow going toward -u); its +v wall likewise
-          if (sun.du < -1e-6 && Q.some((q) => q[0] > b.u1)) {
-            const pts = clip(hullPts(Q.filter((q) => q[0] > b.u1 - 0.05).map(([u, vv, zz]) => { const d = Math.max(0, (u - b.u1) / -sun.du); return [vv + sun.dv * d, zz - d]; })), b.v0, b.v1, b.z0, b.z1);
-            fan(pts.map(([vv, zz]) => [(b.u1 - vv) * TW / 2, (b.u1 + vv) * TH / 2 - zz]));
-          }
-          if (sun.dv < -1e-6 && Q.some((q) => q[1] > b.v1)) {
-            const pts = clip(hullPts(Q.filter((q) => q[1] > b.v1 - 0.05).map(([u, vv, zz]) => { const d = Math.max(0, (vv - b.v1) / -sun.dv); return [u + sun.du * d, zz - d]; })), b.u0, b.u1, b.z0, b.z1);
-            fan(pts.map(([u, zz]) => [(u - b.v1) * TW / 2, (u + b.v1) * TH / 2 - zz]));
-          }
+      if (!r) { r = { g: this.scene.add.graphics().setVisible(false), sig: '', born: -1 }; this.recv.set(R.id, r); }
+      if (r.sig !== sig && performance.now() < end) { r.sig = sig; this.walls(R, r.g.clear(), sun); if (r.born < 0) r.born = performance.now(); }
+      if (r.born < 0) continue; // (not worked out yet: nothing to show)
+      r.g.setDepth(R.owner.depth + 5e-7).setAlpha(alpha * Math.min(1, (now - r.born) / FADE)).setVisible(R.owner.visible);
+    }
+    for (const [id, r] of this.recv) if (!seen.has(id)) r.g.setVisible(false);
+  }
+  // The shadows on one building R's boxes, drawn into g.
+  walls(R, g, sun) {
+    const boxes = this.boxesOf(R); if (!boxes.length) return;
+    let ru0 = Infinity, ru1 = -Infinity, rv0 = Infinity, rv1 = -Infinity, rz0 = Infinity;
+    for (const b of boxes) { ru0 = Math.min(ru0, b.u0); ru1 = Math.max(ru1, b.u1); rv0 = Math.min(rv0, b.v0); rv1 = Math.max(rv1, b.v1); rz0 = Math.min(rz0, b.z0); }
+    const D = this.wallTop - rz0; if (D <= 0) return;
+    // who could throw a shadow on it: those toward the sun from it, no further than the tallest thing's shadow reaches,
+    // and whose own shadow (its footprint swept away from the sun as far as it is taller than R's foot) touches R
+    const hit = (s, z0, u0, u1, v0, v1) => {
+      const d = s.qt - z0; if (d <= 0) return false; const a = sun.du * d, b = sun.dv * d, m = 0.05;
+      return s.u0 + Math.min(0, a) < u1 + m && s.u1 + Math.max(0, a) > u0 - m && s.v0 + Math.min(0, b) < v1 + m && s.v1 + Math.max(0, b) > v0 - m;
+    };
+    const su = -sun.du * D, sv = -sun.dv * D, sp = this.span, near = [];
+    const cu0 = Math.floor((Math.min(ru0, ru0 + su) - sp) / CELL), cu1 = Math.floor((Math.max(ru1, ru1 + su) + sp) / CELL);
+    const cv0 = Math.floor((Math.min(rv0, rv0 + sv) - sp) / CELL), cv1 = Math.floor((Math.max(rv1, rv1 + sv) + sp) / CELL);
+    for (let cy = cv0; cy <= cv1; cy++) for (let cx = cu0; cx <= cu1; cx++) for (const C of this.grid.get(cell(cx, cy)) ?? []) {
+      if (C === R) continue; const s = this.solidOf(C); if (hit(s, rz0, ru0, ru1, rv0, rv1)) near.push(s);
+    }
+    const fan = (pts) => { for (let i = 1; i + 1 < pts.length; i++) g.fillTriangle(pts[0][0], pts[0][1], pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]); };
+    g.fillStyle(COLOR, 1);
+    for (const s of near) {
+      // all of a neighbour's solids at once, so one face takes one outline from it (no darker where its parts overlap)
+      const Q = s.Q;
+      for (const b of boxes) {
+        if (!hit(s, b.z0, b.u0, b.u1, b.v0, b.v1)) continue;
+        if (s.qt > b.z1 && !b.under) { // on its top (unless a roof sits on it)
+          const pts = clip(hullPts(Q.map(([u, vv, zz]) => { const d = Math.max(0, zz - b.z1); return [u + sun.du * d, vv + sun.dv * d]; })), b.u0, b.u1, b.v0, b.v1);
+          fan(pts.map(([u, vv]) => [(u - vv) * TW / 2, (u + vv) * TH / 2 - b.z1]));
+        }
+        // on its +u wall, if the sun is on that side (a shadow going toward -u); its +v wall likewise
+        if (sun.du < -1e-6 && s.u1 > b.u1) {
+          const pts = clip(hullPts(Q.filter((q) => q[0] > b.u1 - 0.05).map(([u, vv, zz]) => { const d = Math.max(0, (u - b.u1) / -sun.du); return [vv + sun.dv * d, zz - d]; })), b.v0, b.v1, b.z0, b.z1);
+          fan(pts.map(([vv, zz]) => [(b.u1 - vv) * TW / 2, (b.u1 + vv) * TH / 2 - zz]));
+        }
+        if (sun.dv < -1e-6 && s.v1 > b.v1) {
+          const pts = clip(hullPts(Q.filter((q) => q[1] > b.v1 - 0.05).map(([u, vv, zz]) => { const d = Math.max(0, (vv - b.v1) / -sun.dv); return [u + sun.du * d, zz - d]; })), b.u0, b.u1, b.z0, b.z1);
+          fan(pts.map(([u, zz]) => [(u - b.v1) * TW / 2, (u + b.v1) * TH / 2 - zz]));
         }
       }
     }
-    for (const [id, r] of this.recv) if (!seen.has(id)) r.g.setVisible(false);
+  }
+  // A thing's solids all together, in tiles and px above the sea: its points, how high it reaches and its bounds on
+  // the map. Kept until it rises further.
+  solidOf(t) {
+    if (t.sol?.cap === t.cap) return t.sol;
+    const Q = []; let qt = 0, u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const P of t.cast) for (const [u, vv, zz] of P) {
+      const q = [t.U + u, t.V + vv, t.base + Math.max(0, Math.min(t.cap, zz))]; Q.push(q);
+      qt = Math.max(qt, q[2]); u0 = Math.min(u0, q[0]); u1 = Math.max(u1, q[0]); v0 = Math.min(v0, q[1]); v1 = Math.max(v1, q[1]);
+    }
+    return (t.sol = { cap: t.cap, Q, qt, u0, u1, v0, v1 });
+  }
+  // A building's boxes that take shadows (its solids of 8 points, at least 3 px tall), each marked under if a roof (or
+  // anything broad) stands on its top and hides it. Kept until it rises further.
+  boxesOf(R) {
+    if (R.boxes?.cap === R.cap) return R.boxes.list;
+    const boxes = [], bound = (P) => {
+      let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, z0 = Infinity, z1 = -Infinity, zc = -Infinity;
+      for (const [u, vv, zz] of P) { u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, vv); v1 = Math.max(v1, vv); z0 = Math.min(z0, zz); z1 = Math.max(z1, zz); zc = Math.max(zc, Math.min(R.cap, zz)); }
+      return { u0: R.U + u0, u1: R.U + u1, v0: R.V + v0, v1: R.V + v1, z0, z1, zc };
+    };
+    const all = R.cast.map(bound);
+    for (const [i, P] of R.cast.entries()) {
+      const k = all[i]; if (P.length !== 8 || k.zc - k.z0 < 3) continue;
+      const b = { u0: k.u0, u1: k.u1, v0: k.v0, v1: k.v1, z0: R.base + k.z0, z1: R.base + k.zc };
+      b.under = all.some((o) => { const ou = Math.min(o.u1, b.u1) - Math.max(o.u0, b.u0), ov = Math.min(o.v1, b.v1) - Math.max(o.v0, b.v0); return o.z0 >= k.zc - 8 && o.z1 > k.zc + 2 && ou > 0 && ov > 0 && ou * ov > 0.5 * (b.u1 - b.u0) * (b.v1 - b.v0); });
+      boxes.push(b);
+    }
+    R.boxes = { cap: R.cap, list: boxes }; return boxes;
   }
 
   // --- high: the shader --------------------------------------------------------------------------------------------
@@ -7575,11 +7626,15 @@ export class Shade {
     const all = [], kinds = KINDS.high; this.max = 0;
     for (const t of this.things.values()) {
       if (!kinds.includes(t.kind)) continue;
-      for (const P of t.cast) {
-        let top = 0; for (const p of P) top = Math.max(top, Math.min(t.cap, p[2]));
-        if (top < 2) continue; const zt = t.base + top; this.max = Math.max(this.max, zt);
-        all.push([zt, t.mark, hull(P.map(([u, v]) => [(t.U + u) * FIELD, (t.V + v) * FIELD]))]);
+      if (t.foot?.cap !== t.cap) { // (its footprints are kept until it rises further)
+        const list = [];
+        for (const P of t.cast) {
+          let top = 0; for (const p of P) top = Math.max(top, Math.min(t.cap, p[2]));
+          if (top >= 2) list.push([t.base + top, t.mark, hull(P.map(([u, v]) => [(t.U + u) * FIELD, (t.V + v) * FIELD]))]);
+        }
+        t.foot = { cap: t.cap, list };
       }
+      for (const f of t.foot.list) { this.max = Math.max(this.max, f[0]); all.push(f); }
     }
     all.sort((a, b) => a[0] - b[0]);
     const g = (this.fg ??= sc.make.graphics({}, false)).clear();
