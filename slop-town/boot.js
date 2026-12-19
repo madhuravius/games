@@ -15,7 +15,8 @@
     addEventListener('message', async function start({ data }) {
       if (!data?.painter) return;
       removeEventListener('message', start);
-      const { root, code } = data.painter, made = {};
+      const { root, code, art } = data.painter, made = {};
+      globalThis.__slopArt = art; // which picture store to use, if any (see src/artcache.js)
       const make = async (name, path = []) => {
         if (made[name]) return made[name];
         if (path.includes(name) || !code[name]) throw new Error(`can't load ${name}${path.length ? ` (from ${path.join(' > ')})` : ''}`);
@@ -59,7 +60,7 @@
   (async () => {
     const res = await fetch(root + index, { cache: 'no-cache' }); // small, and it names the packs: always ask whether it changed
     if (!res.ok) throw new Error(`${res.status} for ${index}`);
-    const { packs, files } = await res.json();
+    const { packs, files, art } = await res.json();
     const skip = packs.map((p) => without.some((w) => p.file.startsWith(`packs/${w}-`)));
     const all = packs.reduce((n, p, i) => n + (skip[i] ? 0 : p.size), 0);
     // private windows and plain http have no cache storage: the packs are then fetched afresh (or from the http cache) each visit
@@ -91,7 +92,7 @@
       const url = URL.createObjectURL(piece);
       if (path === 'phaser.js') imports.phaser = url; else imports[`slop/${path}`] = url;
     }
-    globalThis.__slopPack = { text: data, code }; // data files by name, for src/data.js; the modules, for the painters
+    globalThis.__slopPack = { text: data, code, art }; // data files by name, for src/data.js; the modules, for the painters; the drawing code's hash, for their picture store
     map(imports);
     await import(`slop/${entry}`);
   })().catch(fail);

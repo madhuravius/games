@@ -527,6 +527,96 @@ export const waterTile = (i) => water(i);
 export function paintSample(ctx, terrain, ox, oy, cw, ch) { init(); paintTerrain(ctx, terrain, coast(terrain), ox, oy, cw, ch); }
 export function lapSample(ctx, terrain, f, ox, oy) { ctx.save(); ctx.translate(-ox, -oy); drawLap(ctx, coast(terrain), f); ctx.restore(); }
 //# sourceURL=slop-town/src/art.js
+// The picture store: what the painters (see painters.js and paint.js) have painted, kept in the browser between
+// visits (IndexedDB), so a town opened again is put up from its pictures instead of painted afresh. Only a picture
+// that is not in the store is painted; it is stored as it goes back to the page.
+//
+// A picture is found by what it is a picture of: the job's name and its arguments (a building's spec, a square of
+// the ground with a hash of the map's terrain in place of the terrain). So a town that has changed since the last
+// visit only has its new buildings painted.
+//
+// The store is named by the drawing code: a built copy (tools/build.mjs) hashes src/paint.js and every module it
+// imports into packs.json's `art`, and each value of it is a store of its own. Change how anything is drawn and the
+// next visit starts an empty store; the old one is deleted (prune). To throw every store away without changing any
+// drawing, bump EPOCH (it is in the hash). From the source tree there is no `art`, and nothing is stored.
+export const EPOCH = 1;
+const PICS = 'pics', KEEP_VISITS = 4; // a picture no visit has asked for in this many visits is let go
+// At most this many bytes of pictures. Past it, the pictures asked for longest ago go first, and of those the biggest.
+// A big town (15 years, some 700 buildings) takes about 22 MB, 12 of them its ground; with the saved town (a few
+// hundred KB: see save.js) the game keeps at most about 25 MB in the browser.
+export const BUDGET = 24 * 1024 * 1024;
+const PREFIX = 'slop-town:art:';
+export const storeName = (art) => PREFIX + art;
+
+const done = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+function open(name) {
+  const r = indexedDB.open(name, 1);
+  r.onupgradeneeded = () => r.result.createObjectStore(PICS);
+  return done(r);
+}
+
+// A short hash of a text (cyrb53), for a map's terrain in a picture's key.
+export function hashText(s) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+// a terrain's hash: its rows and what it carries beside them (its heights, its kind)
+export const terrainHash = (t) => hashText(JSON.stringify(Object.entries(t)));
+
+// In a painter: the store, or null where there is none (a private window, storage turned off, no `art`). Every
+// call quietly does nothing once the store has failed: the pictures are then just painted.
+export async function artStore(opts) {
+  if (!opts?.name || typeof indexedDB === 'undefined') return null;
+  let db; try { db = await open(opts.name); } catch { return null; }
+  const visit = opts.visit ?? 0;
+  const tx = (mode) => db.transaction(PICS, mode).objectStore(PICS);
+  return {
+    async get(key) {
+      try {
+        const rec = await done(tx('readonly').get(key)); if (!rec) return undefined;
+        if (rec.seen !== visit) { rec.seen = visit; tx('readwrite').put(rec, key); } // asked for on this visit: kept on, if there is room
+        return rec.pic;
+      } catch { return undefined; }
+    },
+    async put(key, pic, bytes) { try { await done(tx('readwrite').put({ pic, seen: visit, bytes }, key)); } catch { /* full, or gone: painted again next time */ } },
+  };
+}
+
+// On the page, once the game is going: every other drawing code's store goes, and so does any picture no recent
+// visit has asked for (the splash's maps are never stored, but a player's old towns and buildings since knocked
+// down would be kept for ever). Then, if what is left is over budget, the pictures asked for longest ago go, the
+// biggest first, until it is not. Returns { pictures, bytes } as left, or undefined.
+export async function prune(name, visit, budget = BUDGET) {
+  if (!name || typeof indexedDB === 'undefined') return;
+  try {
+    for (const d of (await indexedDB.databases?.()) ?? []) if (d.name?.startsWith(PREFIX) && d.name !== name) indexedDB.deleteDatabase(d.name);
+    const db = await open(name), left = [];
+    await new Promise((ok) => {
+      const r = db.transaction(PICS, 'readwrite').objectStore(PICS).openCursor();
+      r.onsuccess = () => {
+        const c = r.result; if (!c) return ok();
+        if (c.value.seen < visit - KEEP_VISITS) c.delete(); else left.push({ key: c.key, seen: c.value.seen, bytes: c.value.bytes ?? 0 });
+        c.continue();
+      };
+      r.onerror = () => ok();
+    });
+    const out = overBudget(left, budget);
+    if (out.length) { const store = db.transaction(PICS, 'readwrite').objectStore(PICS); for (const k of out) store.delete(k); }
+    const gone = new Set(out), kept = left.filter((p) => !gone.has(p.key));
+    db.close();
+    return { pictures: kept.length, bytes: kept.reduce((n, p) => n + p.bytes, 0) };
+  } catch { /* nothing to tidy */ }
+}
+// which pictures ([{ key, seen, bytes }]) to let go to come within budget: the least recently asked for, the biggest first
+export function overBudget(pics, budget = BUDGET) {
+  let total = pics.reduce((n, p) => n + p.bytes, 0); const out = [];
+  for (const p of [...pics].sort((a, b) => a.seen - b.seen || b.bytes - a.bytes)) { if (total <= budget) break; out.push(p.key); total -= p.bytes; }
+  return out;
+}
+//# sourceURL=slop-town/src/artcache.js
 // Buildings for every zone and lot size. Zoned tiles are grouped into lots (packLots): 1x1, 1x2, 2x2 and 3x3.
 // Each zone has a building for each size; a 2x2 lot also has a land value (low, medium or high) that picks one of
 // three buildings, and a 3x3 lot is always the zone's heavy (dense) building. Every building is drawn from a small
@@ -4532,6 +4622,8 @@ import { City } from 'slop/sim.js';
 import { loadJSON } from 'slop/data.js';
 import { bakeTerrainSteps, bakeLapSteps, makeClouds } from 'slop/art.js';
 import { painters } from 'slop/painters.js';
+import { prune } from 'slop/artcache.js';
+import { saver } from 'slop/save.js';
 import { paintHere } from 'slop/paint.js';
 import { pace, drain, part } from 'slop/pace.js';
 import { Life, makeLifeArt } from 'slop/life.js';
@@ -4567,12 +4659,14 @@ for (const e of WAKES) addEventListener(e, wake, true);
 
 const E = await loadJSON('economy.json'); // every price and rule of the town (see sim.js)
 const PICKS = ZONES; // 1 to 3; keys 4 to 9 are the GROUPS; 0 is demolish
-const NET_COLOR = 0xffd84a, NETS = ['road', 'power', 'pipe'], SAVE = 'slop-town:town';
+const NET_COLOR = 0xffd84a, NETS = ['road', 'power', 'pipe'];
 const $ = (id) => document.getElementById(id);
 const Q = new URLSearchParams(location.search), TEST = Q.has('test');
 // the painters (workers that paint the slow pictures beside the page: see painters.js) start now, so they are ready
-// by the time there is something to paint
-const paint = painters(Q.has('painters') ? Number(Q.get('painters')) || 0 : 6);
+// by the time there is something to paint. What they paint is kept between visits (see artcache.js): this visit's
+// number tells the store which pictures are still being asked for.
+const VISIT = (() => { try { const n = (Number(localStorage.getItem('slop-town:visit')) || 0) + 1; localStorage.setItem('slop-town:visit', String(n)); return n; } catch { return 0; } })();
+const paint = painters(Q.has('painters') ? Number(Q.get('painters')) || 0 : 6, { visit: VISIT });
 const bus = new EventTarget(); // the settings panel tells the scene about new seeds
 const randomSeed = () => String(Math.floor(Math.random() * 1e6));
 const startSeed = Q.get('seed') || randomSeed();
@@ -4597,8 +4691,10 @@ function wireShadows() {
 function showShadows(level) { if (shadows.shown === level) return; shadows.shown = level; const o = $('opt-shadows')?.querySelector('option[value=auto]'); if (o) o.textContent = `Auto (${NAMES[level]})`; }
 const ui = createUi($, { pops: (p) => bus.dispatchEvent(new CustomEvent('pops', { detail: p })), goto: (x, y) => bus.dispatchEvent(new CustomEvent('goto', { detail: [x, y] })), spot: () => bus.dispatchEvent(new Event('spot')), links: (l) => bus.dispatchEvent(new CustomEvent('links', { detail: l })), clock: () => hud.clock(), car: (hid) => bus.car?.(hid) ?? null, focus: (pid) => bus.dispatchEvent(new CustomEvent('focus', { detail: pid })), view: (k) => bus.dispatchEvent(new CustomEvent('view', { detail: k })), change: () => bus.dispatchEvent(new Event('change')) });
 const coin = (n) => `<b>◎ ${fmt(n)}</b>`;
-// the town kept between visits: { seed, city }. Not in a test, so a test always starts clean.
-const store = { get() { try { return TEST ? null : JSON.parse(localStorage.getItem(SAVE)); } catch { return null; } }, set(v) { try { if (!TEST) localStorage.setItem(SAVE, JSON.stringify(v)); } catch { /* no room, or no storage: the town just isn't kept */ } }, clear() { try { localStorage.removeItem(SAVE); } catch { /* nothing to clear */ } } };
+// the player's town, kept in the browser a piece at a time (see save.js); the game's own test keeps nothing
+const kept = (() => { try { return saver(localStorage); } catch { return null; } })();
+const store = { get: () => (TEST ? null : kept?.load() ?? null), set: (seed, town) => (TEST ? 0 : kept?.save(seed, town) ?? -1), clear: () => kept?.clear() };
+const SAVE_EVERY = 20000; // ms: a town is kept this often while it is played, as well as whenever the page is put away
 
 
 
@@ -4706,7 +4802,11 @@ class Town extends Phaser.Scene {
       else if (e.key === 'Escape') this.dropAll(); // everything in hand goes at once: what was being drawn, the tool, and what was being looked at
     });
     $('opt-grid').addEventListener('change', (e) => this.gridGfx.setVisible(e.target.checked && this.view === 'town'));
+    // kept whenever the page is put away (a phone may close a tab in the background without a word) or closed, and
+    // every SAVE_EVERY ms while it is played; only what changed is written (see save.js)
     addEventListener('pagehide', () => this.save());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.save(); });
+    setInterval(() => { if (!document.hidden) this.save(); }, SAVE_EVERY);
     if (TEST) window.__slop = { E, scene: this, hud, ui, get city() { return this.scene.city; }, selfTest: () => selfTest(this, { E, hud, ui, debug }) };
     townMade(this);
   }
@@ -4715,7 +4815,7 @@ class Town extends Phaser.Scene {
   // the player's map: [seed, saved town or null]
   firstMap() { const s = store.get(), keep = s && (!Q.get('seed') || Q.get('seed') === s.seed); return keep ? [s.seed, s.city] : [startSeed, null]; }
   begin() { this.newWorld(...this.firstMap()); }
-  save() { if (!this.demo && this.city && !this.city.lost) store.set({ seed: this.seedText, city: this.city.toJSON() }); }
+  save() { if (!this.demo && this.city && !this.city.lost) store.set(this.seedText, this.city.toJSON()); }
 
   // (re)generate the map for a seed (a number or any text) and found a town on it, or bring back a saved one
   newWorld(seedText, record = true, saved = null) { const w = drain(this.prepare(seedText, saved, this.demo)); drain(this.dress(w)); this.enter(w, record); }
@@ -4738,12 +4838,15 @@ class Town extends Phaser.Scene {
     yield* part(bakeTerrainSteps(this, terrain, GROUND_RES, tag, plan ? this.inView(plan) : undefined, w.ground, paint), 0.15, 1);
     return w;
   }
-  *dress(w, paint = paintHere) {
-    yield* part(this.warm(w.city, w.terrain, paint), 0, 0.3); w.warmed = true;
-    yield* part(bakeLapSteps(this, w.terrain, w.tag, w.laps, paint), 0.3, 0.7); w.surfed = true;
+  *dress(w, paint = paintHere) { yield* part(this.dressTown(w, paint), 0, 0.3); yield* part(this.dressRest(w, paint), 0.3, 1); }
+  // the town: every building, civic building and piece of street (what Play waits for)
+  *dressTown(w, paint = paintHere) { if (!w.warmed) yield* this.warm(w.city, w.terrain, paint); w.warmed = true; this.fill(w); }
+  // then the surf and the ground still to paint, each put up as it is made if the map is on screen by then
+  *dressRest(w, paint = paintHere) {
+    if (!w.surfed) yield* part(bakeLapSteps(this, w.terrain, w.tag, w.laps, paint), 0, 0.6); w.surfed = true; this.fill(w);
     const have = new Set(w.ground.map(([k]) => k));
-    yield* part(bakeTerrainSteps(this, w.terrain, GROUND_RES, w.tag, (q) => !have.has(`terrain${w.tag}:${q.i}`), w.ground, paint), 0.7, 1);
-    w.dressed = true;
+    yield* part(bakeTerrainSteps(this, w.terrain, GROUND_RES, w.tag, (q) => !have.has(`terrain${w.tag}:${q.i}`), w.ground, paint), 0.6, 1);
+    w.dressed = true; this.fill(w);
   }
   // draws what a town shows into the texture cache, a piece at a time: yields how much is done
   *warm(city, terrain, paint = paintHere) {
@@ -4828,9 +4931,12 @@ class Town extends Phaser.Scene {
     return (q) => q.ox < x + hw && q.ox + q.cw > x - hw && q.oy < y + hh && q.oy + q.cw > y - hh;
   }
 
-  // Play, first: the player's own map is dressed, behind the veil (and the splash town stops being dressed, if it still was)
-  // (in long slices: the veil is down, and nothing on screen needs to move meanwhile)
-  async dressNext() { ++this.turns; paint.drop('splash'); await this.nextMade; if (this.next && !this.next.dressed) await pace(this.dress(this.next, paint), { budget: 40 }); }
+  // Play, first: the player's own town is dressed, behind the veil (and the splash town stops being dressed, if it
+  // still was) (in long slices: the veil is down, and nothing on screen needs to move meanwhile). Its surf and the
+  // rest of its ground come once the game is in (dressLater): they are big pictures, slow to make, and the town
+  // can be played without them for a moment.
+  async dressNext() { ++this.turns; paint.drop('splash'); await this.nextMade; if (this.next) await pace(this.dressTown(this.next, paint), { budget: 40 }); }
+  dressLater() { const w = this.w; if (w && !w.dressed && !this.demo) return pace(this.dressRest(w, paint), { budget: 8, alive: () => this.w === w }).catch((err) => console.warn(err)); }
   // then the splash town goes, and the player's own map takes the island's place
   endDemo() { if (!this.demo) return; this.demo = false; this.held = false; this.sea.near = null; this.sea.first = null; if (this.next) this.enter(this.next); else this.begin(); this.next = null; this.fit(); }
 
@@ -5216,7 +5322,7 @@ async function load(boot) {
   if (!town.demo) { town.begin(); ready(boot.game); await warmGuide(); return; } // no splash (?nodemo, tests): the town is founded only now, so its clock starts with Play ready
   town.held = true;
   // both maps' ground at once; the painters take the splash's first, and let it go if Play is pressed
-  const first = paint.group('splash', 0), splashMade = pace(town.prepare(islandSeed(), null, true, first), step('splash'));
+  const first = paint.group('splash', 0, false), splashMade = pace(town.prepare(islandSeed(), null, true, first), step('splash')); // a new island every visit: its pictures are not kept
   town.nextMade = pace(town.prepare(...town.firstMap(), false, paint), { budget: 6 }).then((w) => { town.next = w; }, (err) => console.error(err));
   const splash = await splashMade;
   town.enter(splash, false); town.aloft();
@@ -5229,6 +5335,7 @@ async function load(boot) {
   if (onSplash()) await pace(town.groundLeft(splash, first), { budget: 6, alive: () => onSplash() && town.w === splash });
   await starting; // Play was pressed: the game goes in first
   await warmGuide();
+  prune(paint.store, VISIT); // the picture store let go of what is no longer asked for
 }
 // Play comes ready (the veil lifts too, if no frame has done it yet)
 function playable(game) {
@@ -5311,6 +5418,7 @@ async function goIn(game) {
   game.canvas.focus();
   await frame(); await frame(); // the player's map drawn once behind the veil, so the fade runs on frames that come on time
   await fade(0, 1400);
+  town?.dressLater(); // the surf and any ground still to paint
   guide(false);
 }
 
@@ -6152,6 +6260,7 @@ import { GROUND_JOBS } from 'slop/art.js';
 import { buildingArt, drawRuin } from 'slop/buildings.js';
 import { drawRubble } from 'slop/ruin.js';
 import { drawCivic } from 'slop/civic.js';
+import { artStore, terrainHash } from 'slop/artcache.js';
 
 export const JOBS = { ...GROUND_JOBS, building: buildingArt, ruin: drawRuin, rubble: drawRubble, civic: drawCivic };
 export const ON_TERRAIN = new Set(['ground', 'lap']); // jobs whose first argument is a map's terrain
@@ -6162,21 +6271,54 @@ export const paintHere = (kind, ...args) => JOBS[kind](...args);
 export function packUp(v, moved) {
   if (v && typeof v.transferToImageBitmap === 'function') { const b = v.transferToImageBitmap(); moved.push(b); return b; }
   if (Array.isArray(v)) return v.map((x) => packUp(x, moved));
-  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) if (k !== 'desc' && k !== 'glow') o[k] = packUp(x, moved); return o; }
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) if (!LEFT_OUT.has(k)) o[k] = packUp(x, moved); return o; }
+  return v;
+}
+const LEFT_OUT = new Set(['desc', 'glow']);
+// A picture as it is stored (see artcache.js): the same, with every canvas a PNG. Called before packUp, which empties
+// the canvases: each is copied as it is asked for, though the PNG comes later.
+function storable(v) {
+  if (v && typeof v.convertToBlob === 'function') return v.convertToBlob({ type: 'image/png' });
+  if (Array.isArray(v)) return v.map(storable);
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) if (!LEFT_OUT.has(k)) o[k] = storable(x); return o; }
+  return v;
+}
+async function settle(v) {
+  if (v && typeof v.then === 'function') return v;
+  if (Array.isArray(v)) return Promise.all(v.map(settle));
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) o[k] = await settle(x); return o; }
+  return v;
+}
+// how big a stored picture is: its PNGs
+const bytesOf = (v) => (typeof Blob !== 'undefined' && v instanceof Blob ? v.size : v && typeof v === 'object' ? Object.values(v).reduce((n, x) => n + bytesOf(x), 0) : 0);
+// a stored picture made ready for the page again, as packUp would have made it: every PNG an ImageBitmap
+async function unpack(v, moved) {
+  if (typeof Blob !== 'undefined' && v instanceof Blob) { const b = await createImageBitmap(v, { colorSpaceConversion: 'none' }); moved.push(b); return b; }
+  if (Array.isArray(v)) return Promise.all(v.map((x) => unpack(x, moved)));
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) o[k] = await unpack(x, moved); return o; }
   return v;
 }
 
 // In a painter. It is told each map's terrain once ({ terrain: id, rows }), and keeps the last few; then jobs,
-// { job: id, kind, args } (with a terrain's id in place of the terrain), and answers { job: id, pic } or { job, error }.
+// { job: id, kind, args, keep } (with a terrain's id in place of the terrain), and answers { job: id, pic } or
+// { job, error }. A job marked keep is looked for in the picture store first (see artcache.js), and stored once
+// painted; globalThis.__slopArt (set by boot.js) says which store, if any.
 if (typeof document === 'undefined' && typeof WorkerGlobalScope !== 'undefined') {
-  const terrains = new Map();
-  addEventListener('message', ({ data: m }) => {
-    if (m?.terrain !== undefined) { terrains.set(m.terrain, m.rows); if (terrains.size > 3) terrains.delete(terrains.keys().next().value); return; }
+  const terrains = new Map(), store = artStore(globalThis.__slopArt);
+  const keyOf = (m, t) => `${m.kind}|${JSON.stringify(ON_TERRAIN.has(m.kind) ? [t.hash, ...m.args.slice(1)] : m.args)}`;
+  addEventListener('message', async ({ data: m }) => {
+    if (m?.terrain !== undefined) { terrains.set(m.terrain, { rows: m.rows, hash: null }); if (terrains.size > 3) terrains.delete(terrains.keys().next().value); return; }
     if (m?.job === undefined) return;
     try {
-      const args = [...m.args]; if (ON_TERRAIN.has(m.kind)) args[0] = terrains.get(args[0]);
-      const moved = [], pic = packUp(JOBS[m.kind](...args), moved);
+      const args = [...m.args], t = ON_TERRAIN.has(m.kind) ? terrains.get(args[0]) : null;
+      if (t) { args[0] = t.rows; t.hash ??= terrainHash(t.rows); }
+      const pics = m.keep ? await store : null, key = pics && keyOf(m, t);
+      const kept = key && await pics.get(key);
+      if (kept) try { const moved = []; postMessage({ job: m.job, pic: await unpack(kept, moved) }, moved); return; } catch { /* a picture that will not read: painted afresh */ }
+      const art = JOBS[m.kind](...args), saving = key && storable(art);
+      const moved = [], pic = packUp(art, moved);
       postMessage({ job: m.job, pic }, moved);
+      if (saving) settle(saving).then((v) => pics.put(key, v, bytesOf(v)), () => {});
     } catch (err) { postMessage({ job: m.job, error: String(err?.stack ?? err) }); }
   });
 }
@@ -6186,17 +6328,20 @@ if (typeof document === 'undefined' && typeof WorkerGlobalScope !== 'undefined')
 // promise of the picture, and is marked ahead (it is worth asking for many pictures before they are needed: see
 // inTurn in art.js). Where there can be no painters (an old browser, one core, ?painters=0) it paints on the page,
 // at once, and returns the picture itself.
-// paint.group(name, rank) gives a paint function of its own for one piece of work: its jobs go before those of a
-// higher rank (the default is 1), and paint.drop(name) forgets those not yet started (their promises are rejected).
+// paint.group(name, rank, keep) gives a paint function of its own for one piece of work: its jobs go before those of
+// a higher rank (the default is 1), and paint.drop(name) forgets those not yet started (their promises are rejected).
+// Pictures are kept between visits (see artcache.js) unless keep is false: for ones that will not be asked for again.
+// opts.visit: this visit's number, which tells the store what has been asked for lately (see prune in artcache.js).
 //
 // A painter runs boot.js (the only plain script the game has), which loads paint.js and what it imports: from the
 // source tree by their addresses, from a built copy out of the packs the page has already fetched (see boot.js).
 // One that fails to start is let go; if none start, or one fails at a job, the job is painted on the page instead.
 import { paintHere, ON_TERRAIN } from 'slop/paint.js';
+import { storeName } from 'slop/artcache.js';
 
-export function painters(most = 6) {
+export function painters(most = 6, opts = {}) {
   const here = (kind, ...args) => paintHere(kind, ...args);
-  here.group = () => here; here.drop = () => {};
+  here.group = () => here; here.drop = () => {}; here.store = null;
   const boot = document.querySelector('script[data-entry]')?.src;
   const n = Math.min(most, (navigator.hardwareConcurrency || 2) - 1);
   if (!boot || n < 1 || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return here;
@@ -6216,11 +6361,11 @@ export function painters(most = 6) {
         if (!p.maps.has(id)) { p.w.postMessage({ terrain: id, rows: args[0] }); p.maps.add(id); }
         args[0] = id;
       }
-      j.id = nextJob++; p.out.set(j.id, j); p.w.postMessage({ job: j.id, kind: j.kind, args });
+      j.id = nextJob++; p.out.set(j.id, j); p.w.postMessage({ job: j.id, kind: j.kind, args, keep: j.keep });
     }
   };
   const letGo = (p) => { if (p.gone) return; p.gone = true; p.w.terminate(); for (const j of p.out.values()) queue.unshift(j); p.out.clear(); pump(); };
-  const pack = globalThis.__slopPack, root = new URL('.', boot).href;
+  const pack = globalThis.__slopPack, root = new URL('.', boot).href, art = pack?.art ? { name: storeName(pack.art), visit: opts.visit ?? 0 } : null;
   for (let i = 0; i < n; i++) {
     const p = { w: new Worker(boot), ready: false, gone: false, out: new Map(), maps: new Set() };
     p.w.addEventListener('message', ({ data: m }) => {
@@ -6232,12 +6377,13 @@ export function painters(most = 6) {
       pump();
     });
     p.w.addEventListener('error', (e) => { e.preventDefault?.(); console.warn('a painter stopped:', e.message); letGo(p); });
-    p.w.postMessage({ painter: { root, code: pack?.code } });
+    p.w.postMessage({ painter: { root, code: pack?.code, art } });
     all.push(p);
   }
-  const asker = (rank, group) => Object.assign((kind, ...args) => new Promise((done, fail) => { queue.push({ kind, args, done, fail, rank, group }); pump(); }), { ahead: true });
+  const asker = (rank, group, keep = true) => Object.assign((kind, ...args) => new Promise((done, fail) => { queue.push({ kind, args, done, fail, rank, group, keep }); pump(); }), { ahead: true });
   const paint = asker(1);
-  paint.group = (name, rank = 1) => asker(rank, name);
+  paint.group = (name, rank = 1, keep = true) => asker(rank, name, keep);
+  paint.store = art?.name; // (see prune in artcache.js)
   paint.drop = (name) => { for (const j of queue.filter((q) => q.group === name)) { queue.splice(queue.indexOf(j), 1); j.fail(new Error(`${name}: no longer wanted`)); } };
   return paint;
 }
@@ -7008,6 +7154,87 @@ export function drawRubble(a = 1, b = 1, seed = 1) {
   return K.done();
 }
 //# sourceURL=slop-town/src/ruin.js
+// Keeping the player's town in the browser (localStorage), a piece at a time.
+//
+// The saved town (City.toJSON) is split by its top-level fields: the roads, the zones, the lots, the people, the
+// graphs, and the small numbers together. Each piece is kept under a key of its own, and a save writes only the
+// pieces that changed since the last one. Roads and zones change when the player builds; the lots and the people
+// change as the town lives. So saving often costs little.
+//
+// A save is all or nothing. A changed piece goes under a new key (its name and the save's number), then the index
+// that lists the keys of the whole save is written, and only then are the keys it replaced removed. A save cut off
+// half way (the tab killed, no room left) leaves the last index and every key it names as they were.
+//
+// The index is under KEY; the town of an older version of the game, all in one piece under KEY, is still read.
+// Also run by the tests, with a Map-like storage of their own (see test/unit/save.test.mjs).
+export const KEY = 'slop-town:town';
+const PART = `${KEY}:`; // + field + '@' + save number
+const SMALL = '_'; // the piece that holds every field small enough not to need a piece of its own
+const OWN = new Set(['zones', 'roads', 'lines', 'pipes', 'civics', 'caps', 'lots', 'history', 'trends', 'folk']);
+
+// The town split into its pieces: { field or SMALL: text }
+export function pieces(town) {
+  const out = {}, small = {};
+  for (const [k, v] of Object.entries(town)) { if (OWN.has(k)) out[k] = JSON.stringify(v); else small[k] = v; }
+  out[SMALL] = JSON.stringify(small);
+  return out;
+}
+
+// storage: { getItem, setItem, removeItem, key(i), length } (localStorage, or the tests' own)
+export function saver(storage) {
+  let last = null; // the index as last read or written: { n, seed, parts: { field: key } }, and the texts it holds
+  const read = (k) => { try { return storage.getItem(k); } catch { return null; } };
+  const index = () => { try { const v = JSON.parse(read(KEY)); return v && v.parts ? v : null; } catch { return null; } };
+
+  return {
+    /** The saved { seed, city }, or null. */
+    load() {
+      const raw = read(KEY); if (!raw) return null;
+      let v; try { v = JSON.parse(raw); } catch { return null; }
+      if (v && v.city && !v.parts) return v; // the old way: the whole town in one piece (it goes at the next save)
+      if (!v?.parts) return null;
+      const texts = {}, city = {};
+      for (const [field, key] of Object.entries(v.parts)) {
+        const t = read(key); if (t == null) return null; // a piece missing: nothing can be trusted
+        texts[field] = t;
+        try { if (field === SMALL) Object.assign(city, JSON.parse(t)); else city[field] = JSON.parse(t); } catch { return null; }
+      }
+      last = { ...v, texts };
+      return { seed: v.seed, city };
+    },
+    /** Keeps the town, writing only the pieces that changed. Returns how many it wrote, or -1 if it could not. */
+    save(seed, town) {
+      if (!last) { last = index(); if (last) { last.texts = {}; for (const [f, k] of Object.entries(last.parts)) last.texts[f] = read(k); } }
+      const now = pieces(town), n = (last?.n ?? 0) + 1, parts = {}, wrote = [];
+      const same = last && last.seed === seed;
+      try {
+        for (const [field, text] of Object.entries(now)) {
+          if (same && last.texts[field] === text && last.parts[field]) { parts[field] = last.parts[field]; continue; }
+          const key = `${PART}${field}@${n}`; storage.setItem(key, text); wrote.push(key); parts[field] = key;
+        }
+        storage.setItem(KEY, JSON.stringify({ n, seed, parts }));
+      } catch {
+        for (const k of wrote) try { storage.removeItem(k); } catch { /* nothing to do */ }
+        return -1;
+      }
+      this.tidy(parts);
+      last = { n, seed, parts, texts: now };
+      return wrote.length;
+    },
+    /** Removes every piece the index does not name (those replaced, and any a cut-off save left behind). */
+    tidy(parts = index()?.parts ?? {}) {
+      const keep = new Set(Object.values(parts)), gone = [];
+      try { for (let i = 0; i < storage.length; i++) { const k = storage.key(i); if (k?.startsWith(PART) && !keep.has(k)) gone.push(k); } } catch { return; }
+      for (const k of gone) try { storage.removeItem(k); } catch { /* nothing to do */ }
+    },
+    /** Forgets the town (a new map). */
+    clear() {
+      try { storage.removeItem(KEY); } catch { /* nothing to do */ }
+      last = null; this.tidy({});
+    },
+  };
+}
+//# sourceURL=slop-town/src/save.js
 // The splash town, built on the island behind the opening card. No drawing here: it lays the town out on a City
 // with the same calls a player makes, so it can be tested in node (test/render/scene.test.mjs).
 import { MAP, TW } from 'slop/config.js';
