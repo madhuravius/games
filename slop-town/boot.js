@@ -7,11 +7,36 @@
 // out of its pack and handed to the browser by name through an import map. A pack is named by its contents, so only
 // a changed one is ever fetched again.
 (() => {
+  // In a painter (a worker the game starts: see src/painters.js) there is no page. The page says where the code is:
+  // from the source tree, src/paint.js by its address; from a built copy, the modules of the packs it has fetched
+  // (code: their texts by name). A worker has no import map, so each module is handed to it with the names of the
+  // ones it imports ('slop/<file>.js') swapped for their own addresses, those made first.
+  if (typeof document === 'undefined') {
+    addEventListener('message', async function start({ data }) {
+      if (!data?.painter) return;
+      removeEventListener('message', start);
+      const { root, code } = data.painter, made = {};
+      const make = async (name, path = []) => {
+        if (made[name]) return made[name];
+        if (path.includes(name) || !code[name]) throw new Error(`can't load ${name}${path.length ? ` (from ${path.join(' > ')})` : ''}`);
+        let text = await code[name].text();
+        const deps = [...new Set([...text.matchAll(/(['"])slop\/([\w.-]+\.js)\1/g)].map((m) => m[2]))];
+        for (const d of deps) { const url = await make(d, [...path, name]); text = text.replace(new RegExp(`(['"])slop/${d.replace(/\./g, '\\.')}\\1`, 'g'), `'${url}'`); }
+        return (made[name] = URL.createObjectURL(new Blob([text], { type: 'text/javascript' })));
+      };
+      try { await import(code ? await make('paint.js') : `${root}src/paint.js`); postMessage({ painter: 'ready' }); }
+      catch (err) { postMessage({ painter: 'failed', error: String(err?.stack ?? err) }); }
+    });
+    return;
+  }
   const me = document.currentScript, root = new URL('.', me.src).href, entry = me.dataset.entry, index = me.dataset.packs;
   const without = (me.dataset.without ?? '').split(' ').filter(Boolean); // packs this page has no use for (the catalog draws without Phaser)
   const STORE = 'slop-town:packs', TYPES = { js: 'text/javascript', json: 'application/json' };
   const map = (imports) => { const s = document.createElement('script'); s.type = 'importmap'; s.textContent = JSON.stringify({ imports }); document.head.append(s); };
-  const bar = (share) => { const i = document.querySelector('#load i'); if (i) i.style.width = `${Math.round(share * 90)}%`; }; // the game fills in the rest
+  const bar = (share) => { // the first 40%: the game fills in the rest as it draws (PACKS in main.js)
+    const i = document.querySelector('#load i');
+    if (i) i.style.transform = `translateX(${(share * 0.4 - 1) * 100}%)`;
+  };
   const fail = (err) => {
     console.error(err);
     const text = "Couldn't load the game. Check the connection, then reload the page.";
@@ -55,17 +80,18 @@
     const wanted = new Set(packs.map((p) => root + p.file));
     for (const req of await store?.keys().catch(() => []) ?? []) if (req.url.startsWith(`${root}packs/`) && !wanted.has(req.url)) store.delete(req);
 
-    const imports = {}, data = {};
+    const imports = {}, data = {}, code = {};
     for (const [path, [pack, at, size]] of Object.entries(files)) {
       if (!blobs[pack]) continue;
       const piece = blobs[pack].slice(at, at + size, TYPES[path.slice(path.lastIndexOf('.') + 1)] ?? '');
       // Data is handed over as text, not as an address to fetch: a site that only lets a page fetch from its own
       // origin (Content-Security-Policy: connect-src 'self') refuses a fetch of a blob: address.
       if (!path.endsWith('.js')) { data[path] = await piece.text(); continue; }
+      if (path !== 'phaser.js') code[path] = piece; // for the painters (see the top of this file)
       const url = URL.createObjectURL(piece);
       if (path === 'phaser.js') imports.phaser = url; else imports[`slop/${path}`] = url;
     }
-    globalThis.__slopPack = { text: data }; // data files by name, for src/data.js
+    globalThis.__slopPack = { text: data, code }; // data files by name, for src/data.js; the modules, for the painters
     map(imports);
     await import(`slop/${entry}`);
   })().catch(fail);

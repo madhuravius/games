@@ -243,7 +243,7 @@ export class Air {
 import { TW, TH, MAP, LH, MAXL } from 'slop/config.js';
 import { rng, toScreen, level } from 'slop/iso.js';
 
-const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+import { blank as mk } from 'slop/canvas.js';
 const T = [32, 0], R = [64, 16], B = [32, 32], L = [0, 16], C = [32, 16];
 const lerp = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
 const diamond = (ctx) => { ctx.beginPath(); ctx.moveTo(...T); ctx.lineTo(...R); ctx.lineTo(...B); ctx.lineTo(...L); ctx.closePath(); };
@@ -294,7 +294,7 @@ function coast(terrain) {
 }
 
 let waters;
-function init() { waters = [water(0), water(1), water(2)]; }
+function init() { waters ??= [water(0), water(1), water(2)]; } // the same three every time: made once
 
 // Land: each tile is two flat triangles between its four raised corners, every triangle shaded by which way it faces
 // (light from the upper left and above), so hills read as simple faceted slopes. A few blades of grass are sprinkled
@@ -401,22 +401,62 @@ function paintTerrain(ctx, terrain, path, ox, oy, cw, ch) {
 }
 
 // Paints the whole map into 2x2 big canvas textures (one draw each, instead of thousands of sprites). Land and
-// water are on the same plane.  Returns the 4 image keys to destroy later.
-export function bakeTerrain(scene, terrain, res = 1) {
-  init();
-  // Square textures of SIDE pixels, each covering SIDE / res of the map: a power of two, so none is padded out (see
-  // mipTextures), and at res 0.5 (small screens, little memory) a quarter of the memory for a softer ground.
-  const SIDE = 1024, { n } = MAP, X0 = -n * (TW / 2), Y0 = -MAXL * LH, W = n * TW, H = n * TH + TH + MAXL * LH, cw = SIDE / res, keys = [];
-  const path = coast(terrain);
-  for (const k of scene.textures.getTextureKeys()) if (/^terrain\d+$/.test(k)) scene.textures.remove(k);
-  for (let cy = 0, i = 0; cy * cw < H; cy++) for (let cx = 0; cx * cw < W; cx++, i++) {
-    const key = `terrain${i}`, ox = X0 + cx * cw, oy = Y0 + cy * cw;
-    const tex = scene.textures.createCanvas(key, SIDE, SIDE), ctx = tex.getContext();
-    ctx.save(); ctx.scale(res, res); paintTerrain(ctx, terrain, path, ox, oy, cw, cw); ctx.restore();
-    tex.refresh(); keys.push([key, ox, oy, 1 / res]);
-  }
+// water are on the same plane. A generator (see pace.js): it yields after each texture, and returns their
+// [key, x, y, scale]. The keys carry tag, so the next map can be painted while this one is still on screen; the
+// caller removes a map's textures once it is done with them.
+// The ground's squares: SIDE-pixel textures, each covering SIDE / res of the map, a power of two so none is padded
+// out (see mipTextures); at res 0.5 (small screens, little memory) a quarter of the memory for a softer ground.
+// [{ i, ox, oy, cw }]: the square's number, its top left on the map and its width there.
+const SIDE = 1024;
+export function groundSquares(res = 1) {
+  const { n } = MAP, X0 = -n * (TW / 2), Y0 = -MAXL * LH, W = n * TW, H = n * TH + TH + MAXL * LH, cw = SIDE / res, out = [];
+  for (let cy = 0, i = 0; cy * cw < H; cy++) for (let cx = 0; cx * cw < W; cx++, i++) out.push({ i, ox: X0 + cx * cw, oy: Y0 + cy * cw, cw });
+  return out;
+}
+// Paints the ground's squares that pick(square) wants (all of them by default), under keys of their own
+// (terrain<tag>:<i>). Each is added to keys as [key, x, y, scale] as soon as it is made, so a job stopped half way
+// still says what it made. Yields [share, [made, of]]; returns keys. paint (see paint.js and painters.js) does the
+// painting: here, a square at a time, or in painters (workers) beside the page, several at once, which hand back
+// each picture to be turned into a texture here; while one is on its way this yields its promise (see pace.js).
+export function* bakeTerrainSteps(scene, terrain, res = 1, tag = '', pick = () => true, keys = [], paint = paintHere) {
+  const todo = groundSquares(res).filter(pick);
+  yield* inTurn(paint, todo.map((q) => ['ground', terrain, res, q]), (pic, d) => {
+    const { i, ox, oy } = todo[d];
+    keys.push([texture(scene, `terrain${tag}:${i}`, pic), ox, oy, 1 / res]);
+    return [(d + 1) / todo.length, [d + 1, todo.length]];
+  });
   return keys;
 }
+// One square of the ground (see groundSquares): a SIDE-pixel canvas.
+export function paintGround(terrain, res, { ox, oy, cw }) {
+  init();
+  const c = mk(SIDE, SIDE), ctx = c.getContext('2d');
+  ctx.scale(res, res); paintTerrain(ctx, terrain, coastOf(terrain), ox, oy, cw, cw);
+  return c;
+}
+// a picture made here or by a painter, as a texture under key (which it replaces): returns key
+function texture(scene, key, pic) {
+  if (scene.textures.exists(key)) scene.textures.remove(key);
+  const tex = scene.textures.createCanvas(key, pic.width, pic.height); tex.getContext().drawImage(pic, 0, 0); pic.close?.(); tex.refresh(); // (a painter's picture is let go once copied)
+  return key;
+}
+// The jobs one after another, in order: each painted (or its promise yielded until it is) and handed to use(picture,
+// index), whose answer is yielded. Painters are given them all at once, to work on side by side.
+export function* inTurn(paint, jobs, use) {
+  const asked = paint.ahead ? jobs.map((j) => j && paint(...j)) : [];
+  for (const p of asked) p?.catch?.(() => {}); // one not waited for yet may fail (dropped: see painters.js); it is heard when its turn comes
+  for (const [i, j] of jobs.entries()) {
+    let pic = !j ? undefined : paint.ahead ? asked[i] : paint(...j); // (no job: nothing to paint for that one)
+    if (pic && typeof pic.then === 'function') pic = yield pic;
+    yield use(pic, i);
+  }
+}
+// what can be painted (see paint.js, which has the rest), and painting it here, now
+export const GROUND_JOBS = { ground: paintGround, lap: paintLap };
+export const paintHere = (kind, ...args) => GROUND_JOBS[kind](...args);
+// the coast's outline, worked out once per map
+const coasts = new WeakMap();
+const coastOf = (terrain) => { let p = coasts.get(terrain); if (!p) coasts.set(terrain, (p = coast(terrain))); return p; };
 
 // Clouds as you see them from above in a city builder: a flat cluster of round puffs lying over the land, in the
 // Kurzgesagt manner. Flat colours, no outline, no gradient: a white top, a pale shade on the side away from the sun
@@ -450,16 +490,27 @@ export function makeClouds(scene) {
 
 // Lapping water: three frames of one wave at growing reach up the beach, baked half size. Each is a thin sheet of
 // water with a bright foam edge leading it. Life fades them in sequence so the wave runs up the sand and sinks away.
-export function bakeLap(scene, terrain) {
-  const path = coast(terrain), { n } = MAP, X0 = -n * (TW / 2), W = n * TW, H = n * TH + TH, cw = W / 2, ch = H / 2, out = [];
-  for (let c = 0; c < 4; c++) for (let f = 0; f < 3; f++) {
-    const key = `lap${c}_${f}`, ox = X0 + (c % 2) * cw, oy = Math.floor(c / 2) * ch;
-    if (scene.textures.exists(key)) scene.textures.remove(key);
-    const tex = scene.textures.createCanvas(key, cw / 2, ch / 2), ctx = tex.getContext();
-    ctx.scale(0.5, 0.5); ctx.translate(-ox, -oy); drawLap(ctx, path, f);
-    tex.refresh(); out.push({ key, c, f, x: ox, y: oy });
-  }
+// A generator like bakeTerrainSteps: it yields after each frame of each quarter, and returns out, [{ key, c, f, x, y }],
+// which has each frame added as soon as it is drawn.
+export function* bakeLapSteps(scene, terrain, tag = '', out = [], paint = paintHere) {
+  const quarters = []; for (let c = 0; c < 4; c++) for (let f = 0; f < 3; f++) quarters.push([c, f]);
+  yield* inTurn(paint, quarters.map(([c, f]) => ['lap', terrain, c, f]), (pic, i) => {
+    const [c, f] = quarters[i], { x, y } = lapQuarter(c);
+    out.push({ key: texture(scene, `lap${tag}:${c}_${f}`, pic), c, f, x, y });
+    return [out.length / 12, [out.length, 12]];
+  });
   return out;
+}
+// where quarter c of the map starts, and its size
+function lapQuarter(c) {
+  const { n } = MAP, X0 = -n * (TW / 2), W = n * TW, H = n * TH + TH, cw = W / 2, ch = H / 2;
+  return { x: X0 + (c % 2) * cw, y: Math.floor(c / 2) * ch, cw, ch };
+}
+// frame f of the surf on quarter c of the map, at half size
+export function paintLap(terrain, c, f) {
+  const { x, y, cw, ch } = lapQuarter(c), pic = mk(cw / 2, ch / 2), ctx = pic.getContext('2d');
+  ctx.scale(0.5, 0.5); ctx.translate(-x, -y); drawLap(ctx, coastOf(terrain), f);
+  return pic;
 }
 function drawLap(ctx, path, f) {
   const w = [46, 32, 19][f]; ctx.lineJoin = 'round';
@@ -486,6 +537,7 @@ import { THEMES, homeSpec, drawHome, describe as describeHome } from 'slop/homes
 import { abandoned, drawRubble } from 'slop/ruin.js';
 
 import { SIZES } from 'slop/lots.js';
+import { blank } from 'slop/canvas.js';
 export { SIZES };
 export const VALUES = ['low', 'medium', 'high'];
 export const KINDS = {
@@ -533,40 +585,52 @@ export function drawRuin(spec) {
 }
 const ruins = new Map();
 const addTexture = (scene, key, b) => { if (scene.textures.exists(key)) scene.textures.remove(key); const t = scene.textures.addCanvas(key, b.canvas); if (b.normal) t?.setDataSource?.(b.normal); };
+// The textures below are made once per look, from pictures painted here or handed in already painted (art: what the
+// matching *Art function returns, made by a painter beside the page: see painters.js).
 // The texture of a lot's building once abandoned, made once per look like buildingTexture. Returns { key, foot }.
-export function ruinTexture(scene, spec) {
-  const key = 'ruin:' + JSON.stringify(spec);
-  if (!scene.textures.exists(key) || !ruins.has(key)) { const b = drawRuin(spec); addTexture(scene, key, b); ruins.set(key, b.foot); }
+export const ruinKey = (spec) => 'ruin:' + JSON.stringify(spec);
+export function ruinTexture(scene, spec, art) {
+  const key = ruinKey(spec);
+  if (!scene.textures.exists(key) || !ruins.has(key)) { const b = art ?? drawRuin(spec); addTexture(scene, key, b); ruins.set(key, b.foot); }
   return { key, foot: ruins.get(key) };
 }
 // The texture of a fallen building on a lot of a by b tiles (a along the map's x axis). Returns { key, foot }.
-export function rubbleTexture(scene, a, b, seed = 1) {
-  const key = `rubble:${a}x${b}:${seed}`;
-  if (!scene.textures.exists(key) || !ruins.has(key)) { const d = drawRubble(a, b, seed); addTexture(scene, key, d); ruins.set(key, d.foot); }
+export const rubbleKey = (a, b, seed = 1) => `rubble:${a}x${b}:${seed}`;
+export function rubbleTexture(scene, a, b, seed = 1, art) {
+  const key = rubbleKey(a, b, seed);
+  if (!scene.textures.exists(key) || !ruins.has(key)) { const d = art ?? drawRubble(a, b, seed); addTexture(scene, key, d); ruins.set(key, d.foot); }
   return { key, foot: ruins.get(key) };
 }
 
 const feet = new Map();
+// The pictures of a building: { canvas, normal, foot, lights }. lights are two pictures of the same size with a random
+// share of the windows lit in each (half for a house, more for bigger buildings) (for the night; a building swaps
+// between them now and then, so the windows come and go), or null for a building with no windows.
+export function buildingArt(spec) {
+  const b = drawBuilding(spec), r = rng((spec.seed | 0) * 31 + 9), lights = [], base = [], cols = [];
+  const lit = Math.min(0.82, 0.45 + (b.glow?.length || 0) * 0.012); // a house has half its windows lit, a block or tower most of them
+  for (let v = 0; v < 2 && b.glow?.length; v++) {
+    const c = blank(b.canvas.width, b.canvas.height), x = c.getContext('2d');
+    x.shadowBlur = 5;
+    b.glow.forEach((q, i) => {
+      base[i] ??= r() < lit; if (v && r() < 0.14) base[i] = !base[i]; // the second picture differs by a few windows only
+      if (!base[i]) return;
+      const col = (cols[i] ??= r() < 0.15 ? '#bfe3ff' : r() < 0.3 ? '#ffe9a8' : '#ffc968'); // mostly warm lamps, a few cool screens
+      x.fillStyle = x.shadowColor = col; x.beginPath(); q.forEach(([px, py], i) => x[i ? 'lineTo' : 'moveTo'](px, py)); x.closePath(); x.fill();
+    });
+    lights.push(c);
+  }
+  return { canvas: b.canvas, normal: b.normal, foot: b.foot, lights: lights.length ? lights : null };
+}
 // The texture for a spec, made once and shared by every building that looks the same. Returns { key, foot, lights }:
-// lights are two textures of the same size with a random share of the windows lit in each (half for a house, more for bigger buildings) (for the night; a building
-// swaps between them now and then, so the windows come and go), or null for a building with no windows.
-export function buildingTexture(scene, spec) {
-  const key = 'b:' + JSON.stringify(spec);
+// lights are the keys of its two night pictures (see buildingArt), or null.
+export const buildingKey = (spec) => 'b:' + JSON.stringify(spec);
+export function buildingTexture(scene, spec, art) {
+  const key = buildingKey(spec);
   if (!scene.textures.exists(key) || !feet.has(key)) {
-    const b = drawBuilding(spec); if (scene.textures.exists(key)) scene.textures.remove(key); scene.textures.addCanvas(key, b.canvas)?.setDataSource(b.normal);
-    const r = rng((spec.seed | 0) * 31 + 9), lights = [], base = [], cols = [];
-    const lit = Math.min(0.82, 0.45 + (b.glow?.length || 0) * 0.012); // a house has half its windows lit, a block or tower most of them
-    for (let v = 0; v < 2 && b.glow?.length; v++) {
-      const lk = `${key}:lit${v}`, c = document.createElement('canvas'); c.width = b.canvas.width; c.height = b.canvas.height; const x = c.getContext('2d');
-      x.shadowBlur = 5;
-      b.glow.forEach((q, i) => {
-        base[i] ??= r() < lit; if (v && r() < 0.14) base[i] = !base[i]; // the second picture differs by a few windows only
-        if (!base[i]) return;
-        const col = (cols[i] ??= r() < 0.15 ? '#bfe3ff' : r() < 0.3 ? '#ffe9a8' : '#ffc968'); // mostly warm lamps, a few cool screens
-        x.fillStyle = x.shadowColor = col; x.beginPath(); q.forEach(([px, py], i) => x[i ? 'lineTo' : 'moveTo'](px, py)); x.closePath(); x.fill();
-      });
-      if (scene.textures.exists(lk)) scene.textures.remove(lk); scene.textures.addCanvas(lk, c); lights.push(lk);
-    }
+    const b = art ?? buildingArt(spec), lights = [];
+    addTexture(scene, key, b);
+    for (const [v, c] of (b.lights ?? []).entries()) { const lk = `${key}:lit${v}`; if (scene.textures.exists(lk)) scene.textures.remove(lk); scene.textures.addCanvas(lk, c); lights.push(lk); }
     feet.set(key, { foot: b.foot, lights: lights.length ? lights : null });
   }
   return { key, ...feet.get(key) };
@@ -914,6 +978,13 @@ export function hammer(at) {
 // the moment of each blow: the swing that has just come down, counted from time `t` (seconds), offset by `phase`
 export const blows = (t, phase = 0) => Math.floor((t + phase * SWING) / SWING);
 //# sourceURL=slop-town/src/bustle.js
+// A blank canvas to draw on: a page's own, or in a painter (a worker: see painters.js), where there is no page, an
+// OffscreenCanvas, which draws the same.
+export const blank = (w, h) => {
+  const c = typeof document !== 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(w, h);
+  c.width = w; c.height = h; return c;
+};
+//# sourceURL=slop-town/src/canvas.js
 // The catalog (catalog/index.html): every sprite the game makes, drawn by the game's own code, each on a labelled card
 // with an ID to quote in feedback, grouped into chapters with a short explanation of each. No Phaser here: a stand-in
 // for Phaser's texture manager collects the canvases.
@@ -933,7 +1004,8 @@ import { BULLDOZER } from 'slop/icons.js';
 import { SEA, makeSeaArt, drawSea, drawFoam } from 'slop/sea.js';
 import { NETS, netIcon, netProblem, GROUPS, toolIcon, toolName, isCivic } from 'slop/tools.js';
 import { SLOPES, MASKS, shape, slopeCode, drawRoad, drawPipe, pipeFrames, drawPower } from 'slop/infra.js';
-import { paintFace, drawFace } from 'slop/face.js';
+import { paintPortrait, drawFace } from 'slop/face.js';
+import { pace, part } from 'slop/pace.js';
 
 const $ = (id) => document.getElementById(id);
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -970,6 +1042,7 @@ function card(grid, o) {
   if (lead) { o.lead = lead; lead.kids.push(o); o.el.classList.add('variant'); } else { o.kids = []; o.open = false; o.sec.leads.set(o.base, o); }
   o.text = ` ${o.id} ${o.name} ${o.desc} `.toLowerCase();
   el.append(stage, meta); grid.append(el); cards.push(o); grid.sec.cards.push(o); paint(o);
+  if (o.frames) { el.card = o; onScreen.observe(el); }
   if (o.sec.toc) { filter(); tiles(); } // a card that arrives late (the logo, once its image loads)
 }
 const bgOf = (o) => o.pick || ($('bg').value === 'auto' ? o.auto : $('bg').value);
@@ -982,9 +1055,17 @@ function paint(o) {
   o.stage.className = 'stage ' + bgOf(o); o.stage.replaceChildren(show);
   const tag = document.createElement('span'); tag.className = 'bgtag'; tag.textContent = bgOf(o) + (o.pick ? ' (picked)' : ''); o.stage.append(tag);
 }
-// cards with frames (o.frames: drawn sprites) loop through them
+// Whether anyone can see this page: in the game it sits in a frame that is closed, or loading out of sight, most of
+// the time, and then nothing on it need move.
+function seen() {
+  if (document.hidden) return false;
+  const f = parent === window ? null : frameElement; if (!f) return true; // the page on its own (or in someone else's frame)
+  return f.checkVisibility ? f.checkVisibility({ visibilityProperty: true }) : f.offsetParent !== null && getComputedStyle(f).visibility !== 'hidden';
+}
+// cards with frames (o.frames: drawn sprites) loop through them, while the sprites tab is seen and they are on screen
 let tick = 0;
-setInterval(() => { tick++; for (const o of cards) if (o.frames) { o.c = o.frames[tick % o.frames.length].canvas; paint(o); } }, 200);
+const onScreen = new IntersectionObserver((list) => { for (const e of list) e.target.card.near = e.isIntersecting; }, { rootMargin: '200px' });
+setInterval(() => { if (!seen() || $('content').hidden) return; tick++; for (const o of cards) if (o.frames && o.near) { o.c = o.frames[tick % o.frames.length].canvas; paint(o); } }, 200);
 // The catalog is a few chapters, each a banner and some sections of cards. chapter() starts the next one; the sections
 // made after it belong to it. k is the chapter's colour (the zone colours, then the rest of the game's palette).
 const CHAPTERS = {
@@ -1130,12 +1211,12 @@ function lotCard(g, id, zone, size, value, seed, theme, long = false, pre = '', 
   const label = `${pre}${SIZE_TEXT[size]}${size === '2x2' ? ` ${value} value` : size === '3x3' ? ' heavy' : ''} · ${NAMES[spec.kind]}${long ? ' (lot along y)' : ''}${ruin ? ' · abandoned' : ''}`;
   card(g, { id, name: label, key: `${zone} ${size}${size === '2x2' ? ' ' + value : ''} · ${spec.kind} #${seed}${spec.theme ? ' · ' + spec.theme : ''}${ruin ? ' · abandoned' : ''}`, desc: ruin ? b.desc.replace(/ · abandoned$/, RUIN_TEXT) : b.desc, c: b.canvas, scale: 0.5, foot: b.foot, under: [a, bb, zone], bg: 'light', ruin });
 }
-function buildings() {
+function* buildings() {
   chapter('zoned');
   const theme = $('theme').value, base = homeSpec(seedBase * 97 + 3, theme === 'mixed' ? 'meadow' : theme), id = { r: 0, c: 0, i: 0 }, next = (z) => `${z.toUpperCase()}${++id[z]}`;
-  let g = section('Town sample', 'A 12×12 patch zoned residential (back left), commercial (back right) and industrial (front), grouped into lots the way the game does it and drawn in game order. Reroll for another layout.');
+  yield; let g = section('Town sample', 'A 12×12 patch zoned residential (back left), commercial (back right) and industrial (front), grouped into lots the way the game does it and drawn in game order. Reroll for another layout.');
   townSample(g, theme);
-  g = section('Residential · 1×1 house shapes', 'One house in every shape, same colours, so you can compare shapes. "Turned" is the same house mirrored across the tile, so its ridge runs the other way.');
+  yield; g = section('Residential · 1×1 house shapes', 'One house in every shape, same colours, so you can compare shapes. "Turned" is the same house mirrored across the tile, so its ridge runs the other way.');
   const v = (o) => ({ ...base, chimney: false, storeys: 1, drop: 0, ...o });
   homeCard(g, next('r'), '1×1 house · gable', v({ shape: 'gable', pitch: 9, turn: false }));
   homeCard(g, next('r'), '1×1 house · gable, turned', v({ shape: 'gable', pitch: 9, turn: true }));
@@ -1145,12 +1226,12 @@ function buildings() {
   homeCard(g, next('r'), '1×1 house · flat', v({ shape: 'flat', pitch: 0 }));
   homeCard(g, next('r'), '1×1 house · two storeys', v({ shape: 'gable', pitch: 9, storeys: 2, chimney: true }));
   homeCard(g, next('r'), '1×1 house · on a slope', v({ shape: 'gable', pitch: 9, drop: LH }), ` · the plinth reaches down one height level (${LH}px) where the ground falls away`);
-  g = section(`Residential · random 1×1 houses (${theme})`, 'What single residential tiles roll with the theme picked above, and the first three of them abandoned.');
+  yield; g = section(`Residential · random 1×1 houses (${theme})`, 'What single residential tiles roll with the theme picked above, and the first three of them abandoned.');
   const firstHome = id.r + 1;
   for (let i = 0; i < 8; i++) homeCard(g, next('r'), `1×1 house · random ${i + 1}`, homeSpec(seedBase * 1000 + i, theme));
   for (let i = 0; i < 3; i++) homeCard(g, `R${firstHome + i}A`, `1×1 house · abandoned ${i + 1}`, homeSpec(seedBase * 1000 + i, theme), '', true);
   for (const z of ['r', 'c', 'i']) {
-    g = section(`${ZNAME[z]} · lots`, `Each size in turn: 1×1, 1×2 (the last one on a lot running the other way), 2×2 at low, medium and high land value, and the 3×3 heavy building. Two or three variants each. Beside every building is the same one abandoned: what it turns into when the people or the business leave.${z === 'r' ? ` Residential uses the theme picked above (${theme}).` : ' The theme only changes residential colours.'}`);
+    yield; g = section(`${ZNAME[z]} · lots`, `Each size in turn: 1×1, 1×2 (the last one on a lot running the other way), 2×2 at low, medium and high land value, and the 3×3 heavy building. Two or three variants each. Beside every building is the same one abandoned: what it turns into when the people or the business leave.${z === 'r' ? ` Residential uses the theme picked above (${theme}).` : ' The theme only changes residential colours.'}`);
     // each building's variants, then the same ones abandoned (their IDs end in A); n: how many, long: which one lies along y
     const both = (size, val, n, mul, long = -1) => {
       const ids = []; for (let i = 0; i < n; i++) { ids.push(next(z)); lotCard(g, ids[i], z, size, val, seedBase * mul + i, theme, i === long); }
@@ -1161,18 +1242,18 @@ function buildings() {
     for (const val of ['low', 'medium', 'high']) both('2x2', val, 2, 41);
     both('3x3', undefined, 2, 43);
   }
-  g = section('Residential · every theme', 'A theme only changes colours. One of each residential building per theme.');
+  yield; g = section('Residential · every theme', 'A theme only changes colours. One of each residential building per theme.');
   for (const t of Object.keys(THEMES)) {
     homeCard(g, next('r'), `${THEMES[t].label} · 1×1 house`, homeSpec(seedBase * 5000 + t.length, t));
     for (const [size, val] of [['1x2'], ['2x2', 'low'], ['2x2', 'medium'], ['2x2', 'high'], ['3x3']]) lotCard(g, next('r'), 'r', size, val, seedBase * 53 + t.length, t, false, `${THEMES[t].label} · `);
   }
-  g = section('Rubble', 'An abandoned building that nobody moves back into falls down in the end. This is what is left: a cracked floor slab, heaps of brick and concrete, stumps of wall, bent steel and weeds. One for each lot size, two variants each.');
+  yield; g = section('Rubble', 'An abandoned building that nobody moves back into falls down in the end. This is what is left: a cracked floor slab, heaps of brick and concrete, stumps of wall, bent steel and weeds. One for each lot size, two variants each.');
   let rb = 0;
   for (const [a, b] of [[1, 1], [2, 1], [1, 2], [2, 2], [3, 3]]) for (let i = 0; i < 2; i++) {
     const d = drawRubble(a, b, seedBase * 47 + i);
     card(g, { id: `RB${++rb}`, name: `${Math.min(a, b)}×${Math.max(a, b)} · rubble${b > a ? ' (lot along y)' : ''} · variant ${i + 1}`, key: `rubble ${a}x${b} #${seedBase * 47 + i}`, desc: `rubble · the remains of a fallen building on a ${Math.min(a, b)}×${Math.max(a, b)} lot`, c: d.canvas, scale: 0.5, foot: d.foot, under: [a, b], bg: 'light' });
   }
-  g = section('Zone tints', 'The translucent wash on every zoned tile, under its building.');
+  yield; g = section('Zone tints', 'The translucent wash on every zoned tile, under its building.');
   ['r', 'c', 'i'].forEach((z, k) => card(g, { id: `Z${k + 1}`, name: `${ZNAME[z].toLowerCase()} tint`, key: `(drawn) zone ${z}`, desc: `${ZNAME[z]} colour at 35% over the ground.`, c: zoneBlock(z), scale: 0.5, bg: 'dark' }));
 }
 // --- civic buildings and networks -----------------------------------------------------------------------------------
@@ -1181,18 +1262,18 @@ function civicCard(g, id, kind, seed, i) {
   const spec = civicSpec(kind, seed), b = drawCivic(spec), [a, bb] = CIVIC[kind].size, [x, y] = spec.turn ? [bb, a] : [a, bb];
   card(g, { id, name: `${SZ(x, y)} · ${CIVIC[kind].name} · variant ${i + 1}`, key: `civic ${kind} #${seed}${spec.turn ? ' · turned' : ''}`, desc: b.desc, c: b.canvas, scale: 0.5, foot: b.foot, under: [x, y], bg: 'light' });
 }
-function civic() {
+function* civic() {
   chapter('civic');
-  let g = section('Amenities', 'Standalone buildings, placed one at a time rather than grown on zones: a school, a police station, a hospital, a fire station. Three variants each (layout details and colours).');
+  yield; let g = section('Amenities', 'Standalone buildings, placed one at a time rather than grown on zones: a school, a police station, a hospital, a fire station. Three variants each (layout details and colours).');
   let k = 0;
   for (const kind of Object.keys(CIVIC).filter((c) => CIVIC[c].group === 'amenity')) for (let i = 0; i < 3; i++) civicCard(g, `A${++k}`, kind, seedBase * 61 + i * 3 + 1, i);
-  g = section('Decorative', 'Parks at 1×1 and 2×2 and a fountain plaza. Three variants each.');
+  yield; g = section('Decorative', 'Parks at 1×1 and 2×2 and a fountain plaza. Three variants each.');
   k = 0;
   for (const kind of ['park', 'bigpark', 'fountain']) for (let i = 0; i < 3; i++) civicCard(g, `D${++k}`, kind, seedBase * 73 + i * 3 + 1, i);
-  g = section('Power stations', 'A power station and a solar farm. Three variants each.');
+  yield; g = section('Power stations', 'A power station and a solar farm. Three variants each.');
   k = 0;
   for (const kind of ['powerstation', 'solar']) for (let i = 0; i < 3; i++) civicCard(g, `E${++k}`, kind, seedBase * 71 + i * 3 + 1, i);
-  g = section('Water buildings', 'The water pump and a water tower. Three variants each.');
+  yield; g = section('Water buildings', 'The water pump and a water tower. Three variants each.');
   k = 0;
   for (const kind of ['pump', 'watertower']) for (let i = 0; i < 3; i++) civicCard(g, `W${++k}`, kind, seedBase * 67 + i * 3 + 1, i);
 }
@@ -1215,27 +1296,27 @@ const PIPES = [
   ['NW', 'NE', 'SE'], ['NE', 'SE', 'SW'], ['NW', 'SE', 'SW'], ['NW', 'NE', 'SW'], ['NW', 'NE', 'SE', 'SW'],
   ['S'], ['N', 'S'], ['E', 'W'], ['N', 'E'], ['S', 'W'], ['NW', 'S'], ['SE', 'N'], ['N', 'E', 'S', 'W'], ['NW', 'SE', 'N', 'S'], ['NW', 'NE', 'SE', 'SW', 'N', 'E', 'S', 'W'],
 ];
-function networks() {
+function* networks() {
   chapter('net');
-  let g = section('Roads · two-way (low)', 'Every piece of two-way street, on flat ground: a dashed yellow centre line, pavements, and where three or four meet, stop lines and a stop sign on each arm. Compass directions are on screen: NW is up-left. Shown on a small grass block; in game the road lies on the terrain.');
+  yield; let g = section('Roads · two-way (low)', 'Every piece of two-way street, on flat ground: a dashed yellow centre line, pavements, and where three or four meet, stop lines and a stop sign on each arm. Compass directions are on screen: NW is up-left. Shown on a small grass block; in game the road lies on the terrain.');
   MASKS.forEach((arms, i) => tile(g, `RL${i + 1}`, `two-way · ${shape(arms)}`, `road low · ${armsKey(arms)}`, drawRoad({ arms, tier: 'low', ground: true })));
-  g = section('Roads · one-way (medium)', 'Every piece of one-way street, on flat ground: white lane dashes and arrows the way it flows (straights and bends, both ways), and crossings with zebra stripes, stop lines and traffic lights. Not laid in the game yet.');
+  yield; g = section('Roads · one-way (medium)', 'Every piece of one-way street, on flat ground: white lane dashes and arrows the way it flows (straights and bends, both ways), and crossings with zebra stripes, stop lines and traffic lights. Not laid in the game yet.');
   let k = 0;
   for (const arms of MASKS) for (const flow of arms.length === 2 ? arms : [undefined]) tile(g, `RM${++k}`, `one-way · ${shape(arms)}${flow ? ` → ${flow}` : ''}`, `road medium · ${armsKey(arms)}${flow ? ' · flow ' + flow : ''}`, drawRoad({ arms, tier: 'medium', flow, ground: true }));
-  g = section('Roads on slopes', 'Every road piece on every ground shape: the markings are painted flat and laid over the tile\'s two ground triangles, folded and lit like the terrain; signs and lights stand where the ground is. ' + SHEET);
+  yield; g = section('Roads on slopes', 'Every road piece on every ground shape: the markings are painted flat and laid over the tile\'s two ground triangles, folded and lit like the terrain; signs and lights stand where the ground is. ' + SHEET);
   card(g, { id: 'RS1', name: 'two-way roads × 15 slopes', key: 'drawRoad low · every mask × SLOPES', desc: `${MASKS.length} pieces × ${SLOPES.length} shapes.`, c: sheet(MASKS.map((a) => [shape(a), a]), (arms, h) => drawRoad({ arms, tier: 'low', h, ground: true })), scale: 1, bg: 'light' });
-  card(g, { id: 'RS2', name: 'one-way roads × 15 slopes', key: 'drawRoad medium · every mask × SLOPES', desc: `${MASKS.length} pieces × ${SLOPES.length} shapes (two-arm pieces flow toward their second arm).`, c: sheet(MASKS.map((a) => [shape(a), a]), (arms, h) => drawRoad({ arms, tier: 'medium', h, ground: true })), scale: 1, bg: 'light' });
+  yield; card(g, { id: 'RS2', name: 'one-way roads × 15 slopes', key: 'drawRoad medium · every mask × SLOPES', desc: `${MASKS.length} pieces × ${SLOPES.length} shapes (two-arm pieces flow toward their second arm).`, c: sheet(MASKS.map((a) => [shape(a), a]), (arms, h) => drawRoad({ arms, tier: 'medium', h, ground: true })), scale: 1, bg: 'light' });
 
-  g = section('Water pipes · dry', 'Pipes are underground: here each tile is its own block of earth seen cut away from above, with the pipe in a trench. Arms go to the tile sides (NW, NE, SE, SW) or, for diagonals, its corners (N, E, S, W). A valve marks where three or more meet, or a diagonal joins a straight.');
+  yield; g = section('Water pipes · dry', 'Pipes are underground: here each tile is its own block of earth seen cut away from above, with the pipe in a trench. Arms go to the tile sides (NW, NE, SE, SW) or, for diagonals, its corners (N, E, S, W). A valve marks where three or more meet, or a diagonal joins a straight.');
   PIPES.forEach((arms, i) => tile(g, `P${i + 1}`, `dry pipe · ${armsKey(arms)}`, `pipe · ${armsKey(arms)}`, drawPipe({ arms })));
-  g = section('Water pipes · flowing (animated)', 'The same pieces with water in them, blue, the stripes moving along each line of pipe (4 frames, looping). They carry on from tile to tile.');
+  yield; g = section('Water pipes · flowing (animated)', 'The same pieces with water in them, blue, the stripes moving along each line of pipe (4 frames, looping). They carry on from tile to tile.');
   PIPES.forEach((arms, i) => { const fr = pipeFrames({ arms }); tile(g, `PW${i + 1}`, `flowing pipe · ${armsKey(arms)}`, `pipe wet · ${armsKey(arms)} · frames 0–3`, fr[0], fr); });
-  g = section('Water pipes on slopes', 'Every pipe piece on every ground shape, dry. ' + SHEET);
+  yield; g = section('Water pipes on slopes', 'Every pipe piece on every ground shape, dry. ' + SHEET);
   card(g, { id: 'PS1', name: 'pipes × 15 slopes', key: 'drawPipe · pieces × SLOPES', desc: `${PIPES.length} pieces × ${SLOPES.length} shapes.`, c: sheet(PIPES.map((a) => [armsKey(a), a]), (arms, h) => drawPipe({ arms, h })), scale: 1, bg: 'light' });
 
-  g = section('Power lines', 'One modern kind: a slim steel pole in each tile, a crossarm with two insulated cables for each way the line runs, cables sagging to the tile edge where the next tile carries on. Junction poles get a second arm and a transformer.');
+  yield; g = section('Power lines', 'One modern kind: a slim steel pole in each tile, a crossarm with two insulated cables for each way the line runs, cables sagging to the tile edge where the next tile carries on. Junction poles get a second arm and a transformer.');
   MASKS.forEach((arms, i) => tile(g, `E${i + 1}`, `power · ${arms.length ? shape(arms) : 'lone pole'}`, `power · ${armsKey(arms)}`, drawPower({ arms, ground: true })));
-  g = section('Power lines on slopes', 'Every power piece on every ground shape. ' + SHEET);
+  yield; g = section('Power lines on slopes', 'Every power piece on every ground shape. ' + SHEET);
   card(g, { id: 'ES1', name: 'power lines × 15 slopes', key: 'drawPower · every mask × SLOPES', desc: `${MASKS.length} pieces × ${SLOPES.length} shapes.`, c: sheet(MASKS.map((a) => [a.length ? shape(a) : 'lone pole', a]), (arms, h) => drawPower({ arms, h, ground: true })), scale: 1, bg: 'light' });
 }
 
@@ -1274,9 +1355,9 @@ function sampleTerrain() {
   }
   rows.h = h; return rows;
 }
-function terrainCards() {
+function* terrainCards() {
   chapter('land');
-  const g = section('Ground and water', 'A 12×12 sample of the ground, plus the pieces it is made of.');
+  yield; const g = section('Ground and water', 'A 12×12 sample of the ground, plus the pieces it is made of.');
   const t = sampleTerrain(), n = t.length, ox = -280, oy = n * 16 - 200, c = mk(560, 380), x = c.getContext('2d');
   x.fillStyle = '#2f86d4'; x.fillRect(0, 0, c.width, c.height); paintSample(x, t, ox, oy, c.width, c.height);
   card(g, { id: 'G1', name: 'terrain sample', key: 'terrain0..3 (baked)', desc: 'Water, shallows, foam, sand, grass, a dirt patch, and a hill four levels high, each tile two flat-lit triangles. Shores are always flat.', c, scale: 0.5, bg: 'dark' });
@@ -1289,9 +1370,9 @@ function terrainCards() {
 }
 
 // --- everything else ----------------------------------------------------------------------------------------------
-function rest() {
+function* rest() {
   let g;
-  g = section('Trees and plants', 'Drawn at 2× and shown at half size. Trees grow in stands (round trees and pines keep apart), bushes at the woods\' edges, tufts and flowers in the open. All sway a little.');
+  yield; g = section('Trees and plants', 'Drawn at 2× and shown at half size. Trees grow in stands (round trees and pines keep apart), bushes at the woods\' edges, tufts and flowers in the open. All sway a little.');
   const plants = [
     ['tree0', 'round tree, green', 'Broadleaf: trunk and two three-tone balls of leaves, lit from the upper left, with a shadow to the lower right.'],
     ['tree1', 'round tree, teal', 'Same tree in the teal palette.'], ['tree2', 'round tree, lime', 'Same tree in the lime palette.'],
@@ -1302,7 +1383,7 @@ function rest() {
   plants.forEach(([k, name, desc], i) => card(g, { id: `T${i + 1}`, name, key: k, desc, c: tex.get(k), scale: 0.5, foot: FOOT[k] }));
 
   chapter('sky');
-  g = section('Birds', `Little 3D models in the iso view, like the aircraft, drawn in ${BIRD_DIRS} headings so they turn smoothly as they circle. Frame 0 is wings out, frame 1 wings raised; they alternate when flapping and hold frame 0 to glide. Each has a shadow (the model flattened), shown in game at 16% opacity on the ground below. Unlike the aircraft they stay solid when you zoom in.`);
+  yield; g = section('Birds', `Little 3D models in the iso view, like the aircraft, drawn in ${BIRD_DIRS} headings so they turn smoothly as they circle. Frame 0 is wings out, frame 1 wings raised; they alternate when flapping and hold frame 0 to glide. Each has a shadow (the model flattened), shown in game at 16% opacity on the ground below. Unlike the aircraft they stay solid when you zoom in.`);
   const about = { swift: 'Slim dark swift with a forked tail; quick wingbeats. Pairs loop the map edge.', crow: 'Dark crow with a fanned tail. Pairs loop the map edge (instead of swifts).', gull: 'White gull with dark wingtips and a yellow beak; circles over the biggest water.', heron: 'Big grey heron, legs trailing; circles a pond.', hawk: 'Brown hawk with a pale head; soars slow circles over land.' };
   let i = 0;
   const lab = (k) => String(k);
@@ -1312,19 +1393,19 @@ function rest() {
     card(g, { id: `B${++i}`, name: `${k} shadow`, key: `${k}S<heading>f0–f1`, desc: 'The model flattened onto the ground, in black, wings out.', c: headRow(Array.from({ length: BIRD_DIRS }, (_, h) => drawBird(k, h, 0, true)), lab).canvas, scale: 0.5, bg: 'light' });
   }
 
-  g = section('Clouds', 'Seen from above: white top, pale shaded side and a lilac underside. Twelve drift across the map, scaled 1.1–2.2× and squashed to 60% height; they fade out as you zoom in, leaving their shadows. Shown here at 1× size, squashed as in game.');
+  yield; g = section('Clouds', 'Seen from above: white top, pale shaded side and a lilac underside. Twelve drift across the map, scaled 1.1–2.2× and squashed to 60% height; they fade out as you zoom in, leaving their shadows. Shown here at 1× size, squashed as in game.');
   for (let k = 0; k < 3; k++) card(g, { id: `CL${k + 1}`, name: `cloud ${k + 1}`, key: 'cloud' + k, desc: 'A cluster of round puffs.', c: tex.get('cloud' + k), scale: 0.5, sy: 0.6 });
   for (let k = 0; k < 3; k++) card(g, { id: `CL${k + 4}`, name: `cloud shadow ${k + 1}`, key: 'shadow' + k, desc: 'Blurred cloud outline, tinted navy at 26% opacity on the ground (shown darker here so you can see it).', c: tinted(tex.get('shadow' + k), '#0a0c24', 0.6), scale: 0.5, sy: 0.6, bg: 'light' });
 
-  aircraft();
+  yield* aircraft();
   chapter('sea');
-  sea();
+  yield* sea();
 
   chapter('folk');
-  folk();
+  yield* folk();
 
   chapter('brand');
-  g = section('Logo', 'The splash screen logo.');
+  yield; g = section('Logo', 'The splash screen logo.');
   const img = new Image(); img.onload = () => { const c = mk(240, 240); c.getContext('2d').drawImage(img, 0, 0, 240, 240); card(g, { id: 'L1', name: 'logo', key: 'assets/logo.svg', desc: 'A plain floating island with three of the game\'s own buildings and a few trees. Shown at 176px on the splash card.', c, scale: 0.5, bg: 'dark' }); };
   img.src = '../assets/logo.svg';
 }
@@ -1365,12 +1446,12 @@ function folkRow(bs, label, dirs) {
 }
 
 // People and cars
-function folk() {
+function* folk() {
   const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
   const fixed = (sex, tier, seed) => makeLook(rng(seed), tier, sex);
   const heads = (look, anim, f) => folkRow(Array.from({ length: 8 }, (_, k) => drawFolk(look, anim, f, k)), (k) => `${k}`, true);
   const rg = (seed) => rng(seed);
-  let g = section('Scale', `Everything is to scale with the birds. A person is ${FOLK_SIZE} of a tile tall, a car ${CAR_SIZE} of a tile long, and a gull ${0.28} of a tile from wingtip to wingtip. Drawn at 2× like the rest of the art and shown at half size in game.`);
+  yield; let g = section('Scale', `Everything is to scale with the birds. A person is ${FOLK_SIZE} of a tile tall, a car ${CAR_SIZE} of a tile long, and a gull ${0.28} of a tile from wingtip to wingtip. Drawn at 2× like the rest of the art and shown at half size in game.`);
   { const c = mk(760, 300), x = c.getContext('2d'), gy = 190;
     x.fillStyle = 'rgba(59,63,99,.12)'; x.beginPath(); [[-1.6, -0.5], [1.6, -0.5], [1.6, 1.4], [-1.6, 1.4]].map(([u, v]) => [380 + (u - v) * 32 * 2 / 1.6 * 0.6, gy + (u + v) * 16 * 2 / 1.6 * 0.6]).forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](...p)); x.fill();
     const put = (b, px, py) => x.drawImage(b.canvas, Math.round(px - b.foot[0] * b.canvas.width), Math.round(py - b.foot[1] * b.canvas.height));
@@ -1378,28 +1459,29 @@ function folk() {
     x.font = '700 15px ui-monospace, monospace'; x.fillStyle = '#3b3f63'; x.textAlign = 'center'; x.fillText('gull · car · people', 380, 285);
     card(g, { id: 'F1', name: 'scale', key: '(drawn)', desc: 'A gull (flying, hence drawn above the ground), a car and two people side by side on the same ground. A person is a little taller than a car\'s roof.', c, scale: 1, bg: 'light' }); }
 
-  g = section('People by income and sex', 'Six outfits, each walking in 8 headings (the arrow is the way they walk; 0 runs along the map\'s x axis, then every 45° clockwise). Low income wears faded tees and hoodies, caps and trainers; medium bright shirts, jackets and a bag; high suits, ties, blazers, skirts and dresses, polished shoes and a briefcase.');
+  yield; g = section('People by income and sex', 'Six outfits, each walking in 8 headings (the arrow is the way they walk; 0 runs along the map\'s x axis, then every 45° clockwise). Low income wears faded tees and hoodies, caps and trainers; medium bright shirts, jackets and a bag; high suits, ties, blazers, skirts and dresses, polished shoes and a briefcase.');
   let i = 0;
   for (const tier of [0, 1, 2]) for (const sex of ['m', 'f']) {
     const look = fixed(sex, tier, tier * 7 + (sex === 'm' ? 1 : 4)), fr = Array.from({ length: FOLK_ANIMS.walk }, (_, f) => heads(look, 'walk', f));
+    yield; // (each person is drawn in every frame and heading: one at a time)
     card(g, { id: `H${++i}`, name: `${TIERS[tier]} income · ${sex === 'm' ? 'male' : 'female'} · walking`, key: 'person.walk<heading>f0–f7', desc: `${FOLK_ANIMS.walk} frames; the legs, arms and body lean are posed each frame from a single skeleton.`, c: fr[0].canvas, frames: fr, scale: 1, bg: 'light' });
   }
 
-  g = section('Animations', 'The same two people (medium income) in every animation, in 8 headings each. Idle breathes, walk and run swing the legs and arms (run leans in with bent elbows), coffee raises a cup to sip and tilts the head back, eat brings a burger to the mouth and chews.');
+  yield; g = section('Animations', 'The same two people (medium income) in every animation, in 8 headings each. Idle breathes, walk and run swing the legs and arms (run leans in with bent elbows), coffee raises a cup to sip and tilts the head back, eat brings a burger to the mouth and chews.');
   const A = { m: fixed('m', 1, 31), f: fixed('f', 1, 40) }; i = 0;
   for (const anim of Object.keys(FOLK_ANIMS)) for (const sex of ['m', 'f']) {
-    const fr = Array.from({ length: FOLK_ANIMS[anim] }, (_, f) => heads(A[sex], anim, f));
+    const fr = Array.from({ length: FOLK_ANIMS[anim] }, (_, f) => heads(A[sex], anim, f)); yield;
     card(g, { id: `AN${++i}`, name: `${anim} · ${sex === 'm' ? 'male' : 'female'} · ${FOLK_ANIMS[anim]} frames`, key: `person.${anim}<heading>f0–f${FOLK_ANIMS[anim] - 1}`, desc: ['Standing, breathing and shifting a little.', 'A steady walking stride.', 'A run: longer stride, leaning forward.', 'Holding a coffee, raising it to sip.', 'Eating a burger.'][Object.keys(FOLK_ANIMS).indexOf(anim)], c: fr[0].canvas, frames: fr, scale: 1, bg: 'light' });
   }
 
-  g = section('Strata: body, clothes, hair', 'A person is three layers, each picked on its own and each drawn as its own set of parts on one shared skeleton: the BODY (sex, skin tone, height), the CLOTHES (top, bottoms, shoes, a cap or what is carried) and the HAIR (style and colour). Clothes stand a hair off the skin, so they can be left off, or swapped, without touching the body underneath. Held items (a coffee, a burger) belong to the animation.');
+  yield; g = section('Strata: body, clothes, hair', 'A person is three layers, each picked on its own and each drawn as its own set of parts on one shared skeleton: the BODY (sex, skin tone, height), the CLOTHES (top, bottoms, shoes, a cap or what is carried) and the HAIR (style and colour). Clothes stand a hair off the skin, so they can be left off, or swapped, without touching the body underneath. Held items (a coffee, a burger) belong to the animation.');
   const base = fixed('f', 1, 12), base2 = fixed('m', 1, 13), ST = [['body'], ['clothes'], ['hair'], ['body', 'clothes'], ['body', 'hair'], ['body', 'clothes', 'hair']];
   const stack = (id, name, desc, look, anim, f, k) => card(g, { id, name, key: '(layers)', desc, c: folkRow(ST.map((l) => drawFolk(look, anim, f, k, false, l)), (i) => ST[i].join(' + '), false).canvas, scale: 1, bg: 'light' });
   stack('S1', 'the strata, woman', 'Body alone, clothes alone, hair alone, then stacked: body + clothes, body + hair, and all three.', base, 'idle', 0, 3);
   stack('S2', 'the strata, man', 'The same for a man, whose body is broader through the shoulders.', base2, 'idle', 0, 3);
   stack('S3', 'the strata in motion', 'Mid-stride, facing heading 0: every layer follows the same skeleton, so any mix walks the same way.', base2, 'walk', 1, 0);
 
-  g = section('Mix and match', 'Each layer is swapped on its own. Below, one layer varies and the other two stay put.');
+  yield; g = section('Mix and match', 'Each layer is swapped on its own. Below, one layer varies and the other two stay put.');
   const strip = (id, name, desc, looks, labels, k = 3) => card(g, { id, name, key: '(layer)', desc, c: folkRow(looks.map((l) => drawFolk(l, 'idle', 0, k)), (i) => labels[i], false).canvas, scale: 1, bg: 'light' });
   strip('M1', 'bodies: skin tones', `${SKIN.length} tones, light to deep, wearing the same clothes and hair.`, SKIN.map((s) => wear(base, { body: { skin: s } })), SKIN.map((_, k) => `${k + 1}`));
   strip('M2', 'bodies: build', 'A man and a woman at three heights each (a body\'s height varies by about ±7%).', [0.93, 1, 1.07].flatMap((h) => [wear(base2, { body: { h } }), wear(base, { body: { h } })]), ['m short', 'f short', 'm mid', 'f mid', 'm tall', 'f tall']);
@@ -1413,14 +1495,14 @@ function folk() {
   strip('M7', 'clothes: swapped across bodies', 'The woman\'s outfit on the man\'s body and the other way round: the body sets the shape, the clothes only set the styling.', [wear(base, { clothes: base2.clothes }), wear(base2, { clothes: base.clothes }), wear(base, { clothes: { extra: 'case' } }), wear(base2, { clothes: { extra: 'bag' } }), wear(base2, { clothes: { extra: 'cap' } })], ['her in his', 'him in hers', 'briefcase', 'bag', 'cap']);
   { const r = rg(77); const looks = Array.from({ length: 14 }, () => makeLook(r)); strip('M8', 'a random crowd', 'Fourteen looks generated from one seed: body, clothes and hair each drawn separately.', looks, looks.map((l) => TIERS[l.clothes.tier][0] + l.body.sex)); }
 
-  g = section('Cars by value', 'Four body types driving in 8 headings: hatchback, sedan, SUV and sports coupe, picked by value. Low-value cars are faded, with steel wheels; medium ones are bright; high-value ones are deep and glossy with dark glass, big chrome rims, two-tone roofs and the odd racing stripe. Wheels turn as they roll. Lights are white at the front and red at the back.');
+  yield; g = section('Cars by value', 'Four body types driving in 8 headings: hatchback, sedan, SUV and sports coupe, picked by value. Low-value cars are faded, with steel wheels; medium ones are bright; high-value ones are deep and glossy with dark glass, big chrome rims, two-tone roofs and the odd racing stripe. Wheels turn as they roll. Lights are white at the front and red at the back.');
   i = 0; const R = rg(5);
   for (const [type, T] of Object.entries(CAR_TYPES)) for (const tier of T.tiers) {
     const ride = { ...makeRide(R, tier), type }; if (tier !== 2) ride.stripe = null;
     const fr = Array.from({ length: CAR_ANIMS.drive }, (_, f) => folkRow(Array.from({ length: 8 }, (_, k) => drawCar(ride, 'drive', f, k)), (k) => `${k}`, true));
     card(g, { id: `V${++i}`, name: `${T.name} · ${TIERS[tier]} value`, key: 'car.drive<heading>f0–f3', desc: `${CAR_ANIMS.drive} frames, the wheels turning.`, c: fr[0].canvas, frames: fr, scale: 1, bg: 'light' });
   }
-  g = section('Car idling and mix', 'Idling: the body shudders a little and the brake lights glow. Paint, roof, glass and rims are separate parts.');
+  yield; g = section('Car idling and mix', 'Idling: the body shudders a little and the brake lights glow. Paint, roof, glass and rims are separate parts.');
   const r1 = makeRide(rg(2), 1), idleFr = Array.from({ length: CAR_ANIMS.idle }, (_, f) => folkRow(Array.from({ length: 8 }, (_, k) => drawCar(r1, 'idle', f, k)), (k) => `${k}`, true));
   card(g, { id: 'V9', name: 'idling · 2 frames', key: 'car.idle<heading>f0–f1', desc: 'Engine running, stopped: brake lights bright, body trembling.', c: idleFr[0].canvas, frames: idleFr, scale: 1, bg: 'light' });
   { const fr = Array.from({ length: CAR_ANIMS.drive }, (_, f) => folkRow(Array.from({ length: 8 }, (_, k) => drawCar(ENGINE, 'drive', f, k)), (k) => `${k}`, true));
@@ -1428,27 +1510,27 @@ function folk() {
   { const r = rg(31); const rides = Array.from({ length: 12 }, () => makeRide(r)); card(g, { id: 'V10', name: 'a random traffic jam', key: '(layer)', desc: 'Twelve rides generated from one seed: any value, body type, paint, roof and rims.', c: folkRow(rides.map((q) => drawCar(q, 'drive', 0, 3)), (k) => TIERS[rides[k].tier][0] + ' ' + rides[k].type, false).canvas, scale: 1, bg: 'light' }); }
 
   // The face profiles: a flat front view for the details window and the round badge over a person on the map.
-  g = section('Faces', 'Every person has a face of their own, generated from their look (skin, hair style and colour, clothes, cap) plus their sex, age and a seed, so the same person always looks the same. Women and children have softer noses and rounder jaws, men some facial hair, children rosy cheeks, and people over 55 wrinkles and grey hair. The details window shows the face at 100 × 100; the map badge is the same face in a round gold frame.');
-  const faceCell = (l, age, seed, label) => { const c = mk(110, 132), x = c.getContext('2d'); x.fillStyle = '#2b3170'; x.beginPath(); x.arc(55, 56, 46, 0, 7); x.fill(); x.save(); x.beginPath(); x.arc(55, 56, 44, 0, 7); x.clip(); x.translate(5, 6); paintFace(x, l, seed, age); x.restore(); x.strokeStyle = '#ffb238'; x.lineWidth = 3; x.beginPath(); x.arc(55, 56, 45, 0, 7); x.stroke(); x.font = '700 12px ui-monospace, monospace'; x.fillStyle = '#3b3f63'; x.textAlign = 'center'; x.fillText(label, 55, 124); return c; };
+  yield; g = section('Faces', 'Every person has a face of their own, generated from their look (skin, hair style and colour, clothes, cap) plus their sex, age and a seed, so the same person always looks the same. Age shapes the face: toddlers have big round heads, low wide-set eyes and a tuft of hair; children wear kids\' clothes and have rosy cheeks; hair greys from the mid-forties; older people get lines, heavier lids, bigger ears, glasses more often, and men a receding or horseshoe hairline. Women have softer noses and rounder jaws, men some facial hair. The details window shows the face at 100 × 100; the map badge is the same face in a round gold frame.');
+  const faceCell = (l, age, seed, label) => { const c = mk(110, 132), x = c.getContext('2d'); paintPortrait(x, l, seed, age, 55, 56, 47); x.font = '700 12px ui-monospace, monospace'; x.fillStyle = '#3b3f63'; x.textAlign = 'center'; x.fillText(label, 55, 124); return c; };
   const faceGrid = (cells, cols, w, h) => { const c = mk(cols * w, Math.ceil(cells.length / cols) * h), x = c.getContext('2d'); cells.forEach((cell, k) => { const g2 = faceCell(...cell); x.drawImage(g2, (k % cols) * w, Math.floor(k / cols) * h); }); return c; };
   const wl = (style, o = {}) => wear(fixed('f', 1, 12), { hair: { style, ...(o.hair || {}) }, ...(o.clothes ? { clothes: { ...fixed('f', 1, 12).clothes, ...o.clothes } } : {}) });
   const ml = (style, o = {}) => wear(fixed('m', 1, 31), { hair: { style, ...(o.hair || {}) }, ...(o.clothes ? { clothes: { ...fixed('m', 1, 31).clothes, ...o.clothes } } : {}) });
   const women = ['long', 'bob', 'bun', 'pony', 'curly'].map((h) => [wl(h), 30, 12, `f · ${h}`]);
   const men = ['short', 'curly', 'bald'].map((h) => [ml(h), 30, 31, `m · ${h}`]);
-  const ages = [[wl('long'), 8, 4, 'girl · 8'], [ml('short'), 8, 5, 'boy · 8'], [wl('bun'), 30, 6, 'woman · 30'], [ml('short'), 30, 7, 'man · 30'], [wl('bob'), 70, 8, 'woman · 70'], [ml('short'), 70, 9, 'man · 70']];
+  const ages = [[wl('long'), 3, 3, 'girl · 3'], [ml('short'), 3, 2, 'boy · 3'], [wl('pony'), 8, 4, 'girl · 8'], [ml('short'), 8, 5, 'boy · 8'], [wl('bob'), 52, 11, 'woman · 52'], [ml('short'), 52, 12, 'man · 52'], [wl('bun'), 30, 6, 'woman · 30'], [ml('short'), 30, 7, 'man · 30'], [wl('bob'), 70, 8, 'woman · 70'], [ml('short'), 70, 9, 'man · 70']];
   const coats = [[fixed('f', 2, 9), 30, 9, 'suit'], [fixed('m', 2, 8), 30, 8, 'suit'], [ml('short', { clothes: { extra: 'cap', tier: 0, style: 'tee' } }), 30, 10, 'cap'], [wear(fixed('f', 1, 12), { clothes: { extra: 'none', style: 'dress' } }), 30, 14, 'dress']];
   card(g, { id: 'FA1', name: 'face profiles · hairstyles, ages and outfits', key: 'portrait · by look', desc: 'Rows: women\'s hairstyles; men\'s; children and older people; and outfits (suits, cap, dress). The ears sit under the hair, so long, bob and pony styles cover them.', c: faceGrid([...women, ...men, ...ages, ...coats], 6, 110, 132), scale: 1, bg: 'light' });
   const badges = [...ages, ...coats].map(([l, age, seed], k) => { const key = drawFace(scene, `face-badge-${k}`, l, seed, age); return [key, l, age, seed]; });
   {
-    const c = mk(6 * 82, 2 * 96), x = c.getContext('2d');
+    const c = mk(6 * 82, Math.ceil(badges.length / 6) * 96), x = c.getContext('2d');
     badges.forEach(([key], k) => x.drawImage(tex.get(key), (k % 6) * 82 + 5, Math.floor(k / 6) * 96 + 5));
     card(g, { id: 'FA2', name: 'map badge · round frame', key: 'badge · by person', desc: 'The same faces drawn into 72 × 86 round badges, as they float over a person on the town map. Badge pictures are cached per town, person, sex, age and look.', c, scale: 1, bg: 'dark' });
   }
 }
 
 // Aircraft: little 3D models in the iso projection, one drawing per heading (and per frame), at 2x.
-function aircraft() {
-  const g = section('Aircraft', 'Now and then one aircraft flies straight across the map, along one of 8 headings (the tile axes and diagonals) and drawn facing it: a small plane, a helicopter or a large plane, about every 20–45 s, picked at random. Each is a small 3D model in the game\'s iso view, lit like the buildings. The small plane and helicopter fly low, under the clouds, with a shadow (16% opacity in game, like the birds\'). The large plane flies over the clouds, too high for a shadow, and leaves two contrails that widen and fade. Like the clouds, they fade out as you zoom in (the higher, the more: the helicopter least), leaving their shadows.');
+function* aircraft() {
+  yield; const g = section('Aircraft', 'Now and then one aircraft flies straight across the map, along one of 8 headings (the tile axes and diagonals) and drawn facing it: a small plane, a helicopter or a large plane, about every 20–45 s, picked at random. Each is a small 3D model in the game\'s iso view, lit like the buildings. The small plane and helicopter fly low, under the clouds, with a shadow (16% opacity in game, like the birds\'). The large plane flies over the clouds, too high for a shadow, and leaves two contrails that widen and fade. Like the clouds, they fade out as you zoom in (the higher, the more: the helicopter least), leaving their shadows.');
   const about = {
     plane: 'Red single-engine plane with a straight white high wing (red tips), glazed cabin, tailplane and fin. Two frames: propeller blades, then blur.',
     heli: 'Yellow helicopter with a glass nose, skids, a tail boom with fin and spinning tail rotor, and a four-blade main rotor over a faint disc. Four frames, the rotors turning.',
@@ -1488,8 +1570,8 @@ function waterRow(bs, label) {
 }
 
 // Sea: the ship, dolphins and whale, the same kind of little 3D models as the aircraft, cut off at the water line.
-function sea() {
-  const g = section('Ship, dolphins and whale', 'Out on the sea (big water running off the map\'s edge: island and coast maps, not lakes, ponds or rivers), about as often as an aircraft goes over: a cargo ship sails in at one edge, round the coast through open water (two tiles or more off the land) and out at another, leaving a wake; a pod of two or three dolphins leaps past; or a whale surfaces, blows and dives, tail up. Dolphins and whales come up where you are looking. Each frame of a leap or dive is the model tipped and raised, with everything under the water cut away.');
+function* sea() {
+  yield; const g = section('Ship, dolphins and whale', 'Out on the sea (big water running off the map\'s edge: island and coast maps, not lakes, ponds or rivers), about as often as an aircraft goes over: a cargo ship sails in at one edge, round the coast through open water (two tiles or more off the land) and out at another, leaving a wake; a pod of two or three dolphins leaps past; or a whale surfaces, blows and dives, tail up. Dolphins and whales come up where you are looking. Each frame of a leap or dive is the model tipped and raised, with everything under the water cut away.');
   const S = SEA, strip = (kind, k, step = 1) => waterRow(Array.from({ length: Math.ceil(S[kind].frames / step) }, (_, i) => drawSea(kind, k, i * step)), (i) => `f${i * step}`);
   card(g, { id: 'SE1', name: 'cargo ship · 16 headings', key: 'ship<heading>f0', desc: `Navy hull over a red waterline, a grey deck stacked with coloured containers, a white bridge with its windows and an orange funnel at the stern. ${S.ship.size} tiles per model unit (about 2.7 tiles long), ${S.ship.speed} tile a second. Turns smoothly along its route, so it is drawn in 16 headings.`, c: headRow(Array.from({ length: 16 }, (_, k) => drawSea('ship', k)), (k) => `${k}`).canvas, scale: 0.5, bg: 'light' });
   // the wake, drawn by the game's own code: a ship that has sailed straight along heading 0 for 6 s
@@ -1511,7 +1593,27 @@ function sea() {
 }
 
 if (new URLSearchParams(location.search).has('embed')) document.body.classList.add('embed');
-function build() { $('out').replaceChildren(); cards.length = 0; sections.length = 0; chapters.length = 0; buildings(); civic(); networks(); terrainCards(); rest(); toc(); spy(); headerH(); }
+// Drawing every sprite takes seconds, so it is done a section at a time (see pace.js), between frames: the page (and,
+// when it is the game's guide loading out of sight, the game) stays smooth meanwhile. A new build (another theme)
+// stops the one before. Resolves true once this one is drawn.
+let builds = 0;
+async function build() {
+  const run = ++builds;
+  $('out').replaceChildren(); cards.length = 0; sections.length = 0; chapters.length = 0;
+  function* all() { // each chapter's share of the time it all takes
+    yield* part(buildings(), 0, 0.14); yield* part(civic(), 0.14, 0.16); yield* part(networks(), 0.16, 0.42); yield* part(terrainCards(), 0.42, 0.43); yield* part(rest(), 0.43, 1);
+  }
+  // not the next frame: a frame out of sight may not come for a while. Held while the game asks (see held)
+  const later = () => new Promise((done) => { const go = () => (held ? setTimeout(go, 100) : done()); setTimeout(go, 0); });
+  await pace(all(), { budget: 12, wait: later, alive: () => run === builds, onProgress: (share) => tell({ catalog: 'progress', share, cards: cards.length }) });
+  if (run !== builds) return false;
+  toc(); spy(); headerH(); return true;
+}
+// the game, when this page is its guide, hears how far the drawing has got; and it can hold the drawing up for a
+// while ({ catalog: 'hold', on }), when it has drawing of its own to do that must not wait (going into the game)
+const tell = (msg) => { if (parent !== window) parent.postMessage(msg, location.origin); };
+let held = false;
+addEventListener('message', (e) => { if (e.source === parent && e.origin === location.origin && e.data?.catalog === 'hold') held = !!e.data.on; });
 $('theme').innerHTML = ['mixed', ...Object.keys(THEMES)].map((t) => `<option value="${t}">${t === 'mixed' ? 'Mixed (each home random)' : THEMES[t].label}</option>`).join('');
 $('theme').value = 'meadow';
 for (const id of ['zoom', 'bg', 'feet']) $(id).addEventListener('change', () => { if (id === 'bg') for (const o of cards) o.pick = null; cards.forEach(paint); });
@@ -1531,9 +1633,9 @@ function tab(name, push = true) {
   scrollTo(0, 0); headerH(); spy();
 }
 for (const t of document.querySelectorAll('.tab')) t.addEventListener('click', () => tab(t.dataset.tab));
-build();
 tab(new URLSearchParams(location.search).get('tab') === 'content' ? 'content' : 'gameplay', false);
-if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
+if (location.hash) document.querySelector(location.hash)?.scrollIntoView(); // the guide's sections are on the page already
+build().then((done) => { if (!done) return; tell({ catalog: 'ready' }); if (location.hash && !$('gameplay').contains(document.querySelector(location.hash))) document.querySelector(location.hash)?.scrollIntoView(); }); // a sprite's section once it is drawn
 // the game can ask for a section of the guide while it is already open
 addEventListener('hashchange', () => { const el = location.hash && document.querySelector(location.hash); if (el?.closest('#gameplay')) { tab('gameplay', false); el.scrollIntoView(); } });
 
@@ -1558,12 +1660,12 @@ addEventListener('hashchange', () => { const el = location.hash && document.quer
   let t = 0, last = performance.now();
   setInterval(() => {
     const now = performance.now(), dt = (now - last) / 1000; last = now;
-    if (!speed || $('gameplay').hidden) return;
+    if (!speed || $('gameplay').hidden || !seen()) return;
     t += dt * speed;
     while (t >= 1) { t -= 1; month++; if (month > 10) { month = 1; year++; } coins += net / 10; res = Math.max(40, res + Math.round(net / 3 + Math.random() * 60)); if (month === 1) net = Math.max(-300, Math.min(400, net + Math.round((Math.random() - 0.45) * 160))); showNet(); }
     if (Math.random() < dt * speed * 0.35) { const z = 'rci'[Math.floor(Math.random() * 3)]; want[z] = Math.round((Math.random() * 2 - 1) * 100); dem(z, want[z]); }
   }, 100);
-  setInterval(() => { shown += (coins - shown) * 0.25; if (Math.abs(coins - shown) < 1) shown = coins; const v = Math.round(shown); $('gp-coins').textContent = fmt(v); $('gp-coins').closest('.gp-chip').classList.toggle('neg', v < 0); }, 50);
+  setInterval(() => { if (!seen()) return; shown += (coins - shown) * 0.25; if (Math.abs(coins - shown) < 1) shown = coins; const v = Math.round(shown); $('gp-coins').textContent = fmt(v); $('gp-coins').closest('.gp-chip').classList.toggle('neg', v < 0); }, 50);
   addEventListener('keydown', (e) => { if ($('gameplay').hidden || e.target.closest('input, textarea')) return; if (e.key === ' ') { e.preventDefault(); setSpeed(speed ? 0 : 1); } else if (e.key === '+' || e.key === '=') setSpeed(Math.min(4, Math.max(1, speed + 1))); else if (e.key === '-') setSpeed(Math.max(1, speed - 1)); });
   new MutationObserver(setup).observe($('gameplay'), { attributes: true, attributeFilter: ['hidden'] });
   setup();
@@ -2326,173 +2428,272 @@ export function createDetails($, get, on) {
     "abandoned_share_at_20_tax_min": 0.15
   }
 }
-// A person's portrait: a flat, front-facing face in the clean, rounded style of a little explainer-video character.
-// Built from their look (skin, hair style and colour, clothes, cap, tie) plus a seed and age, so the same person always
-// has the same face and different people look different. Written once as a list of shapes and drawn two ways: as an SVG
-// string for the details window and as a picture on a canvas texture for the badge that floats over the person on the
-// map. Front view, 100 x 100 view box.
+// A person's portrait: a flat, front-facing face in the clean, rounded style of an explainer-video character: big
+// soft head, small dark eyes with a glint, no outlines, one side of the face in a tinted shadow. Built from their look
+// (skin, hair style and colour, clothes, cap, tie) plus a seed and age, so the same person always has the same face and
+// different people look different. Age shapes it: a toddler has a big round head, low wide-set eyes and a tuft of
+// hair; a child wears kid's clothes; hair greys from the mid-forties; older people get lines, heavier lids, bigger ears,
+// glasses more often, and men a receding or horseshoe hairline. Written once as a list of shapes and drawn two ways:
+// as an SVG string for the details window and onto a canvas for the badge that floats over the person on the map.
+// Front view, 100 x 100 view box, the frame's middle at (50, 50).
 import { rng } from 'slop/iso.js';
 
-const INK = '#23263f';
-const MOUTH = '#8a3f4a';
-const shade = '#00000022';
+const INK = '#1d2038';
+const MOUTH = '#7a2f43';
+const SHADE = '#2a1a4a'; // shadows are tinted, not grey
+const BG = '#2b3170', RING = '#ffb238';
+const KID_TOPS = ['#3fb6ff', '#ff8a3d', '#2fbf8f', '#ffd23f', '#7a5cff', '#ff5d73', '#46d39a'];
 
-// The face's own features, picked from the look and the seed: head width, eye spacing, nose, jaw, brows, mouth.
+const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+const mix = (a, b, k) => { const A = hex(a), B = hex(b); return '#' + A.map((v, i) => Math.round(v * (1 - k) + B[i] * k).toString(16).padStart(2, '0')).join(''); };
+const n1 = (v) => +v.toFixed(1);
+const poly = (pts) => 'M' + pts.map(([x, y]) => `${n1(x)},${n1(y)}`).join(' L') + ' Z';
+const arc = (fn, a, b, n) => Array.from({ length: n + 1 }, (_, i) => fn(a + ((b - a) * i) / n));
+
+// the stage of life a face is drawn at
+export const stageOf = (age) => (age == null ? 'adult' : age <= 5 ? 'tot' : age <= 12 ? 'kid' : age <= 17 ? 'teen' : age < 45 ? 'adult' : age < 65 ? 'mid' : 'old');
+// how grey the hair is: none until the forties, all of it by about seventy
+const greyOf = (age) => (age == null ? 0 : Math.max(0, Math.min(1, (age - 42) / 26)));
+// the head and body for each stage: head middle hy, half width hw and height hh, how much the jaw narrows, how square
+// the head is (n: 2 is an ellipse), where the shoulders start (sy), their half width (bw) and the neck's (nw)
+const BUILD = {
+  tot: { hw: 22.5, hh: 21, hy: 51, jaw: 0.04, n: 2.1, sy: 76.5, bw: 27, nw: 6 },
+  kid: { hw: 21, hh: 22, hy: 50, jaw: 0.08, n: 2.2, sy: 77.5, bw: 31, nw: 6.5 },
+  teen: { hw: 19.5, hh: 23, hy: 48, jaw: 0.14, n: 2.3, sy: 77.5, bw: 35, nw: 7 },
+  adult: { hw: 19.5, hh: 24, hy: 47, jaw: 0.16, n: 2.4, sy: 77.5, bw: 38, nw: 7.5 },
+  mid: { hw: 19.8, hh: 24, hy: 47, jaw: 0.14, n: 2.45, sy: 77.5, bw: 38, nw: 7.5 },
+  old: { hw: 19.5, hh: 24, hy: 47.5, jaw: 0.1, n: 2.5, sy: 78, bw: 36, nw: 7.5 },
+};
+
+// The face's own features, picked from the look, the seed and the age: head shape, eyes, nose, jaw, brows, mouth,
+// glasses, facial hair, how the hair is worn.
 export function faceFeatures(look, seed = 0, age = null) {
   const r = rng((seed | 0) * 2654435761 + 97);
-  const fem = look.body.sex === 'f', child = age != null && age <= 15, old = age != null && age > 55;
-  const nose = child ? (r() < 0.7 ? 'button' : 'soft') : fem ? (r() < 0.55 ? 'soft' : r() < 0.8 ? 'button' : 'straight') : ['straight', 'hook', 'broad', 'long', 'soft'][Math.floor(r() * 5)];
+  const fem = look.body.sex === 'f', stage = stageOf(age), child = stage === 'tot' || stage === 'kid', young = child || stage === 'teen', old = stage === 'old';
+  const b = BUILD[stage];
+  const nose = child ? (r() < 0.75 ? 'button' : 'soft') : fem ? (r() < 0.55 ? 'soft' : r() < 0.8 ? 'button' : 'straight') : ['straight', 'hook', 'broad', 'long', 'soft'][Math.floor(r() * 5)];
   const chin = child ? 'round' : fem ? (r() < 0.6 ? 'round' : 'pointed') : r() < 0.4 ? 'square' : r() < 0.7 ? 'round' : 'pointed';
   const brow = child ? 'soft' : fem ? (r() < 0.75 ? 'soft' : 'flat') : r() < 0.45 ? 'heavy' : r() < 0.8 ? 'flat' : 'soft';
-  const smile = r();
+  const smile = r(), fw = 0.95 + r() * 0.1, hairline = r(), ear = r() < 0.85, side = r() < 0.45, eyeJ = r(), gapJ = r(), mouthJ = r();
+  const hw = b.hw * fw, hh = b.hh, jaw = chin === 'square' ? b.jaw * 0.55 : chin === 'pointed' ? b.jaw * 1.5 : b.jaw, n = b.n + (chin === 'square' ? 0.4 : 0);
+  const eyeY = b.hy + hh * (stage === 'tot' ? 0.18 : child ? 0.13 : young ? 0.06 : 0.02) + eyeJ * 1.4;
+  const mouthY = eyeY + hh * (stage === 'tot' ? 0.4 : child ? 0.46 : 0.56);
+  const glasses = r() < ({ tot: 0, kid: 0.06, teen: 0.1, adult: 0.15, mid: 0.3, old: 0.55 })[stage];
+  const frames = r() < 0.5 ? INK : '#7a5a44';
+  // older men lose hair at the front or the top
+  let style = look.hair.style; const loss = r();
+  if (!fem && style === 'short' && old) style = loss < 0.45 ? 'horseshoe' : loss < 0.8 ? 'receding' : 'short';
+  else if (!fem && style === 'short' && stage === 'mid' && loss < 0.3) style = 'receding';
+  if (young && style === 'bald') style = 'short'; // no bald children
+  if (stage === 'tot') style = fem ? 'pigtails' : 'tuft';
+  else if (stage === 'kid' && fem && (style === 'bun' || style === 'pony') && loss < 0.7) style = 'pigtails';
+  const beard = !fem && !young ? ['none', 'none', 'stubble', 'moustache', 'beard'][Math.floor(rng((seed | 0) * 2654435761 + 131)() * 5)] : 'none';
   return {
-    child, old, fem, nose, chin, brow, smile,
-    eyeY: child ? 45.5 + r() * 1.5 : 43 + r() * 2,
-    ear: r() < 0.85,
-    sideburn: !fem && !child && r() < 0.45,
-    hairline: r(),
-    fw: 0.95 + r() * 0.1,
-    eyeGap: child ? 11.5 + r() * 1 : 11.8 + r() * 1.6,
-    mouthW: (child ? 3.8 : fem ? 4.4 : 4.2) + r() * 1.8,
+    stage, child, young, old, fem, nose, chin, brow, smile, hairline, ear, style, beard, glasses, frames,
+    sideburn: !fem && !young && side,
+    hx: 50, hy: b.hy, hw, hh, jaw, n, sy: b.sy, bw: b.bw, nw: b.nw, fw,
+    eyeY, mouthY,
+    eyeGap: hw * (child ? 0.45 : 0.42) + gapJ * 0.8,
+    eye: stage === 'tot' ? [3.3, 3.9] : child ? [3, 3.6] : stage === 'teen' ? [2.5, 3.1] : old ? [2.1, 2.3] : fem ? [2.4, 3] : [2.2, 2.8],
+    mouthW: (stage === 'tot' ? 3 : child ? 3.6 : fem ? 4.2 : 4) + mouthJ * 1.6,
+    grey: greyOf(age),
   };
 }
 
+// a point on the head's outline: angle t from the top, clockwise; grow pushes it out (for hair)
+const headAt = (f) => (t, grow = 0) => {
+  const s = Math.sin(t), c = Math.cos(t), e = 2 / f.n;
+  let x = Math.sign(s) * Math.abs(s) ** e * (f.hw + grow);
+  const y = -Math.sign(c) * Math.abs(c) ** e * (f.hh + grow);
+  if (y > 0) x *= 1 - f.jaw * 1.6 * (y / f.hh) ** 2; // the jaw narrows toward the chin
+  return [f.hx + x, f.hy + y];
+};
+
 // The parts of a face: [{ tag, attrs }] where attrs are the SVG attributes for that shape.
 export function faceParts(look, seed = 0, age = null) {
-  const { body: B, clothes: C, hair: H } = look, skin = B.skin, fem = B.sex === 'f';
-  const f = faceFeatures(look, seed, age);
-  const hairCol = f.old && H.style !== 'bald' ? '#c8c8d8' : H.color, top = C.top, pale = '#f6f7ff';
-  const parts = [];
-  const add = (tag, attrs) => parts.push({ tag, attrs });
-  const X = (x) => +(50 + (x - 50) * f.fw).toFixed(1);
-  const eyeY = f.eyeY, eyeL = 50 - f.eyeGap, eyeR = 50 + f.eyeGap, mouthY = eyeY + 16.5;
+  const { body: B, clothes: C, hair: H } = look, skin = B.skin;
+  const f = faceFeatures(look, seed, age), H0 = headAt(f), r = rng((seed | 0) * 7919 + 13);
+  // grey hair is for age: someone young whose look has grey hair gets a colour of their own
+  const base = H.color === '#c8c8d8' && age != null && age < 40 ? ['#3b2a22', '#6b4430', '#1c1a2e', '#d9b36a'][(seed | 0) % 4] : H.color;
+  const hairCol = f.grey <= 0 ? base : f.grey >= 1 ? (age >= 78 ? '#e6e6ef' : '#c8c8d8') : mix(base, '#c8c8d8', f.grey * 0.85);
+  const parts = [], add = (tag, attrs) => parts.push({ tag, attrs });
+  const { hx, hy, hw, hh, eyeY, mouthY, sy, bw, nw } = f, eyeL = hx - f.eyeGap, eyeR = hx + f.eyeGap, chinY = hy + hh;
+  const shadow = (d, a = 0.14) => add('path', { d, fill: SHADE, 'fill-opacity': a });
 
+  // a soft light behind the head
+  add('circle', { cx: 50, cy: hy, r: 36, fill: '#ffffff', 'fill-opacity': 0.05 });
+  add('circle', { cx: 50, cy: hy, r: 27, fill: '#ffffff', 'fill-opacity': 0.05 });
+
+  // clothes: children in kid's clothes, older people sometimes in a cardigan, no one young in a suit or tie
+  let style = C.style, top = C.top;
+  if (f.child) { style = f.stage === 'tot' || r() < 0.5 ? 'tee' : 'hoodie'; top = KID_TOPS[Math.floor(r() * KID_TOPS.length)]; }
+  else if (f.stage === 'teen' && style === 'suit') style = r() < 0.5 ? 'hoodie' : 'jacket';
+  else if (f.old && (style === 'tee' || style === 'hoodie') && r() < 0.6) { style = 'cardigan'; top = mix(top, '#8a7a6a', 0.45); }
+  const pale = '#f6f7ff', dark = mix(top, '#000000', 0.25);
+
+  // hood behind the neck
+  if (style === 'hoodie') add('path', { d: `M${50 - nw - 8},${sy + 4} Q${50 - nw - 7},${sy - 6} 50,${sy - 6} Q${50 + nw + 7},${sy - 6} ${50 + nw + 8},${sy + 4} Z`, fill: dark });
   // neck, shaded under the chin
-  add('rect', { x: 43, y: 64, width: 14, height: 28, rx: 6, fill: skin });
-  add('path', { d: 'M43,70 Q50,78 57,70 L57,76 Q50,82 43,76 Z', fill: shade });
-
+  add('rect', { x: 50 - nw, y: n1(chinY - 8), width: nw * 2, height: n1(100 - chinY + 8), rx: 3, fill: skin });
+  shadow(`M${50 - nw},${n1(chinY - 2)} Q50,${n1(chinY + 7)} ${50 + nw},${n1(chinY - 2)} L${50 + nw},${n1(chinY + 4)} Q50,${n1(chinY + 11)} ${50 - nw},${n1(chinY + 4)} Z`, 0.2);
   // shoulders and neckline
-  const scoop = C.style === 'dress' ? 90 : 87;
-  add('path', { d: `M13,100 C15,89 26,82.5 38,80.5 L44,80 Q50,${scoop} 56,80 L62,80.5 C74,82.5 85,89 87,100 Z`, fill: top });
-
-  // collar, shirt, tie
-  if (C.style === 'shirt' || C.style === 'suit' || C.style === 'jacket') {
-    const collar = C.style === 'suit' ? pale : top === pale ? '#d9dcea' : pale;
-    add('path', { d: 'M43,80 L50,90 L57,80 L54,79.5 L50,85 L46,79.5 Z', fill: collar });
+  const scoop = style === 'dress' ? 9 : style === 'tee' ? 5 : 6;
+  add('path', { d: `M${50 - bw},100 C${50 - bw + 2},${sy + 8} ${n1(50 - bw * 0.6)},${sy + 1} ${50 - nw - 5},${sy} L${50 - nw},${sy - 0.5} Q50,${sy + scoop} ${50 + nw},${sy - 0.5} L${50 + nw + 5},${sy} C${n1(50 + bw * 0.6)},${sy + 1} ${50 + bw - 2},${sy + 8} ${50 + bw},100 Z`, fill: top });
+  shadow(`M${50 + nw + 5},${sy} C${n1(50 + bw * 0.6)},${sy + 1} ${50 + bw - 2},${sy + 8} ${50 + bw},100 L${50 + nw + 9},100 Z`, 0.12); // the far shoulder in shadow
+  if (style === 'shirt' || style === 'suit' || style === 'jacket') {
+    const collar = style === 'suit' ? pale : top === pale ? '#d9dcea' : pale;
+    add('path', { d: `M${50 - nw - 1},${sy - 1} L50,${sy + 9} L${50 + nw + 1},${sy - 1} L${50 + nw - 2},${sy - 1.5} L50,${sy + 4.5} L${50 - nw + 2},${sy - 1.5} Z`, fill: collar });
   }
-  if (C.style === 'suit') {
-    add('path', { d: 'M41,80.5 L59,80.5 L50,94 Z', fill: pale });
-    add('path', { d: 'M48.5,84 L51.5,84 L52.5,100 L47.5,100 Z', fill: C.tie });
-    add('path', { d: 'M38,81 L45,82 L48,100 L38,100 Z', fill: '#00000018' });
-    add('path', { d: 'M62,81 L55,82 L52,100 L62,100 Z', fill: '#00000018' });
+  if (style === 'suit') {
+    add('path', { d: `M${50 - nw - 2},${sy} L${50 + nw + 2},${sy} L50,${sy + 13} Z`, fill: pale });
+    add('path', { d: `M48.6,${sy + 3.5} L51.4,${sy + 3.5} L52.4,100 L47.6,100 Z`, fill: C.tie });
+    add('path', { d: `M${50 - nw - 5},${sy + 0.5} L${50 - nw + 1},${sy + 1.5} L48,100 L${50 - nw - 5},100 Z`, fill: '#00000018' });
+    add('path', { d: `M${50 + nw + 5},${sy + 0.5} L${50 + nw - 1},${sy + 1.5} L52,100 L${50 + nw + 5},100 Z`, fill: '#00000018' });
   }
-  if (C.style === 'jacket') add('path', { d: 'M50,89 L50,100', fill: 'none', stroke: '#00000030', 'stroke-width': 1.4 });
+  if (style === 'jacket') add('path', { d: `M50,${sy + 9} L50,100`, fill: 'none', stroke: '#00000030', 'stroke-width': 1.4 });
+  if (style === 'cardigan') {
+    add('path', { d: `M${50 - nw},${sy - 0.5} L50,${sy + 13} L${50 + nw},${sy - 0.5} Z`, fill: pale });
+    add('path', { d: `M${50 - nw - 1},${sy - 1} L50,${sy + 6} L${50 + nw + 1},${sy - 1} L${50 + nw - 1.5},${sy - 1.5} L50,${sy + 3} L${50 - nw + 1.5},${sy - 1.5} Z`, fill: '#d9dcea' });
+    for (const by of [sy + 16, sy + 22]) add('circle', { cx: 50, cy: by, r: 1, fill: dark });
+  }
+  if (style === 'hoodie') for (const dx of [-3, 3]) add('path', { d: `M${50 + dx},${sy + 3} L${50 + dx * 1.2},${sy + 12}`, fill: 'none', stroke: pale, 'stroke-width': 1.2, 'stroke-linecap': 'round' });
 
   // ears, behind the hair and head
-  if (f.ear) for (const ex of [X(29.5), X(70.5)]) {
-    add('ellipse', { cx: ex, cy: 47, rx: 4.2, ry: 6.6, fill: skin });
-    add('ellipse', { cx: ex, cy: 47, rx: 1.6, ry: 3, fill: shade });
+  const earR = f.old ? [5, 7] : f.child ? [4.6, 5.4] : [4.2, 6], earY = eyeY + 2.5;
+  if (f.ear || f.old || f.child) for (const s of [-1, 1]) {
+    const ex = hx + s * (hw - 0.5);
+    add('ellipse', { cx: n1(ex), cy: n1(earY), rx: earR[0], ry: earR[1], fill: skin });
+    add('ellipse', { cx: n1(ex + s * 0.6), cy: n1(earY), rx: 1.7, ry: n1(earR[1] * 0.5), fill: SHADE, 'fill-opacity': 0.18 });
   }
 
-  // hair behind the head, falling past the shoulders
-  const backHair = () => {
-    const s = H.style, c = hairCol, cap = C.extra === 'cap';
-    if (s === 'long') add('path', { d: `M${X(24)},88 C${X(21)},62 ${X(23)},28 ${X(36)},17 C${X(44)},11 56,11 ${X(64)},17 C${X(77)},28 ${X(79)},62 ${X(76)},88 Q67,92 59,86 L41,86 Q33,92 ${X(24)},88 Z`, fill: c });
-    if (s === 'bob') add('path', { d: `M${X(25)},68 C${X(22)},46 ${X(24)},25 ${X(37)},16 C${X(45)},11 55,11 ${X(63)},16 C${X(76)},25 ${X(78)},46 ${X(75)},68 Q66,74 58,69 L42,69 Q34,74 ${X(25)},68 Z`, fill: c });
-    if (s === 'pony') add('path', { d: `M${X(69)},25 C84,26 92,44 89,64 C87,76 80,82 73,80 C80,66 80,47 68,37 Z`, fill: c });
-    if (s === 'bun' && !cap) add('circle', { cx: 52, cy: 8.5, r: 8.5, fill: c });
-  };
-  backHair();
+  // hair behind the head
+  const s = f.style, cap = C.extra === 'cap';
+  if (s === 'long') add('path', { d: poly([...arc((t) => H0(t, 3.5), -2.2, 2.2, 40), [hx + hw + 3, 86], [hx + hw - 2, 89], [hx - hw + 2, 89], [hx - hw - 3, 86]]), fill: hairCol });
+  if (s === 'bob') add('path', { d: poly([...arc((t) => H0(t, 3.5), -2.25, 2.25, 40), [hx + hw + 3, hy + hh * 0.78], [hx - hw - 3, hy + hh * 0.78]]), fill: hairCol });
+  if (s === 'pony') add('path', { d: `M${n1(hx + hw * 0.6)},${n1(hy - hh * 0.75)} C${n1(hx + hw + 16)},${n1(hy - hh * 0.6)} ${n1(hx + hw + 15)},${n1(hy + hh * 0.5)} ${n1(hx + hw + 6)},${n1(hy + hh * 0.95)} C${n1(hx + hw + 7)},${n1(hy + hh * 0.3)} ${n1(hx + hw)},${n1(hy - hh * 0.1)} ${n1(hx + hw * 0.5)},${n1(hy - hh * 0.35)} Z`, fill: hairCol });
+  if (s === 'bun' && !cap) add('circle', { cx: hx, cy: n1(hy - hh - 3), r: 8, fill: hairCol });
+  if (s === 'pigtails' && !cap) for (const sd of [-1, 1]) {
+    const big = f.stage === 'tot' ? 4.8 : 6.2;
+    add('circle', { cx: n1(hx + sd * (hw + big * 0.6)), cy: n1(hy - hh * 0.25), r: big, fill: hairCol });
+    add('circle', { cx: n1(hx + sd * (hw + 0.5)), cy: n1(hy - hh * 0.3), r: 1.8, fill: KID_TOPS[(seed | 0) % KID_TOPS.length] });
+  }
 
-  // head: a soft oval with a jaw that follows the chin shape
-  const rightJaw = { round: `C${X(57)},71 ${X(53)},73 50,73`, pointed: `C${X(56)},72 ${X(52)},75 50,75.5`, square: `C${X(58)},71 ${X(55)},73.5 50,73.5` }[f.chin];
-  const leftJaw = { round: `C${X(47)},73 ${X(43)},71 ${X(39)},67`, pointed: `C${X(48)},75.5 ${X(44)},72 ${X(39)},67`, square: `C${X(45)},73.5 ${X(42)},71 ${X(37)},67.5` }[f.chin];
-  add('path', { d: `M50,15.5 C${X(62)},15.5 ${X(70)},24 ${X(70)},38.5 C${X(70)},50 ${X(68)},60 ${X(60)},67 ${rightJaw} ${leftJaw} C${X(32)},60 ${X(30)},50 ${X(30)},38.5 C${X(30)},24 ${X(38)},15.5 50,15.5 Z`, fill: skin });
+  // head: a soft rounded square, the far side in shadow
+  add('path', { d: poly(arc(H0, 0, Math.PI * 2, 72).slice(0, -1)), fill: skin });
+  { const ts = arc((t) => t, 0.12, Math.PI - 0.08, 32); shadow(poly([...ts.map((t) => H0(t)), ...ts.reverse().map((t) => { const [x, y] = H0(t); return [x - 5.5 * Math.sin(t) ** 1.3, y]; })]), 0.12); }
 
-  // child's cheeks and older skin lines
-  if (f.child) for (const cx of [X(38), X(62)]) add('circle', { cx, cy: 58, r: 5, fill: '#ff7a7a', 'fill-opacity': .24 });
+  // cheeks: rosy on children, a hint on women
+  if (f.child) for (const sd of [-1, 1]) add('circle', { cx: n1(hx + sd * hw * 0.56), cy: n1(mouthY - 3), r: f.stage === 'tot' ? 4.6 : 4.2, fill: '#ff7a7a', 'fill-opacity': 0.26 });
+  else if (f.fem) for (const sd of [-1, 1]) add('circle', { cx: n1(hx + sd * hw * 0.55), cy: n1(mouthY - 4), r: 3.6, fill: '#ff8a8a', 'fill-opacity': 0.13 });
+
+  // lines: a crease in the brow from middle age; at old age forehead lines, crow's feet, bags and the folds by the mouth
+  const line = (d, a = 0.25, w = 1) => add('path', { d, fill: 'none', stroke: INK, 'stroke-opacity': a, 'stroke-width': w, 'stroke-linecap': 'round' });
+  if (f.stage === 'mid') line(`M${n1(hx - 5)},${n1(hy - hh * 0.38)} Q${hx},${n1(hy - hh * 0.42)} ${n1(hx + 5)},${n1(hy - hh * 0.38)}`, 0.16);
   if (f.old) {
-    add('path', { d: `M${X(43)},${eyeY - 11} Q50,${eyeY - 12.2} ${X(57)},${eyeY - 11}`, fill: 'none', stroke: INK, 'stroke-opacity': .28, 'stroke-width': 1.2, 'stroke-linecap': 'round' });
-    add('path', { d: `M${X(45)},${eyeY - 8.8} Q50,${eyeY - 9.6} ${X(55)},${eyeY - 8.8}`, fill: 'none', stroke: INK, 'stroke-opacity': .2, 'stroke-width': 1, 'stroke-linecap': 'round' });
-    for (const [side, ex] of [[-1, eyeL], [1, eyeR]]) {
-      const ox = ex + side * 6;
-      add('path', { d: `M${ox},${eyeY - 2} L${ox + side * 2.4},${eyeY - 3.2} M${ox},${eyeY + 0.5} L${ox + side * 2.8},${eyeY + 0.7} M${ox},${eyeY + 2.6} L${ox + side * 2.2},${eyeY + 4}`, fill: 'none', stroke: INK, 'stroke-opacity': .25, 'stroke-width': 1, 'stroke-linecap': 'round' });
+    line(`M${n1(hx - 7)},${n1(hy - hh * 0.42)} Q${hx},${n1(hy - hh * 0.48)} ${n1(hx + 7)},${n1(hy - hh * 0.42)}`, 0.26, 1.1);
+    line(`M${n1(hx - 5)},${n1(hy - hh * 0.32)} Q${hx},${n1(hy - hh * 0.37)} ${n1(hx + 5)},${n1(hy - hh * 0.32)}`, 0.2);
+    for (const [sd, ex] of [[-1, eyeL], [1, eyeR]]) {
+      const ox = ex + sd * 5;
+      line(`M${n1(ox)},${n1(eyeY - 1.5)} L${n1(ox + sd * 2.4)},${n1(eyeY - 2.6)} M${n1(ox)},${n1(eyeY + 1)} L${n1(ox + sd * 2.6)},${n1(eyeY + 1.4)}`, 0.24);
+      line(`M${n1(ex - 2.4)},${n1(eyeY + 3.6)} Q${n1(ex)},${n1(eyeY + 5)} ${n1(ex + 2.4)},${n1(eyeY + 3.6)}`, 0.2);
     }
-    add('path', { d: `M${X(44)},${mouthY - 2} Q${X(42.5)},${mouthY + 2} ${X(45)},${mouthY + 4.5} M${X(56)},${mouthY - 2} Q${X(57.5)},${mouthY + 2} ${X(55)},${mouthY + 4.5}`, fill: 'none', stroke: INK, 'stroke-opacity': .22, 'stroke-width': 1, 'stroke-linecap': 'round' });
+    line(`M${n1(hx - 6)},${n1(mouthY - 6)} Q${n1(hx - 8.5)},${n1(mouthY - 1)} ${n1(hx - 6.5)},${n1(mouthY + 3)} M${n1(hx + 6)},${n1(mouthY - 6)} Q${n1(hx + 8.5)},${n1(mouthY - 1)} ${n1(hx + 6.5)},${n1(mouthY + 3)}`, 0.24, 1.1);
   }
 
-  // brows and eyes
-  const browY = eyeY - 7.4, eyeRX = f.child ? 2.6 : fem ? 2.4 : 2.1, eyeRY = f.child ? 3.4 : 3;
+  // eyes: dark ovals with a glint; older eyes under a heavier lid
+  const [erx, ery] = f.eye;
   for (const ex of [eyeL, eyeR]) {
-    if (f.brow === 'heavy') add('path', { d: `M${ex - 3.7},${browY - 0.2} Q${ex},${browY - 1.9} ${ex + 3.7},${browY - 0.2} L${ex + 3.7},${browY + 1} Q${ex},${browY - 0.4} ${ex - 3.7},${browY + 1} Z`, fill: hairCol });
-    else if (f.brow === 'flat') add('path', { d: `M${ex - 3.5},${browY + 0.5} L${ex + 3.5},${browY + 0.5}`, fill: 'none', stroke: hairCol, 'stroke-width': 1.8, 'stroke-linecap': 'round' });
-    else add('path', { d: `M${ex - 3.4},${browY + 0.8} Q${ex},${browY - 1.4} ${ex + 3.4},${browY + 0.8}`, fill: 'none', stroke: hairCol, 'stroke-width': 1.7, 'stroke-linecap': 'round' });
-    add('ellipse', { cx: ex, cy: eyeY, rx: eyeRX, ry: eyeRY, fill: INK });
-    add('circle', { cx: ex - eyeRX * 0.35, cy: eyeY - eyeRY * 0.4, r: eyeRX * 0.42, fill: '#ffffff', 'fill-opacity': .9 });
+    add('ellipse', { cx: n1(ex), cy: n1(eyeY), rx: erx, ry: ery, fill: INK });
+    add('circle', { cx: n1(ex - erx * 0.35), cy: n1(eyeY - ery * 0.4), r: n1(erx * 0.42), fill: '#ffffff', 'fill-opacity': 0.9 });
+    if (f.old) add('path', { d: `M${n1(ex - erx - 1.2)},${n1(eyeY - 0.2)} Q${n1(ex)},${n1(eyeY - ery - 2.2)} ${n1(ex + erx + 1.2)},${n1(eyeY - 0.2)} Q${n1(ex)},${n1(eyeY - ery - 0.6)} ${n1(ex - erx - 1.2)},${n1(eyeY - 0.2)} Z`, fill: mix(skin, '#000000', 0.12) });
+  }
+  // brows
+  const browY = eyeY - ery - (f.child ? 4.6 : 4.2), browCol = f.old ? mix(hairCol, '#9a9aaa', 0.3) : hairCol;
+  for (const ex of [eyeL, eyeR]) {
+    const w = f.child ? 3 : 3.6;
+    if (f.brow === 'heavy') add('path', { d: `M${n1(ex - w)},${n1(browY - 0.2)} Q${n1(ex)},${n1(browY - 1.9)} ${n1(ex + w)},${n1(browY - 0.2)} L${n1(ex + w)},${n1(browY + 1)} Q${n1(ex)},${n1(browY - 0.4)} ${n1(ex - w)},${n1(browY + 1)} Z`, fill: browCol });
+    else if (f.brow === 'flat') add('path', { d: `M${n1(ex - w)},${n1(browY + 0.5)} L${n1(ex + w)},${n1(browY + 0.5)}`, fill: 'none', stroke: browCol, 'stroke-width': 1.8, 'stroke-linecap': 'round' });
+    else add('path', { d: `M${n1(ex - w)},${n1(browY + 0.8)} Q${n1(ex)},${n1(browY - 1.4)} ${n1(ex + w)},${n1(browY + 0.8)}`, fill: 'none', stroke: browCol, 'stroke-width': f.child ? 1.4 : 1.7, 'stroke-linecap': 'round' });
   }
 
-  // nose: a small soft line, shaped a little by the seed and sex
-  const ny = eyeY + 4.2;
-  const noseArc = {
-    soft: `M${X(48.5)},${ny + 1} Q${X(47)},${ny + 5.2} 50,${ny + 6.2} Q${X(52.2)},${ny + 6.2} ${X(52.6)},${ny + 4.4}`,
-    button: `M${X(48)},${ny + 3.2} Q50,${ny + 5.4} ${X(52)},${ny + 3.2}`,
-    straight: `M50,${ny - 0.5} L50,${ny + 5.5} Q50,${ny + 7.5} ${X(52.2)},${ny + 7}`,
-    hook: `M50,${ny - 0.5} Q${X(52.5)},${ny + 2.5} ${X(49)},${ny + 5} Q${X(47.8)},${ny + 7} ${X(51)},${ny + 7.6}`,
-    broad: `M${X(46.5)},${ny + 4.5} Q${X(47.5)},${ny + 8} 50,${ny + 7.2} Q${X(52.5)},${ny + 8} ${X(53.5)},${ny + 4.5}`,
-    long: `M50,${ny - 1.5} L50,${ny + 7.2} Q50,${ny + 9.4} ${X(53)},${ny + 8.6}`,
-  }[f.nose];
-  add('path', { d: noseArc, fill: 'none', stroke: INK, 'stroke-opacity': .32, 'stroke-width': 1.5, 'stroke-linecap': 'round' });
+  // nose: a small rounded shape a shade darker than the skin; a dot on a small child
+  const ny0 = eyeY + (mouthY - eyeY) * 0.3, nt = eyeY + (mouthY - eyeY) * (f.child ? 0.62 : 0.72);
+  const nwid = { soft: 2.6, button: 2.2, straight: 2.4, hook: 2.6, broad: 3.6, long: 2.4 }[f.nose], ntip = f.nose === 'long' ? nt + 1.2 : nt;
+  if (f.nose === 'button') add('ellipse', { cx: hx, cy: n1(ntip), rx: nwid, ry: 1.7, fill: SHADE, 'fill-opacity': 0.2 });
+  else shadow(`M${n1(hx - 0.8)},${n1(ny0)} L${n1(hx - nwid)},${n1(ntip - 0.8)} Q${n1(hx - nwid)},${n1(ntip + 1.6)} ${hx},${n1(ntip + 1.6)} Q${n1(hx + nwid)},${n1(ntip + 1.6)} ${n1(hx + nwid)},${n1(ntip - 0.8)} ${f.nose === 'hook' ? `Q${n1(hx + 1.6)},${n1(ny0 + 2)} ${n1(hx + 0.8)},${n1(ny0)}` : `L${n1(hx + 0.8)},${n1(ny0)}`} Z`, 0.2);
 
-  // facial hair: only some men have it, kept on the jaw so it does not cover the nose
-  if (!fem && !f.child) {
-    const beard = ['none', 'none', 'stubble', 'moustache', 'beard'][Math.floor(rng((seed | 0) * 2654435761 + 131)() * 5)];
-    if (beard === 'stubble') add('path', { d: `M${X(32)},51 C${X(33)},64 ${X(41)},72 50,72 C${X(59)},72 ${X(67)},64 ${X(68)},51 C${X(64)},58 ${X(58)},61 50,61 C${X(42)},61 ${X(36)},58 ${X(32)},51 Z`, fill: hairCol, 'fill-opacity': .22 });
-    if (beard === 'moustache') add('path', { d: `M${X(44)},${mouthY - 3.4} Q50,${mouthY - 5.4} ${X(56)},${mouthY - 3.4} Q50,${mouthY - 2.3} ${X(44)},${mouthY - 3.4} Z`, fill: hairCol });
-    if (beard === 'beard') {
-      add('path', { d: `M${X(31)},50 C${X(32)},62 ${X(38)},70 44,72.5 Q55,80 56,72.5 C${X(62)},70 ${X(68)},62 ${X(69)},50 C${X(66)},55 ${X(60)},57.5 50,57.5 C${X(40)},57.5 ${X(34)},55 ${X(31)},50 Z`, fill: hairCol });
-      add('ellipse', { cx: 50, cy: mouthY - 1.2, rx: 8.5, ry: 4.4, fill: skin });
-    }
+  // facial hair, kept below the nose
+  const mw = f.mouthW;
+  if (f.beard === 'stubble' || f.beard === 'beard') {
+    const g = f.beard === 'beard' ? 1.6 : 0.4, ts = arc((t) => t, Math.PI / 2 + 0.15, Math.PI * 1.5 - 0.15, 32);
+    const top = (x) => { const k = Math.min(1, Math.abs(x - hx) / hw); return ntip + 2.5 + (eyeY + 6 - ntip - 2.5) * k ** 1.5; };
+    const out = ts.map((t) => H0(t, g)), inner = [];
+    for (let i = 0; i <= 16; i++) { const x = out[0][0] + ((out.at(-1)[0] - out[0][0]) * i) / 16; inner.push([x, top(x)]); }
+    add('path', { d: poly([...out, ...inner]), fill: hairCol, 'fill-opacity': f.beard === 'beard' ? 1 : 0.22 });
+    if (f.beard === 'beard') add('ellipse', { cx: hx, cy: n1(mouthY), rx: n1(mw + 2), ry: 2.6, fill: skin });
+  }
+  if (f.beard === 'moustache') add('path', { d: `M${n1(hx - mw - 0.5)},${n1(mouthY - 1.8)} Q${hx},${n1(mouthY - 5.6)} ${n1(hx + mw + 0.5)},${n1(mouthY - 1.8)} Q${hx},${n1(mouthY - 2.8)} ${n1(hx - mw - 0.5)},${n1(mouthY - 1.8)} Z`, fill: hairCol });
+
+  // mouth: an open smile (children most often), a closed smile, a flat line or a frown
+  const m = f.smile;
+  if (m > (f.child ? 0.45 : 0.82)) add('path', { d: `M${n1(hx - mw)},${n1(mouthY - 1)} Q${hx},${n1(mouthY + mw * 1.3)} ${n1(hx + mw)},${n1(mouthY - 1)} Z`, fill: '#5a1f33' });
+  else add('path', { d: m < 0.12 ? `M${n1(hx - mw)},${n1(mouthY + 0.8)} Q${hx},${n1(mouthY - 1.8)} ${n1(hx + mw)},${n1(mouthY + 0.8)}` : m > 0.3 ? `M${n1(hx - mw)},${n1(mouthY - 0.8)} Q${hx},${n1(mouthY + 2.2)} ${n1(hx + mw)},${n1(mouthY - 0.8)}` : `M${n1(hx - mw)},${n1(mouthY)} L${n1(hx + mw)},${n1(mouthY)}`, fill: 'none', stroke: MOUTH, 'stroke-width': 1.9, 'stroke-linecap': 'round' });
+
+  // glasses: round frames with a faint shine
+  if (f.glasses) {
+    const gr = ery + 2.6;
+    for (const ex of [eyeL, eyeR]) add('circle', { cx: n1(ex), cy: n1(eyeY), r: n1(gr), fill: '#ffffff', 'fill-opacity': 0.12 });
+    add('path', { d: `M${n1(eyeL - gr)},${n1(eyeY)} L${n1(hx - hw + 0.5)},${n1(eyeY - 1)} M${n1(eyeR + gr)},${n1(eyeY)} L${n1(hx + hw - 0.5)},${n1(eyeY - 1)} M${n1(eyeL + gr)},${n1(eyeY - 0.5)} Q${hx},${n1(eyeY - 2.5)} ${n1(eyeR - gr)},${n1(eyeY - 0.5)}`, fill: 'none', stroke: f.frames, 'stroke-width': 1.3 });
+    for (const ex of [eyeL, eyeR]) add('ellipse', { cx: n1(ex), cy: n1(eyeY), rx: n1(gr), ry: n1(gr), fill: 'none', stroke: f.frames, 'stroke-width': 1.4 });
   }
 
-  // mouth: a small smile, a flat line or a frown
-  const mw = f.mouthW, m = f.smile;
-  add('path', { d: m < 0.35 ? `M${50 - mw},${mouthY + 0.8} Q50,${mouthY - 1.8} ${50 + mw},${mouthY + 0.8}` : m > 0.68 ? `M${50 - mw},${mouthY - 0.8} Q50,${mouthY + 2.2} ${50 + mw},${mouthY - 0.8}` : `M${50 - mw},${mouthY} L${50 + mw},${mouthY}`, fill: 'none', stroke: MOUTH, 'stroke-width': 1.9, 'stroke-linecap': 'round' });
-
-  // hair on top of the head and any cap
-  const hairFront = () => {
-    const s = H.style, c = hairCol, cap = C.extra === 'cap';
-    if (cap) {
-      if (s !== 'bald') for (const ex of [X(30.5), X(69.5)]) add('path', { d: `M${ex - 2},42 Q${ex - 3},34 ${ex + 1},31 Q${ex + 3},35 ${ex + 2},42 Z`, fill: c });
-      const cc = C.tier === 0 ? '#ff5d73' : '#3fb6ff', cd = C.tier === 0 ? '#e14563' : '#2f9be0';
-      add('path', { d: `M${X(28)},34 C${X(28)},18 ${X(38)},9 50,9 C${X(62)},9 ${X(72)},18 ${X(72)},34 Z`, fill: cc });
-      add('circle', { cx: 50, cy: 9.6, r: 2.1, fill: cd });
-      add('path', { d: `M${X(26)},33.5 Q50,38 ${X(74)},33.5 Q${X(76)},34.5 ${X(74)},37 Q50,41.5 ${X(26)},37 Q${X(24)},34.5 ${X(26)},33.5 Z`, fill: cd });
-      return;
-    }
-    if (s === 'bald') return;
-    const hl = 27 + f.hairline * 5;
-    const base = `M${X(30)},42 C${X(27.5)},24 ${X(37)},13 50,13 C${X(63)},13 ${X(72.5)},24 ${X(70)},42 C${X(68)},33 ${X(61)},${hl} 50,${hl} C${X(39)},${hl} ${X(32)},33 ${X(30)},42 Z`;
-    if (s === 'curly') {
-      for (const [cx, cy, r] of [[32, 30, 7], [36, 21, 8], [44, 16, 8], [53, 14, 8], [61, 17, 7.5], [67, 24, 7.5], [70, 33, 6.5]]) add('circle', { cx: X(cx), cy, r, fill: c });
-    }
-    add('path', { d: base, fill: c });
-    if (s === 'long') {
-      add('path', { d: `M${X(31)},33 C${X(26)},47 ${X(27)},66 ${X(33)},80 Q${X(35)},66 ${X(35)},44 Z`, fill: c });
-      add('path', { d: `M${X(69)},33 C${X(74)},47 ${X(73)},66 ${X(67)},80 Q${X(65)},66 ${X(65)},44 Z`, fill: c });
-    }
-    if (f.sideburn && (s === 'short' || s === 'curly')) for (const ex of [X(31.5), X(68.5)]) add('path', { d: `M${ex - 1.2},44 L${ex + 1.2},44 L${ex + 0.7},56 L${ex - 1.4},54 Z`, fill: c });
+  // hair on top of the head: a cap of hair from temple to temple, its lower edge the hairline
+  const capHair = (grow, tEnd, hl, p = 2.2, tilt = 0, bump = null) => {
+    const out = arc((t) => H0(t, grow + (bump ? bump(t) : 0)), -tEnd, tEnd, 48), R = H0(tEnd), L = H0(-tEnd), inner = [];
+    for (let i = 0; i <= 24; i++) { const k = 1 - (2 * i) / 24, temple = k > 0 ? R : L; inner.push([hx + Math.abs(k) * (temple[0] - hx), hl + (temple[1] - hl) * Math.abs(k) ** p + tilt * k * (1 - Math.abs(k))]); }
+    add('path', { d: poly([...out, ...inner]), fill: hairCol });
+    add('path', { d: poly([...arc((t) => H0(t, grow - 0.4), -1.0, -0.25, 12), ...arc((t) => H0(t, grow - 2.6), -0.25, -1.0, 12)]), fill: '#ffffff', 'fill-opacity': 0.13 }); // shine
   };
-  hairFront();
-
+  const hl = hy - hh * (0.56 + f.hairline * 0.08);
+  if (cap) {
+    if (s !== 'bald' && s !== 'horseshoe') for (const sd of [-1, 1]) { const [tx, ty] = H0(sd * 1.6, 0.6); add('path', { d: `M${n1(tx - sd * 1)},${n1(ty)} L${n1(tx + sd * 1)},${n1(ty)} L${n1(tx + sd * 1)},${n1(hy - hh * 0.4)} L${n1(tx - sd * 3)},${n1(hy - hh * 0.4)} Z`, fill: hairCol }); }
+    const cc = C.tier === 0 ? '#ff5d73' : '#3fb6ff', cd = C.tier === 0 ? '#e14563' : '#2f9be0', by = hy - hh * 0.4;
+    add('path', { d: poly([...arc((t) => H0(t, 2.2), -1.45, 1.45, 36)].map(([x, y]) => [x, Math.min(y, by)])), fill: cc });
+    add('circle', { cx: hx, cy: n1(hy - hh - 1.6), r: 2.1, fill: cd });
+    add('path', { d: `M${n1(hx - hw - 3)},${n1(by - 1)} Q${hx},${n1(by + 4)} ${n1(hx + hw + 3)},${n1(by - 1)} Q${n1(hx + hw + 5)},${n1(by)} ${n1(hx + hw + 3)},${n1(by + 2.5)} Q${hx},${n1(by + 7.5)} ${n1(hx - hw - 3)},${n1(by + 2.5)} Q${n1(hx - hw - 5)},${n1(by)} ${n1(hx - hw - 3)},${n1(by - 1)} Z`, fill: cd });
+  } else if (s === 'short') {
+    capHair(1.8, 1.72, hl, 2.2, f.hairline < 0.5 ? 3 : -3);
+    if (f.sideburn) for (const sd of [-1, 1]) { const [tx, ty] = H0(sd * 1.72); add('path', { d: `M${n1(tx)},${n1(ty - 1)} L${n1(tx - sd * 2.4)},${n1(ty - 1)} L${n1(tx - sd * 2)},${n1(ty + 7)} L${n1(tx - sd * 0.4)},${n1(ty + 6)} Z`, fill: hairCol }); }
+  } else if (s === 'receding') capHair(1.3, 1.7, hy - hh * 0.8, 1.6);
+  else if (s === 'horseshoe') {
+    for (const sd of [-1, 1]) add('path', { d: poly([...arc((t) => H0(sd * t, 1.6), 0.95, 1.8, 12), ...arc((t) => H0(sd * t, -0.2), 1.8, 0.95, 12)]), fill: hairCol });
+    add('ellipse', { cx: n1(hx - hw * 0.35), cy: n1(hy - hh * 0.72), rx: 5, ry: 2.2, fill: '#ffffff', 'fill-opacity': 0.18 }); // a shine on the scalp
+  } else if (s === 'bald') add('ellipse', { cx: n1(hx - hw * 0.35), cy: n1(hy - hh * 0.72), rx: 5, ry: 2.2, fill: '#ffffff', 'fill-opacity': 0.16 });
+  else if (s === 'curly') capHair(2.4, 1.8, hl, 2, 0, (t) => 2.6 * Math.abs(Math.sin(t * 7)));
+  else if (s === 'long') {
+    capHair(2.2, 1.95, hl, 2.4, 0);
+    for (const sd of [-1, 1]) add('path', { d: poly([...arc((t) => H0(sd * t, 3.5), 1.4, 2.35, 12), ...arc((t) => H0(sd * t, -2.2), 2.35, 1.4, 12)]), fill: hairCol });
+  } else if (s === 'bob') {
+    capHair(2.4, 1.95, hy - hh * 0.32, 5, 0);
+    for (const sd of [-1, 1]) add('path', { d: poly([...arc((t) => H0(sd * t, 3.5), 1.45, 2.25, 10), ...arc((t) => H0(sd * t, -1.6), 2.25, 1.45, 10)]), fill: hairCol });
+  } else if (s === 'bun' || s === 'pony') capHair(1.4, 1.8, hl, 2.4, 0);
+  else if (s === 'pigtails') capHair(1.6, 1.75, hy - hh * 0.5, 2.6, 3);
+  else if (s === 'tuft') {
+    capHair(0.8, 1.45, hy - hh * 0.72, 1.8, 0);
+    add('path', { d: `M${hx - 1},${n1(hy - hh - 0.2)} Q${hx + 1},${n1(hy - hh - 6.5)} ${hx + 5},${n1(hy - hh - 4.5)} Q${hx + 1.5},${n1(hy - hh - 3.2)} ${hx + 1.8},${n1(hy - hh + 0.5)} Z`, fill: hairCol });
+  }
   return parts;
 }
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const attr = (a) => Object.entries(a).map(([k, v]) => ` ${k}="${esc(v)}"`).join('');
-// One 100 x 100 SVG of the face, with no scripts or event handlers.
+// One 100 x 100 SVG of the face in its round frame (a gold ring centred on the view box, everything clipped inside
+// it), with no scripts or event handlers.
 export function faceSvg(look, seed = 0, age = null) {
   const body = faceParts(look, seed, age).map((p) => `<${p.tag}${attr(p.attrs)}/>`).join('');
-  return `<svg class="face" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" role="img" aria-label="Portrait">${body}</svg>`;
+  let h = 0; for (let i = 0; i < body.length; i++) h = (h * 31 + body.charCodeAt(i)) >>> 0;
+  const id = `fc${h.toString(36)}`;
+  return `<svg class="face" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" role="img" aria-label="Portrait"><clipPath id="${id}"><circle cx="50" cy="50" r="48"/></clipPath><g clip-path="url(#${id})"><rect width="100" height="100" fill="${BG}"/>${body}</g><circle cx="50" cy="50" r="48.5" fill="none" stroke="${RING}" stroke-width="3"/></svg>`;
 }
 
 // The cache key for a person's map badge: the town, person, sex, age and look, so a face can never belong to someone else.
@@ -2528,15 +2729,20 @@ export function paintFace(x, look, seed = 0, age = null) {
   }
 }
 
-// A person's face drawn into a round badge on a canvas texture, for the map. Same face as faceSvg, at 72 x 86.
+// The face in its round frame on a canvas, the ring of radius R centred on (cx, cy); zoom > 1 crops in on the head.
+// The face's point (50, 48) lands on the centre, so the face sits in the middle of the ring.
+export function paintPortrait(x, look, seed, age, cx, cy, R, zoom = 1) {
+  const k = ((R - 1.5) / 48) * zoom;
+  x.save(); x.beginPath(); x.arc(cx, cy, R - 1.5, 0, 7); x.clip(); x.fillStyle = BG; x.fillRect(cx - R, cy - R, 2 * R, 2 * R);
+  x.translate(cx - 50 * k, cy - 48 * k); x.scale(k, k); paintFace(x, look, seed, age); x.restore();
+  x.strokeStyle = RING; x.lineWidth = Math.max(2, R / 16); x.beginPath(); x.arc(cx, cy, R - x.lineWidth / 2, 0, 7); x.stroke();
+}
+
+// A person's face drawn into a round badge on a canvas texture, for the map, at 72 x 86: a dark rim and a point below.
 export function drawFace(scene, key, look, seed = 0, age = null) {
   const c = document.createElement('canvas'); c.width = 72; c.height = 86; const x = c.getContext('2d'), R = 32;
-  x.fillStyle = '#151837'; x.beginPath(); x.arc(36, 36, R, 0, 7); x.moveTo(26, 64); x.lineTo(36, 84); x.lineTo(46, 64); x.fill();
-  x.save(); x.beginPath(); x.arc(36, 36, R - 4, 0, 7); x.clip(); x.fillStyle = '#2b3170'; x.fillRect(0, 0, 72, 72);
-  x.translate(-4.5, -3); x.scale(0.86, 0.86);
-  paintFace(x, look, seed, age);
-  x.restore();
-  x.strokeStyle = '#ffcf5a'; x.lineWidth = 4; x.beginPath(); x.arc(36, 36, R - 2, 0, 7); x.stroke();
+  x.fillStyle = '#151837'; x.beginPath(); x.arc(36, 36, R + 2, 0, 7); x.moveTo(26, 64); x.lineTo(36, 84); x.lineTo(46, 64); x.fill();
+  paintPortrait(x, look, seed, age, 36, 36, R, 1.25);
   scene.textures.addCanvas(key, c); return key;
 }
 //# sourceURL=slop-town/src/face.js
@@ -2549,6 +2755,7 @@ import Phaser from 'phaser';
 import { toScreen, lift } from 'slop/iso.js';
 import { LH } from 'slop/config.js';
 import { ENGINE, ensureCar, folkFeet, CAR_ANIMS, CAR_FPS } from 'slop/folk.js';
+import { wayThrough, way, along, headingOf } from 'slop/ways.js';
 
 const K = (x, y) => `${x},${y}`, D4 = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const SPEED = 2.7, SIDE = 0.11, SCALE = 0.3;       // an engine: tiles a second, how far right of the middle of the road it keeps, its size
@@ -2637,7 +2844,7 @@ export class Fires {
   send(L, f) {
     const sc = this.sc, st = this.city.civics.get(L.fire.by), from = st && this.roadBy(st), to = from && this.roadBy(L); if (!to) return;
     const glow = (tex, tint, depth) => { const g = sc.add.image(0, 0, tex).setTint(tint).setBlendMode(Phaser.BlendModes.ADD).setDepth(depth).setAlpha(0).setVisible(false); g.setLighting?.(false); return g; };
-    const m = { path: this.route(from, to), i: 0, t: 0, sp: 0, state: 'out', f, kk: null, kt: 0, o: null, a: 0, hold: 0, keys: {}, u: 0, w: 0 };
+    const m = { path: this.route(from, to), i: 0, t: 0, sp: 0, state: 'out', f, kk: null, kt: 0, a: 0, hold: 0, keys: {}, u: 0, w: 0 };
     m.s = sc.add.image(0, 0, 'glow').setScale(SCALE).setVisible(false);
     m.bar = [glow('glow', RED, 3.7), glow('glow', BLUE, 3.7)]; m.beam = glow('beam', 0xfff1cf, 3.2).setOrigin(0, 0.5);
     m.src = sc.night.add({ x: 0, y: 0, r: 170, color: RED, i: 0, z: 34, on: 1, night: false }); // the flashing bar, on the street and the walls
@@ -2655,10 +2862,14 @@ export class Fires {
       m.t += m.sp * dt; while (m.t >= 1 && m.i < last) { m.i++; m.t -= 1; } if (m.i >= last) m.t = 0;
     }
     if (m.state !== 'back' || m.i < last) m.a = Math.min(1, m.a + dt * 3);
-    const a = path[m.i], b = path[Math.min(last, m.i + 1)], d = m.i < last ? [b[0] - a[0], b[1] - a[1]] : m.d || [1, 0]; m.d = d;
-    const goal = [-d[1] * SIDE, d[0] * SIDE]; m.o ||= goal.slice(); m.o[0] += (goal[0] - m.o[0]) * Math.min(1, dt * 6); m.o[1] += (goal[1] - m.o[1]) * Math.min(1, dt * 6);
-    m.u = a[0] + 0.5 + d[0] * m.t + m.o[0]; m.w = a[1] + 0.5 + d[1] * m.t + m.o[1];
-    const want = d[0] === 1 ? 0 : d[1] === 1 ? 2 : d[0] === -1 ? 4 : 6; m.kk ??= want; m.kt -= dt;
+    // m.t runs from the middle of tile m.i to the middle of the next: past half way it is on the next tile, on the
+    // way through it (ways.js), so it keeps to its lane and follows the curve of a bend
+    const k = m.t >= 0.5 && m.i < last ? m.i + 1 : m.i, tt = k > m.i ? m.t - 1 : m.t, dir = (j) => [path[j + 1][0] - path[j][0], path[j + 1][1] - path[j][1]];
+    if (m.wc?.path !== path) m.wc = { path, ways: new Map() };
+    const din = k > 0 ? dir(k - 1) : null, w = m.wc.ways.get(k) ?? m.wc.ways.set(k, way(wayThrough(din, k < last ? dir(k) : din ?? [1, 0], SIDE))).get(k);
+    const at = along(w, Math.max(0, Math.min(1, din ? tt + 0.5 : tt * 2)) * w.len), d = at.d; m.d = d;
+    m.u = path[k][0] + 0.5 + at.p[0]; m.w = path[k][1] + 0.5 + at.p[1];
+    const want = headingOf(d); m.kk ??= want; m.kt -= dt;
     if (m.kk !== want && m.kt <= 0) { const turn = ((want - m.kk + 12) % 8) - 4; m.kk = (m.kk + (turn < 0 ? 7 : 1)) % 8; m.kt = 0.06; }
     const p = toScreen(m.u, m.w); p.y -= lift(sc.terrain, m.u, m.w); m.x = p.x; m.y = p.y;
     const anim = m.sp > 0.05 ? 'drive' : 'idle', list = (m.keys[anim + m.kk] ||= ensureCar(sc, 'fire-engine', ENGINE, anim, m.kk)), key = list[Math.floor(t * CAR_FPS[anim]) % CAR_ANIMS[anim]];
@@ -3194,6 +3405,7 @@ export const UNFULL_ICON = fill('M7.8 4H10v6H4V7.8h3.8V4ZM14 4h2.2v3.8H20V10h-6V
 import { kit, C, tone } from 'slop/kit.js';
 import { facet } from 'slop/art.js';
 import { LH } from 'slop/config.js';
+import { QS } from 'slop/ways.js';
 
 // Corner levels [top, right, bottom, left] above the tile's lowest corner: 0 or 1, never all four raised. Flat first.
 export const SLOPES = Array.from({ length: 15 }, (_, i) => [i & 1, (i >> 1) & 1, (i >> 2) & 1, (i >> 3) & 1]);
@@ -3271,10 +3483,11 @@ const GRASS = '#6ac469', EARTH = '#a8744a';
 const lawn = (K, G) => block(K, G, GRASS, 4, EARTH);
 
 // --- roads ---------------------------------------------------------------------------------------------------------
-// Two tiers. low: a two-way street, a dashed yellow centre line, stop lines and stop signs where three or four
-// meet. medium: a one-way street, white lane dashes and arrows the way it flows (flow: the arm it leaves by), and
+// Two tiers. low: a two-way street, a dashed yellow centre line, zebra crossings, stop lines and stop signs where
+// three or four meet. medium: a one-way street, white lane dashes and arrows the way it flows (flow: the arm it leaves by), and
 // crossings with zebra stripes, stop lines and traffic lights. Pavements either side; the rest of the tile is clear.
 const RW = 0.25, PW = 0.35; // half widths: carriageway, with its pavement
+export const ZEBRA = QS; // how far out from a junction's middle its zebra crossings run: where walkers cross
 function roadPath(x, arms, w) {
   x.beginPath();
   if (!arms.length) { x.arc(0, 0, w + 0.04, 0, Math.PI * 2); return; }
@@ -3323,7 +3536,7 @@ function roadTexture(arms, tier, flow, deck = false) {
     }
     const stop = junction ? RW + 0.02 : n === 1 ? RW : 0;
     for (const k of arms) {
-      if (tier === 'low') armDashes(x, k, stop, 0.028, yellow);
+      if (tier === 'low') armDashes(x, k, junction ? RW + 0.14 : stop, 0.028, yellow); // (clear of the zebra)
       else armDashes(x, k, junction ? RW + 0.14 : stop, 0.022, white);
     }
     if (tier === 'medium' && n === 2 && flow) { // arrows down both lanes, the way the street runs
@@ -3336,8 +3549,8 @@ function roadTexture(arms, tier, flow, deck = false) {
       const [du, dv] = DIR[k], r = [dv, -du]; // r: the right-hand side of traffic coming in along this arm
       const at = (s, o) => [du * s + r[0] * o, dv * s + r[1] * o];
       const quad = (s0, s1, o0, o1) => { const P = [at(s0, o0), at(s1, o0), at(s1, o1), at(s0, o1)]; x.beginPath(); P.forEach((p, i) => x[i ? 'lineTo' : 'moveTo'](...p)); x.closePath(); x.fill(); };
-      quad(RW + 0.02, RW + 0.05, 0, RW - 0.02); // the stop line, across the lane coming in
-      if (tier === 'medium') for (let i = 0; i < 6; i++) { const o = -RW + 0.04 + i * ((2 * RW - 0.08) / 5); quad(RW + 0.08, RW + 0.17, o - 0.025, o + 0.025); } // zebra
+      for (let i = 0; i < 6; i++) { const o = -RW + 0.04 + i * ((2 * RW - 0.08) / 5); quad(ZEBRA - 0.045, ZEBRA + 0.045, o - 0.025, o + 0.025); } // a zebra crossing, where walkers cross (see ways.js)
+      quad(ZEBRA + 0.07, ZEBRA + 0.1, 0, RW - 0.02); // the stop line, across the lane coming in, behind the zebra
     }
   });
 }
@@ -3395,7 +3608,7 @@ export function drawRoad({ arms, tier = 'low', flow, h = SLOPES[0], ground: with
     }
   }
   const what = tier === 'low' ? 'two-way street' : 'one-way street';
-  const extra = n >= 3 ? (tier === 'low' ? ' · stop lines and a stop sign on every arm' : ' · zebra crossings, stop lines and traffic lights') : tier === 'medium' && n === 2 ? ` · flows out ${flow}` : n === 1 ? ' · turning circle' : '';
+  const extra = n >= 3 ? (tier === 'low' ? ' · zebra crossings, stop lines and a stop sign on every arm' : ' · zebra crossings, stop lines and traffic lights') : tier === 'medium' && n === 2 ? ` · flows out ${flow}` : n === 1 ? ' · turning circle' : '';
   return { ...K.done(), desc: bridge ? `bridge · ${shape(arms)} · a concrete deck over the water with rails, piers and a shadow` : `${what} · ${shape(arms)}${extra} · ${slopeName(h)}` };
 }
 
@@ -3618,6 +3831,8 @@ export const parseSeed = (v) => { // a number, or any text hashed to one
 // ground. Everything is drawn at 2x (shown at half size in game). A turned lot is mirrored across the tile diagonal,
 // so u runs along the map's y axis instead of x: a 2x1 lot drawn turned fills a 1x2 lot.
 // The two walls facing the viewer are always +u (right, darker) and +v (left, lighter). Draw back to front.
+import { blank } from 'slop/canvas.js';
+
 const S = 2, ZW = 26; // ZW: pixels of height per tile width, for the lighting
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -3638,12 +3853,12 @@ export const LEAVES = ['#3fb86a', '#2fa39b', '#6cc04a'];
 export function kit(fu, fv, turn = false, zMax = 80, zMin = 0) { // zMax / zMin: room above and below the ground, in px
   const half = (fu + fv) / 2, M = 12, W = Math.ceil(half * 64 * S + M * 2), OX = W / 2;
   const OY = Math.ceil(M + zMax * S + half * 16 * S), H = Math.ceil(OY + half * 16 * S + M + zMin * S);
-  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const c = blank(W, H);
   const ctx = c.getContext('2d');
   const T = (p) => (turn ? [p[1], p[0], p[2]] : p);
   // A matching normal map, so lamps can light the walls that face them: every face paints which way it points, in
   // screen terms (x right, y up, z toward the viewer). What no face paints is ground, which faces up.
-  const nc = document.createElement('canvas'); nc.width = W; nc.height = H; const nctx = nc.getContext('2d');
+  const nc = blank(W, H); const nctx = nc.getContext('2d');
   const enc = (v) => Math.round((v * 0.5 + 0.5) * 255);
   const norm = (nu, nv, nz) => { const sx = (nu - nv) * 0.707, sy = nz * 0.6 - (nu + nv) * 0.32, sz = (nu + nv) * 0.64 + nz * 0.8, m = Math.hypot(sx, sy, sz) || 1; return `rgb(${enc(sx / m)},${enc(sy / m)},${enc(sz / m)})`; };
   nctx.fillStyle = norm(0, 0, 1); nctx.fillRect(0, 0, W, H);
@@ -3813,8 +4028,8 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 0) { // zMax / zMin:
     const d = ctx.getImageData(0, 0, W, H).data; let top = 0;
     scan: for (; top < H; top++) for (let x = 0; x < W; x++) if (d[(top * W + x) * 4 + 3]) break scan;
     top = Math.max(0, top - 2);
-    const o = document.createElement('canvas'); o.width = W; o.height = H - top; o.getContext('2d').drawImage(c, 0, -top);
-    const on = document.createElement('canvas'); on.width = W; on.height = H - top; on.getContext('2d').drawImage(nc, 0, -top);
+    const o = blank(W, H - top); o.getContext('2d').drawImage(c, 0, -top);
+    const on = blank(W, H - top); on.getContext('2d').drawImage(nc, 0, -top);
     return { canvas: o, normal: on, foot: [OX / W, (OY - top) / (H - top)], glow: glow.map((q) => q.map(([x, y]) => [x, y - top])) };
   };
   return { ctx, fu, fv, hu: fu / 2, hv: fv / 2, xy: (p) => xy(T(p)), poly, face, box, panel, win, wins, ribbon, awning, roof, flatRoof, cyl, pile, rect, park, pad, tree, cypress, car, smoke, turbine, done };
@@ -3824,7 +4039,8 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 0) { // zMax / zMin:
 // All art is drawn on canvases at startup. Decor is placed from the seed; everything is culled to the camera.
 import { TW, TH, MAP } from 'slop/config.js';
 import { rng, toScreen, noise, lift, edge } from 'slop/iso.js';
-import { bakeLap } from 'slop/art.js';
+import { bakeLapSteps } from 'slop/art.js';
+import { drain } from 'slop/pace.js';
 import { loft, plate, mirror, shift, part, drawModel } from 'slop/air.js';
 
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -3915,8 +4131,10 @@ export class Life {
     this.items = []; this.waves = []; this.birds = []; this.laps = []; this.lapKeys = []; this.tiles.clear();
   }
 
-  build(terrain, seed) {
-    this.clear();
+  // laps: the surf, drawn ahead (bakeLapSteps) under keys of its own; without them it is drawn now, once the old surf is
+  // gone. [] for none yet: the trees and birds go up now, and the surf when it is made (see surf)
+  build(terrain, seed, laps) {
+    this.clear(); laps ??= drain(bakeLapSteps(this.scene, terrain));
     const sc = this.scene, n = terrain.length, r = rng(seed + 4242), at = (x, y) => terrain[Math.max(0, Math.min(n - 1, y))][Math.max(0, Math.min(n - 1, x))]; // past the edge: the nearest tile
     const grass = (x, y) => at(x, y)[0] === 'g', allLand = (x, y) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]].every(([a, b]) => at(x + a, y + b) !== 'w');
     const allWater = (x, y) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]].every(([a, b]) => at(x + a, y + b) === 'w');
@@ -3945,9 +4163,13 @@ export class Life {
       else if (r() < 0.12) put('tuft', x, y, spot(), spot(), 2.6, 6, 1.6);
       else if (r() < 0.045) put('flower' + Math.floor(r() * 3), x, y, spot(), spot(), 2.6, 3, 1.3);
     }
-    // surf
-    for (const l of bakeLap(sc, terrain)) { this.lapKeys.push(l.key); this.laps.push(Object.assign(sc.add.image(l.x, l.y, l.key).setOrigin(0).setScale(2).setDepth(1).setAlpha(0), { f: l.f, c: l.c })); }
+    this.surf(laps);
     this.birds = []; this.addBirds(terrain, r);
+  }
+  // the surf's frames (see bakeLapSteps), put along the coast
+  surf(laps) {
+    const sc = this.scene;
+    for (const l of laps) { this.lapKeys.push(l.key); this.laps.push(Object.assign(sc.add.image(l.x, l.y, l.key).setOrigin(0).setScale(2).setDepth(1).setAlpha(0), { f: l.f, c: l.c })); }
   }
 
   // A handful of birds, high up, each kind where it belongs: swifts or crows loop the island's edge, a hawk soars over
@@ -4098,12 +4320,15 @@ export function packLots(zones, terrain, seed, { keep = [], cap, front } = {}) {
 import Phaser from 'phaser';
 import { COLORS, ZONES, MAP, TW, TH, LH, MAXL } from 'slop/config.js';
 import { toScreen, toTile, inBounds, makeTerrain, parseSeed, rng, corner, quad, lift, level, edge } from 'slop/iso.js';
-import { lotSpec, buildingTexture, ruinTexture, rubbleTexture } from 'slop/buildings.js';
+import { lotSpec, buildingTexture, ruinTexture, rubbleTexture, buildingKey, ruinKey, rubbleKey } from 'slop/buildings.js';
 import { span } from 'slop/lots.js';
 import { City } from 'slop/sim.js';
 import { loadJSON } from 'slop/data.js';
 import { civicSpec, drawCivic } from 'slop/civic.js';
-import { bakeTerrain, makeClouds } from 'slop/art.js';
+import { bakeTerrainSteps, bakeLapSteps, makeClouds, inTurn } from 'slop/art.js';
+import { painters } from 'slop/painters.js';
+import { paintHere } from 'slop/paint.js';
+import { pace, drain, part } from 'slop/pace.js';
 import { Life, makeLifeArt } from 'slop/life.js';
 import { Air, makeAirArt } from 'slop/air.js';
 import { Sea, makeSeaArt } from 'slop/sea.js';
@@ -4123,12 +4348,21 @@ import { Fires, makeFireArt } from 'slop/fire.js';
 import { GROUPS, toolIcon, toolName, isCivic } from 'slop/tools.js';
 import { createDebug } from 'slop/debug.js';
 
+// The music is made here, not fetched, so it can start the moment the game's code is in: before anything is drawn.
+// Most browsers hold sound back until the page is first clicked or a key is pressed; the first one wakes it.
+const music = createMusic(); music.start();
+const WAKES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
+const wake = () => { music.start(); if (music.playing) for (const e of WAKES) removeEventListener(e, wake, true); }; // until one lets it out
+for (const e of WAKES) addEventListener(e, wake, true);
+
 const E = await loadJSON('economy.json'); // every price and rule of the town (see sim.js)
 const PICKS = ZONES; // 1 to 3; keys 4 to 9 are the GROUPS; 0 is demolish
 const NET_COLOR = 0xffd84a, NETS = ['road', 'power', 'pipe'], SAVE = 'slop-town:town';
 const $ = (id) => document.getElementById(id);
 const Q = new URLSearchParams(location.search), TEST = Q.has('test');
-const music = createMusic();
+// the painters (workers that paint the slow pictures beside the page: see painters.js) start now, so they are ready
+// by the time there is something to paint
+const paint = painters(Q.has('painters') ? Number(Q.get('painters')) || 0 : 6);
 const bus = new EventTarget(); // the settings panel tells the scene about new seeds
 const randomSeed = () => String(Math.floor(Math.random() * 1e6));
 const startSeed = Q.get('seed') || randomSeed();
@@ -4159,29 +4393,51 @@ function mipTextures(textures) {
   // where two terrain pieces meet), so they are all set to clamp
   const CLAMP = 0x812f, make = textures.createCanvas.bind(textures);
   textures.createCanvas = (...a) => { const tex = make(...a); if (tex) { const re = tex.refresh.bind(tex); tex.refresh = () => { re(); tex.setWrap(CLAMP); return tex; }; tex.setWrap(CLAMP); } return tex; };
+  // a picture from a painter (an ImageBitmap: see painters.js) is copied to a canvas, which Phaser needs, and let go
+  const copy = (c, W, H) => { const o = pad(c, W, H); c.close?.(); return o; };
+  const own = (c) => (typeof HTMLCanvasElement === 'undefined' || c instanceof HTMLCanvasElement ? c : copy(c, c.width, c.height));
   textures.addCanvas = (key, c, skip) => {
-    const w = c.width, h = c.height, W = pot(w), H = pot(h);
-    if (W === w && H === h) { const tex = add(key, c, skip); tex?.setWrap(CLAMP); return tex; }
-    const tex = add(key, pad(c, W, H), skip); if (!tex) return tex;
-    tex.setWrap(CLAMP); tex.get().setSize(w, h, 0, 0);
-    const data = tex.setDataSource.bind(tex); tex.setDataSource = (d) => { data(pad(d, W, H)); tex.setWrap(CLAMP); }; // the normal map must match
+    const w = c.width, h = c.height, W = pot(w), H = pot(h), fits = W === w && H === h, fit = (d) => (fits ? own(d) : copy(d, W, H));
+    const tex = add(key, fit(c), skip); if (!tex) return tex;
+    if (!fits) tex.get().setSize(w, h, 0, 0);
+    tex.setWrap(CLAMP);
+    const data = tex.setDataSource.bind(tex); tex.setDataSource = (d) => { data(fit(d)); tex.setWrap(CLAMP); }; // the normal map must match
     return tex;
   };
 }
 
-// A person's portrait for picking them out on the map: their generated face (see face.js), in a round frame with a
-// point at the bottom. Made once per person in a town, keyed so an old face is never reused for someone else.
 function badgeOf(scene, pid, entry, age) {
   const key = badgeKey(scene.seedText, pid, entry, age); if (scene.textures.exists(key)) return key;
   return drawFace(scene, key, entry.look, pid, age);
 }
-// A civic building's texture, made once per look. Returns { key, foot }.
+// A civic building's texture, made once per look (from art, its pictures, if a painter has made them). Returns { key, foot }.
 const civicFeet = new Map();
-function civicTexture(scene, spec) {
+function civicTexture(scene, spec, art) {
   const key = 'civ:' + JSON.stringify(spec);
-  if (!scene.textures.exists(key) || !civicFeet.has(key)) { const b = drawCivic(spec); if (scene.textures.exists(key)) scene.textures.remove(key); scene.textures.addCanvas(key, b.canvas)?.setDataSource(b.normal); civicFeet.set(key, b.foot); }
+  if (!scene.textures.exists(key) || !civicFeet.has(key)) { const b = art ?? drawCivic(spec); if (scene.textures.exists(key)) scene.textures.remove(key); scene.textures.addCanvas(key, b.canvas)?.setDataSource(b.normal); civicFeet.set(key, b.foot); }
   return { key, foot: civicFeet.get(key) };
 }
+// A lot's texture as it stands (a site and a building look the same; abandoned and fallen ones have their own). { key, foot, lights }
+function lotTexture(scene, L) { return lotLook(L).make(scene); }
+// What a lot's or a civic building's texture is made from: { key, job, make(scene, art) }. job is what to ask a
+// painter for (see paint.js); make(scene, art) turns what it painted into the texture, or paints it here without art.
+function lotLook(L) {
+  if (L.state === 'rubble') return { key: rubbleKey(L.a, L.b, L.seed), job: ['rubble', L.a, L.b, L.seed], make: (s, art) => rubbleTexture(s, L.a, L.b, L.seed, art) };
+  const spec = lotSpec({ ...L, theme: 'mixed' });
+  return L.state === 'abandoned' ? { key: ruinKey(spec), job: ['ruin', spec], make: (s, art) => ruinTexture(s, spec, art) }
+    : { key: buildingKey(spec), job: ['building', spec], make: (s, art) => buildingTexture(s, spec, art) };
+}
+const civicLookJob = (spec) => ({ key: 'civ:' + JSON.stringify(spec), job: ['civic', spec], make: (s, art) => civicTexture(s, spec, art) });
+// Paints the looks a list of them needs that the texture cache has not got, each once (all at once, by painters),
+// and turns each into its texture; use(i) is told of each in order once its texture is there, and its answer yielded.
+function* lookUp(scene, looks, paint, use) {
+  const asked = new Set(), jobs = looks.map((k) => { if (scene.textures.exists(k.key) || asked.has(k.key)) return null; asked.add(k.key); return k.job; });
+  yield* inTurn(paint, jobs, (art, i) => { if (art) looks[i].make(scene, art); return use(i); });
+}
+// what a lot's building looks like and what the streets are: when it changes, it is drawn again
+const lotSig = (L) => `${L.state}|${L.kind}|${L.value}`, netSig = (c) => `${[...c.roads].join(';')}|${[...c.lines].join(';')}`;
+// a civic building's look where it stands: turned, and dropped to the lowest corner of its ground
+const civicLook = (terrain, c) => { const [lo, hi] = span(terrain, c.x, c.y, c.a, c.b); return { spec: civicSpec(c.kind, c.seed, { turn: c.a !== c.b ? c.turn : undefined, drop: (hi - lo) * LH }), hi }; };
 // The little signs that float over a building going without something: a bolt (power), a drop (water), a road.
 function makeMarks(scene) {
   const draw = { power: (x) => { x.fillStyle = '#ffd84a'; x.beginPath(); x.moveTo(26, 8); x.lineTo(14, 26); x.lineTo(22, 26); x.lineTo(18, 40); x.lineTo(34, 20); x.lineTo(25, 20); x.closePath(); x.fill(); },
@@ -4196,26 +4452,22 @@ function makeMarks(scene) {
 
 class Boot extends Phaser.Scene {
   constructor() { super('boot'); }
-  preload() {
-    this.load.on('progress', (p) => { $('load').firstElementChild.style.width = `${Math.round(90 + p * 10)}%`; }); // the first 90% was the game itself arriving
-    this.load.svg('logo', 'assets/logo.svg', { width: 176, height: 176 });
-  }
+  preload() { this.load.svg('logo', 'assets/logo.svg', { width: 176, height: 176 }); }
   create() {
     mipTextures(this.textures);
-    makeClouds(this); makeLifeArt(this); makeAirArt(this); makeSeaArt(this); makeGlowArt(this); makeMarks(this); makeSiteArt(this); makeFireArt(this);
-    $('load').classList.add('done');
-    const play = $('play');
-    play.disabled = false; play.textContent = 'Play';
-    play.addEventListener('click', () => { music.start(); start(this.game); }, { once: true }); // audio needs this click
-    play.focus();
-    this.scene.start('town');
+    load(this).catch((err) => { console.error(err); ready(this.game); }); // whatever went wrong, the game can still be played
+  }
+  // the sprites every map shares, one kind at a time
+  *art() {
+    const all = [makeClouds, makeLifeArt, makeAirArt, makeSeaArt, makeGlowArt, makeMarks, makeSiteArt, makeFireArt];
+    for (const [i, make] of all.entries()) { make(this); yield (i + 1) / all.length; }
   }
 }
 
 class Town extends Phaser.Scene {
   constructor() { super('town'); }
   create() {
-    this.builds = new Map(); this.civs = new Map(); this.marks = new Map(); this.wins = new Set(); this.tool = null; this.drag = null; this.pan = null; this.turn = false; this.view = 'town'; this.hintT = 0; this.chunks = []; this.saveT = 0; this.cars = 0;
+    this.builds = new Map(); this.civs = new Map(); this.marks = new Map(); this.wins = new Set(); this.tool = null; this.drag = null; this.pan = null; this.turn = false; this.view = 'town'; this.hintT = 0; this.chunks = []; this.w = null; this.turns = 0; this.bare = true; this.held = false; this.saveT = 0; this.cars = 0;
     const cam = this.cameras.main;
     cam.setBackgroundColor(COLORS.bg);
     this.night = new Night(this); this.dim = [];
@@ -4235,7 +4487,7 @@ class Town extends Phaser.Scene {
     this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT', false); // false: don't swallow keys from the seed box
 
     this.nav = new NavLights(this); this.net = new Net(this); this.demo = !Q.has('nodemo') && !TEST; if (!this.demo) $('gobo').classList.add('off');
-    this.demoT = 0; if (this.demo) this.newWorld(islandSeed(), false); else this.begin(); this.fit(); this.scale.on('resize', () => this.fit());
+    this.demoT = 0; this.fit(); this.scale.on('resize', () => this.fit()); // the maps are made by load(), a slice at a time
     bus.addEventListener('seed', (e) => { store.clear(); this.newWorld(e.detail); });
     bus.addEventListener('again', () => { store.clear(); this.newWorld(this.seedText); });
     bus.addEventListener('view', (e) => this.setView(e.detail));
@@ -4303,72 +4555,132 @@ class Town extends Phaser.Scene {
     });
     $('opt-grid').addEventListener('change', (e) => this.gridGfx.setVisible(e.target.checked && this.view === 'town'));
     addEventListener('pagehide', () => this.save());
-    this.game.events.once(Phaser.Core.Events.POST_RENDER, () => requestAnimationFrame(reveal)); // the first picture of the town
     if (TEST) window.__slop = { E, scene: this, hud, ui, get city() { return this.scene.city; }, selfTest: () => selfTest(this) };
+    townMade(this);
   }
 
-  // Play: the town kept from last time, if it is of this map; else a new one
-  begin() { const s = store.get(), keep = s && (!Q.get('seed') || Q.get('seed') === s.seed); this.newWorld(keep ? s.seed : startSeed, true, keep ? s.city : null); }
+  // Play: the town kept from last time, if it is of this map; else a new one. [seed, saved town or null]
+  // the player's map: [seed, saved town or null]
+  firstMap() { const s = store.get(), keep = s && (!Q.get('seed') || Q.get('seed') === s.seed); return keep ? [s.seed, s.city] : [startSeed, null]; }
+  begin() { this.newWorld(...this.firstMap()); }
   save() { if (!this.demo && this.city && !this.city.lost) store.set({ seed: this.seedText, city: this.city.toJSON() }); }
 
   // (re)generate the map for a seed (a number or any text) and found a town on it, or bring back a saved one
-  newWorld(seedText, record = true, saved = null) {
-    const seed = String(seedText);
-    this.terrain = makeTerrain(parseSeed(seed)); this.seedNum = parseSeed(seed); this.seedText = seed; this.clearBuilds();
-    for (const c of this.chunks) c.destroy();
-    this.chunks = bakeTerrain(this, this.terrain, GROUND_RES).map(([key, x, y, k]) => this.add.image(x, y, key).setOrigin(0).setScale(k).setDepth(0));
-    this.life.build(this.terrain, parseSeed(seed)); this.sea.build(this.terrain); this.drawGrid(); this.net.clear(); this.netSig = '';
-    let city = null;
-    if (saved) try { city = City.from(E, this.terrain, saved); } catch (err) { console.warn('the saved town could not be read', err); }
-    this.city = city ?? new City(E, this.terrain, { seed: this.seedNum, mode: $('ng-mode').value });
-    if (this.demo) this.buildDemo();
-    this.syncAll();
-    if (!this.demo) { hud.attach(this.city); ui.attach(this.city); }
-    bus.seed = seed; bus.built = () => !this.demo && this.city.roads.size + this.city.zones.size + this.city.civics.size > 0;
-    if (!record) return;
-    const u = new URL(location.href); u.searchParams.set('seed', seed); history.replaceState(null, '', u);
-  }
+  newWorld(seedText, record = true, saved = null) { const w = drain(this.prepare(seedText, saved, this.demo)); drain(this.dress(w)); this.enter(w, record); }
 
-  // The splash town: a city in the middle of the island, on the flattest dry ground near the centre. A grid of streets
-  // (a road every 7 tiles, so 6 x 6 blocks): towers and offices downtown, flats and terraces round them, works and the
-  // power station out east, a school, a hospital, police, fire and parks among the homes. It is built in one go.
-  buildDemo() {
-    const t = this.terrain, BX = 6, BY = 5, W = BX * 7 + 1, H = BY * 7 + 1, c = MAP.n / 2, city = this.city; let best = null;
-    for (let y0 = Math.max(3, Math.round(c - H / 2 - 18)); y0 <= Math.min(MAP.n - H - 3, c - H / 2 + 18); y0 += 2) for (let x0 = Math.max(3, Math.round(c - W / 2 - 18)); x0 <= Math.min(MAP.n - W - 3, c - W / 2 + 18); x0 += 2) {
-      let lo = 9, hi = 0, wet = 0;
-      for (let y = y0; y <= y0 + H; y += 2) for (let x = x0; x <= x0 + W; x += 2) { if (t[y][x] === 'w') wet++; const l = level(t, x, y); lo = Math.min(lo, l); hi = Math.max(hi, l); }
-      const score = wet * 40 + (hi - lo) * 12 + Math.hypot(x0 + W / 2 - c, y0 + H / 2 - c);
-      if (!best || score < best.score) best = { score, x0, y0 };
+  // A map is made in two goes, a piece at a time (generators: see pace.js), its pictures under texture keys of its
+  // own so the map on screen stays as it is meanwhile. prepare() founds its town (the splash town built up, or a
+  // saved one read back) and paints its ground: for the splash only the squares the camera will look at, else all of
+  // it. dress() does the rest out of sight: every building, civic building and piece of street drawn into the
+  // texture cache, the surf, and the ground still to paint. enter() shows a map, dressed or not; fill() puts up what
+  // has been made since: the town as soon as it is drawn, then the surf, then the ground. The splash town is not
+  // dressed but put up on screen as it is drawn (see rise).
+  *prepare(seedText, saved = null, demo = false, paint = paintHere) {
+    const seed = String(seedText), num = parseSeed(seed), tag = `-${++maps}`;
+    const terrain = makeTerrain(num); yield 0.05;
+    let city = null;
+    if (saved) try { city = City.from(E, terrain, saved); } catch (err) { console.warn('the saved town could not be read', err); }
+    city ??= new City(E, terrain, { seed: num, mode: $('ng-mode').value });
+    const plan = demo ? buildDemo(city, terrain) : null; yield 0.15;
+    const w = { seed, num, terrain, city, plan, tag, ground: [], laps: [], warmed: false, surfed: false, dressed: false };
+    yield* part(bakeTerrainSteps(this, terrain, GROUND_RES, tag, plan ? this.inView(plan) : undefined, w.ground, paint), 0.15, 1);
+    return w;
+  }
+  *dress(w, paint = paintHere) {
+    yield* part(this.warm(w.city, w.terrain, paint), 0, 0.3); w.warmed = true;
+    yield* part(bakeLapSteps(this, w.terrain, w.tag, w.laps, paint), 0.3, 0.7); w.surfed = true;
+    const have = new Set(w.ground.map(([k]) => k));
+    yield* part(bakeTerrainSteps(this, w.terrain, GROUND_RES, w.tag, (q) => !have.has(`terrain${w.tag}:${q.i}`), w.ground, paint), 0.7, 1);
+    w.dressed = true;
+  }
+  // draws what a town shows into the texture cache, a piece at a time: yields how much is done
+  *warm(city, terrain, paint = paintHere) {
+    const looks = [...[...city.lots.values()].filter((L) => L.state !== 'empty').map(lotLook), ...[...city.civics.values()].map((c) => civicLookJob(civicLook(terrain, c).spec))];
+    const all = looks.length + city.roads.size + city.lines.size || 1; let done = looks.length;
+    yield* lookUp(this, looks, paint, (i) => (i + 1) / all);
+    for (const _ of this.net.warm(terrain, city.roads, city.lines)) yield ++done / all;
+  }
+  // shows a map made by prepare(), in place of the one on screen: as much of it as has been made
+  enter(w, record = true) {
+    ++this.turns; // the map going stops being dressed, if it still was
+    this.terrain = w.terrain; this.seedNum = w.num; this.seedText = w.seed; this.clearBuilds(); this.life.clear();
+    for (const c of this.chunks) c.destroy();
+    this.chunks = [];
+    const keep = new Set(w.ground.map(([k]) => k)); // the old map's pictures go with it, all it had made
+    for (const k of [...(this.w?.ground ?? []).map(([k]) => k), ...(this.w?.laps ?? []).map((l) => l.key)]) if (!keep.has(k) && this.textures.exists(k)) this.textures.remove(k);
+    this.w = w; this.bare = true; this.surfed = false; this.grown = false;
+    this.sea.build(this.terrain); this.drawGrid(); this.net.clear(); this.netSig = '';
+    this.city = w.city;
+    if (this.demo && w.plan) this.showDemo(w.plan);
+    this.fill(w);
+    if (!this.demo) { hud.attach(this.city); ui.attach(this.city); }
+    bus.seed = w.seed; bus.built = () => !this.demo && this.city.roads.size + this.city.zones.size + this.city.civics.size > 0;
+    if (!record) return;
+    const u = new URL(location.href); u.searchParams.set('seed', w.seed); history.replaceState(null, '', u);
+  }
+  // puts up what has been made of the map on screen: ground squares it has not shown yet, the town once its
+  // pictures are all drawn, and the surf and trees once the surf is
+  fill(w) {
+    if (w !== this.w) return;
+    if (w.ground.length !== this.chunks.length) {
+      const on = new Set(this.chunks.map((c) => c.texture.key));
+      for (const [key, x, y, k] of w.ground) if (!on.has(key)) this.chunks.push(this.add.image(x, y, key).setOrigin(0).setScale(k).setDepth(0));
     }
-    const { x0, y0 } = best, roads = [], at = (x, y) => [x0 + x, y0 + y], blk = (bx, by) => [bx * 7 + 1, by * 7 + 1];
-    for (let k = 0; k <= BY; k++) for (let x = 0; x < W; x++) roads.push(at(x, k * 7));
-    for (let k = 0; k <= BX; k++) for (let y = 0; y < H; y++) roads.push(at(k * 7, y));
-    city.coins = 1e9; city.apply('road', roads);
-    const raise = () => { for (const L of city.lots.values()) if (L.state === 'empty') Object.assign(L, { state: 'built', kind: city.kindFor[L.zone][L.size === '2x2' ? L.value : L.size], occ: 1, t: 0, face: city.facing(L) }); };
-    const zone = (x, y, w, h, z) => { const tiles = []; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) tiles.push(at(x + i, y + j)); city.apply(z, tiles); raise(); };
-    const civic = (kind, bx, by, i, j) => { const [x, y] = blk(bx, by); city.apply(kind, [at(x + i, y + j)]); };
-    // what each block is: d downtown (built up in 3 x 3 squares, so it grows towers), r homes, c shops, i works, s services
-    const PLAN = ['rrsrrr', 'rcddcr', 'sddddi', 'rcddci', 'rrsrii'];
-    for (let by = 0; by < BY; by++) for (let bx = 0; bx < BX; bx++) {
-      const kind = PLAN[by][bx], [x, y] = blk(bx, by);
-      if (kind === 'd') { const z = (bx + by) % 3 === 0 ? 'r' : 'c'; for (const [i, j] of [[0, 0], [3, 0], [0, 3], [3, 3]]) zone(x + i, y + j, 3, 3, (i + j) % 6 === 3 && bx % 2 ? 'r' : z); }
-      else if (kind !== 's') zone(x, y, 6, 6, kind);
-    }
-    // the services' blocks: a school and a park, a hospital and police, a fire station and a little green
-    civic('school', 2, 0, 0, 0); civic('bigpark', 2, 0, 3, 0); civic('park', 2, 0, 5, 3); zone(...blk(2, 0).map((v, k) => v + [0, 3][k]), 6, 3, 'r');
-    civic('hospital', 0, 2, 0, 0); civic('police', 0, 2, 3, 0); civic('fountain', 0, 2, 4, 1); zone(...blk(0, 2).map((v, k) => v + [0, 3][k]), 6, 3, 'r');
-    civic('fire', 2, 4, 0, 0); civic('bigpark', 2, 4, 3, 0); zone(...blk(2, 4).map((v, k) => v + [0, 3][k]), 6, 3, 'c');
-    for (const [i, j] of [[0, 0], [3, 0], [0, 3]]) civic('powerstation', BX, BY - 1, i + 1, j); // past the last street, beside the works
-    civic('watertower', BX, BY - 2, 1, 2);
-    city.fill();
-    // the camera looks at the middle of town; the ship comes in to the nearest shore
-    const mx = x0 + W / 2, my = y0 + H / 2; let shore = null, sd = Infinity;
-    for (let y = 0; y < MAP.n; y += 2) for (let x = 0; x < MAP.n; x += 2) if (t[y][x] === 'w') { const d = Math.hypot(x - mx, y - my); if (d < sd) { sd = d; shore = [x, y]; } }
-    this.townAt = toScreen(mx, my); this.townSize = (W + H) * TW / 2; this.sea.near = shore ?? [mx + 20, my]; this.sea.first = 'ship'; this.sea.jump = true; this.sea.next = (this.sim || 0) + 1;
+    if (!this.grown) { this.grown = true; this.life.build(this.terrain, this.seedNum, []); this.life.sync(this.occupied()); } // trees and birds first, off where the town is or will be
+    if (w.warmed && this.bare) { this.bare = false; this.syncAll(); }
+    if (w.surfed && !this.surfed) { this.surfed = true; this.life.surf(w.laps); }
+  }
+  // The splash town put up on the map on screen a piece at a time, while the loading card is up and the clock stands
+  // still: its streets first, then its buildings from the edge of town in to the middle, each fading in as it is
+  // drawn, then the surf (the trees are up already: see fill). The ground nobody can see yet comes later (groundLeft).
+  *rise(w, paint = paintHere) {
+    const { city, terrain, plan: { townAt } } = w, from = (x, y) => { const p = toScreen(x, y); return Math.hypot(p.x - townAt.x, p.y - townAt.y); };
+    const show = (o) => this.appear(o);
+    this.drawZones();
+    const tile = (k) => k.split(',').map((v) => +v + 0.5), streets = [...city.roads].sort((a, b) => from(...tile(b)) - from(...tile(a)));
+    yield* part(this.net.lay(terrain, city.roads, city.lines, w.num, show, streets), 0, 0.15);
+    this.netSig = netSig(city); this.sea.bridges(city.bridges);
+    // each building's pictures are asked for at once, outside first, and it goes up as soon as they are in
+    const lots = [...city.lots.values()].filter((L) => L.state !== 'empty').map((L) => ({ d: from(L.x + L.a / 2, L.y + L.b / 2), look: lotLook(L), put: () => { const v = { sig: lotSig(L), img: this.building(L) }; this.builds.set(L.key, v); return v.img; } }));
+    const civics = [...city.civics.values()].map((c) => ({ d: from(c.x + c.a / 2, c.y + c.b / 2), look: civicLookJob(civicLook(terrain, c).spec), put: () => this.civic(c) }));
+    const all = [...lots, ...civics].sort((a, b) => b.d - a.d);
+    yield* lookUp(this, all.map((o) => o.look), paint, (i) => { show(all[i].put()); return 0.15 + 0.5 * (i + 1) / all.length; });
+    w.warmed = true; this.fill(w); // the rest of it (the signs, the building sites), all of it drawn by now
+    yield* part(bakeLapSteps(this, terrain, w.tag, w.laps, paint), 0.65, 1); w.surfed = true; this.fill(w);
+  }
+  // the rest of a map's ground, the squares out of sight (see prepare)
+  *groundLeft(w, paint = paintHere) {
+    const have = new Set(w.ground.map(([k]) => k));
+    yield* bakeTerrainSteps(this, w.terrain, GROUND_RES, w.tag, (q) => !have.has(`terrain${w.tag}:${q.i}`), w.ground, paint);
+    this.fill(w); w.dressed = true;
+  }
+  // a plane over the map now, part way across (they come on the clock: one would not, with the clock stopped)
+  aloft() { if (this.air.craft) return; this.air.launch('plane', this.sim || 0); const c = this.air.craft; c.t0 -= (c.len * 0.4) / c.o.speed; }
+  // fades something (or a list of things) in, as it is put on the map
+  appear(o, ms = 450) { if (!still) { [o].flat().forEach((s) => s.setAlpha(0)); this.tweens.add({ targets: o, alpha: 1, duration: ms, ease: 'Sine.easeOut' }); } }
+
+  // the splash town (see buildDemo): the camera looks at the middle of it, and the ship comes in to the nearest shore
+  showDemo({ townAt, townSize, near }) {
+    this.townAt = townAt; this.townSize = townSize; this.sea.near = near; this.sea.first = 'ship'; this.sea.jump = true; this.sea.next = (this.sim || 0) + 1;
     this.fit();
   }
-  // Play: the splash town goes, and the player's own map takes the island's place
-  endDemo() { if (!this.demo) return; this.demo = false; this.sea.near = null; this.sea.first = null; this.begin(); this.fit(); }
+  // where the splash camera stands over its town: its zoom, the point it centres on, and how far right the town is
+  // pushed to leave room for the card on a wide screen
+  demoCam({ townAt: c, townSize = 1350 }) {
+    const { width, height } = this.scale, wide = width >= 900, z = Phaser.Math.Clamp(Math.min((wide ? width * 0.7 : width * 1.4) / townSize, height * 1.5 / townSize), 0.3, 0.8), off = wide ? width * 0.15 : 0;
+    return { z, x: c.x - off / z, y: c.y, off };
+  }
+  // which of the ground's squares (see groundSquares) the splash camera sees, with some to spare for a window made bigger
+  inView(plan) {
+    const { z, x, y } = this.demoCam(plan), hw = this.scale.width * 0.65 / z, hh = this.scale.height * 0.65 / z;
+    return (q) => q.ox < x + hw && q.ox + q.cw > x - hw && q.oy < y + hh && q.oy + q.cw > y - hh;
+  }
+
+  // Play, first: the player's own map is dressed, behind the veil (and the splash town stops being dressed, if it still was)
+  // (in long slices: the veil is down, and nothing on screen needs to move meanwhile)
+  async dressNext() { ++this.turns; paint.drop('splash'); await this.nextMade; if (this.next && !this.next.dressed) await pace(this.dress(this.next, paint), { budget: 40 }); }
+  // then the splash town goes, and the player's own map takes the island's place
+  endDemo() { if (!this.demo) return; this.demo = false; this.held = false; this.sea.near = null; this.sea.first = null; if (this.next) this.enter(this.next); else this.begin(); this.next = null; this.fit(); }
 
   drawGrid() { // tile lines that follow the ground
     const g = this.gridGfx.clear().lineStyle(1, 0xffffff, 0.14), t = this.terrain;
@@ -4382,8 +4694,8 @@ class Town extends Phaser.Scene {
   fit() { // buildable square on screen, centred
     const { width, height } = this.scale, cam = this.cameras.main, side = 24;
     if (this.demo && this.townAt) { // the splash: the little night town, pushed right to leave room for the card on a wide screen
-      const wide = width >= 900, side = this.townSize ?? 1350, z = Phaser.Math.Clamp(Math.min((wide ? width * 0.7 : width * 1.4) / side, height * 1.5 / side), 0.3, 0.8), c = this.townAt, off = wide ? width * 0.15 : 0;
-      cam.setZoom(z); cam.centerOn(c.x - off / z, c.y); gobo(width / 2 + off, height / 2, Math.max(width, height)); return;
+      const { z, x, y, off } = this.demoCam(this);
+      cam.setZoom(z); cam.centerOn(x, y); gobo(width / 2 + off, height / 2, Math.max(width, height)); return;
     }
     cam.setZoom(Math.min(width / (side * TW + 220), (height - 150) / (side * TH + 200)));
     cam.centerOn(0, ((MAP.lo + MAP.hi) * TH) / 2);
@@ -4414,15 +4726,17 @@ class Town extends Phaser.Scene {
   }
 
   update(time, delta) {
+    if (!this.city) return; // the splash's map is still being made (see load)
     const cam = this.cameras.main, dt = delta / 1000, t0 = performance.now();
     if (debug.part('town tick', () => hud.tick())) { debug.part('redraw after a tick', () => this.afterTick()); debug.tick(performance.now() - t0); }
-    this.sim = (this.sim || 0) + dt * hud.rate(); // the world's own clock: everything that moves runs on it, so Pause stops it and 3x speeds it up
-    const sdt = dt * hud.rate();
-    { const tint = skyTint(this.demo ? (DEMO_DUSK + (this.demoT += dt) / DEMO_DAY) % 1 : hud.phase()); debug.part('cars and walkers', () => this.net.update(sdt)); this.nav.update(this.sim, this.air, this.sea); debug.part('lights', () => this.night.update(tint, dt)); this.air.craft?.s.setTint(tint); debug.part('windows', () => this.lightWindows(this.sim)); const a = 1 - 0.6 * this.night.dark; for (const g of this.dim) g.setAlpha(a); this.sky?.(tint); }
+    const rate = this.held ? 0 : hud.rate(); // held: the splash town is still being put up (see load)
+    this.sim = (this.sim || 0) + dt * rate; // the world's own clock: everything that moves runs on it, so Pause stops it and 3x speeds it up
+    const sdt = dt * rate;
+    { const tint = skyTint(this.demo ? (DEMO_DUSK + (this.demoT += this.held ? 0 : dt) / DEMO_DAY) % 1 : hud.phase()); debug.part('cars and walkers', () => this.net.update(sdt)); this.nav.update(this.sim, this.air, this.sea); debug.part('lights', () => this.night.update(tint, dt)); this.air.craft?.s.setTint(tint); debug.part('windows', () => this.lightWindows(this.sim)); const a = 1 - 0.6 * this.night.dark; for (const g of this.dim) g.setAlpha(a); this.sky?.(tint); }
     const blink = 0.65 + 0.35 * Math.sin(time / 260); for (const m of this.marks.values()) m.setAlpha(blink);
     this.glow(this.lit, 0.8 + 0.2 * Math.sin(time / 320)); debug.part('who is picked out', () => this.follow(dt, time));
     if (!this.demo && (this.saveT += dt) > 15) { this.saveT = 0; debug.part('saving', () => this.save()); }
-    if ((this.streetT = (this.streetT || 0) + dt * Math.max(1, hud.rate())) > 1.2) debug.part('who is out', () => this.traffic()); // faster time, busier changes
+    if (!this.bare && !this.held && (this.streetT = (this.streetT || 0) + dt * Math.max(1, hud.rate())) > 1.2) debug.part('who is out', () => this.traffic()); // faster time, busier changes
     // WASD / arrows pan, clamped to the map
     if (!typing()) {
       const k = this.keys, dx = (k.D.isDown || k.RIGHT.isDown) - (k.A.isDown || k.LEFT.isDown), dy = (k.S.isDown || k.DOWN.isDown) - (k.W.isDown || k.UP.isDown);
@@ -4663,18 +4977,20 @@ class Town extends Phaser.Scene {
   occupied() { const c = this.city, m = new Map(c.zones); for (const k of c.roads) m.set(k, 1); for (const k of c.lines) m.set(k, 1); for (const k of c.civicAt.keys()) m.set(k, 1); return m; } // tiles the trees keep off
   drawZones() { const g = this.zoneGfx.clear(); for (const [k, z] of this.city.zones) { const [x, y] = k.split(',').map(Number); poly(g, tileAt(this.terrain, x, y, 0.96), COLORS[z], 0.35); } }
   syncNet() {
-    const c = this.city, sig = `${[...c.roads].join(';')}|${[...c.lines].join(';')}`; if (sig === this.netSig) return; this.netSig = sig;
+    const c = this.city, sig = netSig(c); if (sig === this.netSig) return; this.netSig = sig;
     this.net.build(this.terrain, c.roads, c.lines, this.seedNum); this.sea.bridges(c.bridges); this.traffic();
   }
   // the cars and people on the streets: whoever is out at this hour (see Net.streets). Asked again every second or so.
   traffic() { this.streetT = 0; this.net.streets(this.clock(), { most: this.demo ? { car: 70, folk: 60 } : { car: 60, folk: 50 } }); }
+  civic(c) {
+    const { spec, hi } = civicLook(this.terrain, c), { key, foot } = civicTexture(this, spec);
+    const p = toScreen(c.x + c.a / 2, c.y + c.b / 2); p.y -= hi * LH;
+    const img = this.add.image(p.x, p.y, key).setOrigin(...foot).setScale(0.5).setDepth(3.5 + p.y / 1e5); this.civs.set(c.id, img); return img;
+  }
   syncCivics() {
-    const keep = new Set(), t = this.terrain;
+    const keep = new Set();
     for (const c of this.city.civics.values()) {
-      keep.add(c.id); if (this.civs.has(c.id)) continue;
-      const [lo, hi] = span(t, c.x, c.y, c.a, c.b), { key, foot } = civicTexture(this, civicSpec(c.kind, c.seed, { turn: c.a !== c.b ? c.turn : undefined, drop: (hi - lo) * LH }));
-      const p = toScreen(c.x + c.a / 2, c.y + c.b / 2); p.y -= hi * LH;
-      this.civs.set(c.id, this.add.image(p.x, p.y, key).setOrigin(...foot).setScale(0.5).setDepth(3.5 + p.y / 1e5));
+      keep.add(c.id); if (!this.civs.has(c.id)) this.civic(c);
     }
     for (const [id, img] of this.civs) if (!keep.has(id)) { img.destroy(); this.civs.delete(id); }
   }
@@ -4690,7 +5006,7 @@ class Town extends Phaser.Scene {
     };
     for (const L of city.lots.values()) {
       if (L.state === 'empty') continue;
-      const sig = `${L.state}|${L.kind}|${L.value}`; let v = this.builds.get(L.key); // (a power cut only puts its windows out: see lightWindows)
+      const sig = lotSig(L); let v = this.builds.get(L.key); // (a power cut only puts its windows out: see lightWindows)
       if (!v || v.sig !== sig) { v?.img.destroy(); v = { sig, img: this.building(L) }; this.builds.set(L.key, v); }
       if (L.state === 'built') { const w = L.why.find((k) => k === 'road' || k === 'power' || k === 'water') || (L.dark >= 1 ? 'power' : null); if (w) mark(L.key, L, w, L.hi); }
       keep.add(L.key);
@@ -4701,8 +5017,7 @@ class Town extends Phaser.Scene {
     this.sites.sync(city, this.builds); this.fires.sync(city, this.builds);
   }
   building(L) {
-    const spec = lotSpec({ ...L, theme: 'mixed' });
-    const { key, foot, lights } = L.state === 'rubble' ? rubbleTexture(this, L.a, L.b, L.seed) : L.state === 'abandoned' ? ruinTexture(this, spec) : buildingTexture(this, spec);
+    const { key, foot, lights } = lotTexture(this, L);
     const p = toScreen(L.x + L.a / 2, L.y + L.b / 2); p.y -= L.hi * LH; const depth = 3.5 + p.y / 1e5;
     const img = this.add.image(p.x, p.y, key).setOrigin(...foot).setScale(0.5).setDepth(depth);
     if (L.state === 'building') img.setTint(0xc8cbe0);
@@ -4928,6 +5243,124 @@ async function selfTest(scene) {
   return { ok: steps.every((s) => s.ok), steps };
 }
 
+// The splash town: a city in the middle of the island, on the flattest dry ground near the centre. A grid of streets
+// (a road every 7 tiles, so 6 x 6 blocks): towers and offices downtown, flats and terraces round them, works and the
+// power station out east, a school, a hospital, police, fire and parks among the homes. It is built in one go.
+// Returns where it is: { townAt (its middle on screen), townSize, near (the shore the ship comes in to) }.
+function buildDemo(city, terrain) {
+  const t = terrain, BX = 6, BY = 5, W = BX * 7 + 1, H = BY * 7 + 1, c = MAP.n / 2; let best = null;
+  for (let y0 = Math.max(3, Math.round(c - H / 2 - 18)); y0 <= Math.min(MAP.n - H - 3, c - H / 2 + 18); y0 += 2) for (let x0 = Math.max(3, Math.round(c - W / 2 - 18)); x0 <= Math.min(MAP.n - W - 3, c - W / 2 + 18); x0 += 2) {
+    let lo = 9, hi = 0, wet = 0;
+    for (let y = y0; y <= y0 + H; y += 2) for (let x = x0; x <= x0 + W; x += 2) { if (t[y][x] === 'w') wet++; const l = level(t, x, y); lo = Math.min(lo, l); hi = Math.max(hi, l); }
+    const score = wet * 40 + (hi - lo) * 12 + Math.hypot(x0 + W / 2 - c, y0 + H / 2 - c);
+    if (!best || score < best.score) best = { score, x0, y0 };
+  }
+  const { x0, y0 } = best, roads = [], at = (x, y) => [x0 + x, y0 + y], blk = (bx, by) => [bx * 7 + 1, by * 7 + 1];
+  for (let k = 0; k <= BY; k++) for (let x = 0; x < W; x++) roads.push(at(x, k * 7));
+  for (let k = 0; k <= BX; k++) for (let y = 0; y < H; y++) roads.push(at(k * 7, y));
+  city.coins = 1e9; city.apply('road', roads);
+  const raise = () => { for (const L of city.lots.values()) if (L.state === 'empty') Object.assign(L, { state: 'built', kind: city.kindFor[L.zone][L.size === '2x2' ? L.value : L.size], occ: 1, t: 0, face: city.facing(L) }); };
+  const zone = (x, y, w, h, z) => { const tiles = []; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) tiles.push(at(x + i, y + j)); city.apply(z, tiles); raise(); };
+  const civic = (kind, bx, by, i, j) => { const [x, y] = blk(bx, by); city.apply(kind, [at(x + i, y + j)]); };
+  // what each block is: d downtown (built up in 3 x 3 squares, so it grows towers), r homes, c shops, i works, s services
+  const PLAN = ['rrsrrr', 'rcddcr', 'sddddi', 'rcddci', 'rrsrii'];
+  for (let by = 0; by < BY; by++) for (let bx = 0; bx < BX; bx++) {
+    const kind = PLAN[by][bx], [x, y] = blk(bx, by);
+    if (kind === 'd') { const z = (bx + by) % 3 === 0 ? 'r' : 'c'; for (const [i, j] of [[0, 0], [3, 0], [0, 3], [3, 3]]) zone(x + i, y + j, 3, 3, (i + j) % 6 === 3 && bx % 2 ? 'r' : z); }
+    else if (kind !== 's') zone(x, y, 6, 6, kind);
+  }
+  // the services' blocks: a school and a park, a hospital and police, a fire station and a little green
+  civic('school', 2, 0, 0, 0); civic('bigpark', 2, 0, 3, 0); civic('park', 2, 0, 5, 3); zone(...blk(2, 0).map((v, k) => v + [0, 3][k]), 6, 3, 'r');
+  civic('hospital', 0, 2, 0, 0); civic('police', 0, 2, 3, 0); civic('fountain', 0, 2, 4, 1); zone(...blk(0, 2).map((v, k) => v + [0, 3][k]), 6, 3, 'r');
+  civic('fire', 2, 4, 0, 0); civic('bigpark', 2, 4, 3, 0); zone(...blk(2, 4).map((v, k) => v + [0, 3][k]), 6, 3, 'c');
+  for (const [i, j] of [[0, 0], [3, 0], [0, 3]]) civic('powerstation', BX, BY - 1, i + 1, j); // past the last street, beside the works
+  civic('watertower', BX, BY - 2, 1, 2);
+  city.fill();
+  // the camera looks at the middle of town; the ship comes in to the nearest shore
+  const mx = x0 + W / 2, my = y0 + H / 2; let shore = null, sd = Infinity;
+  for (let y = 0; y < MAP.n; y += 2) for (let x = 0; x < MAP.n; x += 2) if (t[y][x] === 'w') { const d = Math.hypot(x - mx, y - my); if (d < sd) { sd = d; shore = [x, y]; } }
+  return { townAt: toScreen(mx, my), townSize: (W + H) * TW / 2, near: shore ?? [mx + 20, my] };
+}
+
+// --- loading ---
+// The music is already playing (see the top of this file). First the art (the clouds, aircraft, birds and trees among
+// it); then both maps' ground at once, the splash's first: the splash map comes up behind the card with the clock
+// stopped, its ground, trees, birds and clouds and a plane overhead, while the player's own map (its town read back
+// or founded, and all its ground) is made out of sight. Then the splash town is put up a piece at a time (see
+// Town.rise): Play comes ready (and the bar goes) as its streets start to show. When the splash town and the
+// player's map are both done the clock starts; then the splash's out-of-sight ground, and the guide in its frame.
+// Each is a generator run a slice at a time (see pace.js), so the bar keeps moving and nothing on screen sticks; the slowest
+// pictures (ground, surf, buildings) are painted by painters beside the page (see painters.js), on the computer's
+// other cores. Play pressed early lets the rest of the splash go, and the player's map is drawn behind the veil.
+let maps = 0; // maps made so far: each one's ground and surf are kept under keys of their own (see prepare)
+let townMade; const townReady = new Promise((done) => { townMade = done; });
+// The bar: how far it is to Play. boot.js fills the first PACKS of it as the game's files arrive; the rest is shared
+// out between the jobs here that Play waits for, by how long each takes. It never goes back, and it goes once Play
+// is ready: what is made after that is made out of sight.
+const PACKS = 0.4, JOBS = { art: 0.25, splash: 0.75 }, done = Object.fromEntries(Object.keys(JOBS).map((k) => [k, 0]));
+let shown = 0;
+function progress(job, share) {
+  done[job] = Math.max(done[job], Math.min(1, share));
+  const all = Object.keys(JOBS).reduce((n, k) => n + JOBS[k] * done[k], 0);
+  shown = Math.max(shown, PACKS + (1 - PACKS) * all); $('load').firstElementChild.style.transform = `translateX(${(shown - 1) * 100}%)`;
+}
+async function load(boot) {
+  const step = (job) => ({ onProgress: (p) => progress(job, p) });
+  await pace(boot.art(), step('art'));
+  boot.scene.start('town');
+  const town = await townReady;
+  if (!town.demo) { town.begin(); ready(boot.game); await warmGuide(); return; } // no splash (?nodemo, tests): the town is founded only now, so its clock starts with Play ready
+  town.held = true;
+  // both maps' ground at once; the painters take the splash's first, and let it go if Play is pressed
+  const first = paint.group('splash', 0), splashMade = pace(town.prepare(islandSeed(), null, true, first), step('splash'));
+  town.nextMade = pace(town.prepare(...town.firstMap(), false, paint), { budget: 6 }).then((w) => { town.next = w; }, (err) => console.error(err));
+  const splash = await splashMade;
+  town.enter(splash, false); town.aloft();
+  const turn = town.turns, onSplash = () => town.turns === turn; // (Play pressed: the splash is let go)
+  boot.game.events.once(Phaser.Core.Events.POST_RENDER, () => requestAnimationFrame(reveal)); // the ground, trees and clouds, under the card
+  playable(boot.game); // as the streets start to show
+  await pace(town.rise(splash, first), { budget: 12, alive: onSplash });
+  await town.nextMade;
+  ready(boot.game);
+  if (onSplash()) await pace(town.groundLeft(splash, first), { budget: 6, alive: () => onSplash() && town.w === splash });
+  await starting; // Play was pressed: the game goes in first
+  await warmGuide();
+}
+// Play comes ready (the veil lifts too, if no frame has done it yet)
+function playable(game) {
+  if (playable.done) return; playable.done = true;
+  for (const k of Object.keys(JOBS)) progress(k, 1);
+  $('load').classList.add('done');
+  const play = $('play');
+  play.disabled = false; play.textContent = 'Play';
+  play.addEventListener('click', () => { music.start(); start(game); }, { once: true }); // audio needs this click
+  play.focus();
+  game.events.once(Phaser.Core.Events.POST_RENDER, () => requestAnimationFrame(reveal));
+  setTimeout(reveal, 1000); // never stay dark if a frame never comes
+}
+// all loaded: the clock starts
+function ready(game) {
+  if (ready.done) return; ready.done = true;
+  const town = game.scene.getScene('town'); if (town) town.held = false; // everything starts
+  playable(game);
+}
+// The guide (the catalog page, in a frame over the game) loads once Play is ready and the player's map is made:
+// laid out but out of sight, so it opens at once later (opened before then, it loads there and then). The page says how far it has got and when it is drawn; it is waited for no longer than
+// GUIDE_WAIT ms, and if it is late it carries on drawing in the background.
+const GUIDE_WAIT = 30000;
+function warmGuide(onProgress = () => {}) {
+  const box = $('catalog'), f = $('catalog-frame');
+  if (f.getAttribute('src')) return Promise.resolve(); // opened already
+  return new Promise((done) => {
+    const end = () => { removeEventListener('message', hear); clearTimeout(late); if (box.classList.contains('warm')) { box.classList.remove('warm'); box.hidden = true; } onProgress(1); done(); };
+    const hear = (e) => { if (e.origin !== location.origin || e.source !== f.contentWindow) return; if (e.data?.catalog === 'progress') onProgress(e.data.share); else if (e.data?.catalog === 'ready') end(); };
+    const late = setTimeout(end, GUIDE_WAIT);
+    addEventListener('message', hear);
+    f.addEventListener('error', end, { once: true });
+    box.classList.add('warm'); box.hidden = false; f.src = 'catalog/?embed=1';
+  });
+}
+
 // The night-coloured veil over the game: it lifts when the first picture is ready (so the town fades in whether the
 // game came from the network or from the cache), and dips again for a moment when Play is pressed, to change the
 // splash town for your own map behind it.
@@ -4937,7 +5370,7 @@ const veil = $('veil'), still = matchMedia('(prefers-reduced-motion: reduce)').m
 let lifted = false;
 const fade = (to, ms) => new Promise((done) => { veil.style.transition = still ? 'none' : `opacity ${ms}ms ease`; veil.style.opacity = to; setTimeout(done, still ? 0 : ms); });
 const reveal = () => { if (!lifted) { lifted = true; fade(0, 1500); } };
-setTimeout(reveal, 6000); // never stay dark if a frame never comes
+const frame = () => new Promise((done) => requestAnimationFrame(() => done()));
 
 // A small screen (a phone, held either way) gets its own layout: the status along the top, the tools along the bottom,
 // and everything else behind the menu button. style.css does the drawing; this says when, and how much room is left.
@@ -4957,14 +5390,24 @@ small.addEventListener('change', layout); addEventListener('resize', layout); ad
 new ResizeObserver(layout).observe($('hud')); new ResizeObserver(layout).observe($('tools'));
 for (const id of ['hud', 'tools', 'corner']) $(id).addEventListener('animationend', layout); // they slide in: measure again once they have landed
 
-async function start(game) {
+let starting; // going into the game, from Play till the veil has lifted (a promise)
+function start(game) { return (starting = goIn(game)); }
+async function goIn(game) {
+  const guide = (on) => $('catalog-frame').contentWindow?.postMessage({ catalog: 'hold', on }, location.origin); // (see catalog.js)
+  guide(true);
   lifted = true; // the splash is going: the town behind it need not fade in on its own
   $('splash').classList.add('hide'); $('gobo').classList.add('off');
   await fade(1, 550);
+  // the player's map is drawn behind the veil; the game stops drawing frames nobody can see meanwhile, so they do not
+  // take the time
+  const town = game.scene.getScene('town');
+  game.loop.sleep(); try { await town?.dressNext(); } finally { game.loop.wake(); }
   for (const id of ['hud', 'tools', 'corner', 'views', 'alerts']) $(id).hidden = false;
-  layout(); game.scene.getScene('town')?.endDemo(); hud.paint();
+  layout(); town?.endDemo(); hud.paint();
   game.canvas.focus();
+  await frame(); await frame(); // the player's map drawn once behind the veil, so the fade runs on frames that come on time
   await fade(0, 1400);
+  guide(false);
 }
 
 // panels: gear = settings, ? = about; one open at a time, Esc / outside click closes
@@ -4987,8 +5430,8 @@ function wireUi() {
   // the guide opens at its top, or at a section (the how-to-play button goes to the first town and the controls)
   const openGuide = (at = '') => {
     close(); const f = $('catalog-frame');
-    if (!f.src) f.src = `catalog/?embed=1${at}`; else if (at) { try { f.contentWindow.location.hash = ''; f.contentWindow.location.hash = at; } catch { /* not ready yet */ } }
-    $('catalog').hidden = false; f.focus();
+    if (!f.getAttribute('src')) f.src = `catalog/?embed=1${at}`; else if (at) { try { f.contentWindow.location.hash = ''; f.contentWindow.location.hash = at; } catch { /* not ready yet */ } }
+    $('catalog').classList.remove('warm'); $('catalog').hidden = false; f.focus();
   };
   $('book').addEventListener('click', (e) => { e.stopPropagation(); openGuide(); });
   $('howto').addEventListener('click', (e) => { e.stopPropagation(); openGuide('#gp-first'); });
@@ -5013,8 +5456,8 @@ function wireUi() {
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && ng()) shutNew(); });
   $('over-again').addEventListener('click', () => { $('over').hidden = true; bus.dispatchEvent(new Event('again')); });
   // sound
-  const paint = () => { $('mute').setAttribute('aria-pressed', String(music.state.muted)); $('mute').classList.toggle('off', music.state.muted); };
-  $('mute').addEventListener('click', () => { music.setMuted(!music.state.muted); paint(); });
+  const paint = () => { for (const id of ['mute', 'hush']) { $(id).setAttribute('aria-pressed', String(music.state.muted)); $(id).classList.toggle('off', music.state.muted); } };
+  for (const id of ['mute', 'hush']) $(id).addEventListener('click', () => { music.setMuted(!music.state.muted); paint(); });
   $('opt-vol').value = music.state.volume * 100;
   $('opt-vol').addEventListener('input', (e) => { music.setVolume(e.target.value / 100); if (music.state.muted) { music.setMuted(false); paint(); } });
   paint();
@@ -5030,7 +5473,8 @@ new Phaser.Game({
 //# sourceURL=slop-town/src/main.js
 // Chill generative lounge, synthesized with WebAudio at runtime (no audio files, nothing fetched).
 // Slow jazzy 8-bar loop (maj9 / m9 / 13 chords), electric piano, warm pad, soft bass, brushes,
-// and a sparse pentatonic melody that is different every time. start() must run from a user gesture.
+// and a sparse pentatonic melody that is different every time. start() can run at once, but most browsers keep the sound
+// held until the page is first clicked or a key is pressed: start() again from that gesture lets it out.
 const BPM = 66, BEAT = 60 / BPM, STEP = BEAT / 2, BAR = BEAT * 4;
 const hz = (m) => 440 * 2 ** ((m - 69) / 12);
 const CHORDS = [
@@ -5110,6 +5554,7 @@ export function createMusic() {
   }
   return {
     start, state,
+    get playing() { return ctx?.state === 'running'; }, // false while the browser still holds the sound back
     setMuted(m) { state.muted = m; save(); apply(); },
     setVolume(v) { state.volume = v; save(); apply(); },
   };
@@ -5169,13 +5614,19 @@ import Phaser from 'phaser';
 import { drawRoad, drawPower, SLOPES, DIR, SIDES } from 'slop/infra.js';
 import { toScreen, level, lift, rng } from 'slop/iso.js';
 import { LH } from 'slop/config.js';
+import { drain } from 'slop/pace.js';
 import { ensureCar, ensureFolk, folkFeet, CAR_ANIMS, CAR_FPS, FOLK_ANIMS, FOLK_FPS } from 'slop/folk.js';
 import { carOf, lookOf } from 'slop/looks.js';
+import { wayThrough, way, along as onWay, headingOf } from 'slop/ways.js';
 
 const K = (x, y) => `${x},${y}`;
 const slope = (t, x, y) => { const c = [level(t, x, y), level(t, x + 1, y), level(t, x + 1, y + 1), level(t, x, y + 1)], m = Math.min(...c), h = c.map((v) => v - m); return { h: SLOPES.find((s) => s.every((v, i) => v === h[i])) || SLOPES[0], base: m }; };
 const hash = (x, y, s) => { let h = (x * 73856093) ^ (y * 19349663) ^ (s * 83492791); h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); return ((h ^ (h >>> 15)) >>> 0) / 4294967296; };
 const WARM = 0xffd08a, LAMP_GAP = 3;
+// the sides of tile x,y that join a neighbour in set; a straight piece; and a line running along a straight street (a: the road's arms, l: the line's)
+const arms = (set, x, y) => SIDES.filter((a) => set.has(K(x + DIR[a][0], y + DIR[a][1])));
+const straight = (a) => a.length === 2 && DIR[a[0]][0] === -DIR[a[1]][0] && DIR[a[0]][1] === -DIR[a[1]][1];
+const along = (a, l) => !!a && straight(a) && l.length > 0 && l.every((s) => !!DIR[s][0] === !!DIR[a[0]][0]);
 // A household's car: one of a few for each income (so a villa's is not a tenement's), always the same one for the
 // same household. { id, ride, name }.
 // a street lamp: a slim pole and an arm reaching over the road, drawn at double size (shown at half)
@@ -5207,26 +5658,38 @@ export class Net {
     const g = this.scene.add.image(x, y, 'glow').setScale(sx, sy).setTint(color).setDepth(depth).setBlendMode(Phaser.BlendModes.ADD).setLighting(false).setAlpha(0);
     this.objs.push(g); return Object.assign(g, { glowAlpha: a });
   }
-  // roads and power: sets of 'x,y'. Draws each tile joined to its neighbours, then lamps along the roads.
-  build(terrain, roads, power, seed) {
-    this.clear(); const sc = this.scene; this.terrain = terrain; this.roads = roads; this.cross = new Set(); this.junc = new Map();
-    const arms = (set, x, y) => SIDES.filter((a) => set.has(K(x + DIR[a][0], y + DIR[a][1])));
+  // Every piece of road and line, each joined to its neighbours: a generator that draws a piece's texture the first
+  // time it is needed, hands it to put(key, x, y, base, depth) and yields. Returns each road tile's arms.
+  *pieces(terrain, roads, power, put, order = roads) {
     const place = (kind, set, x, y, draw, depth, o = {}) => {
       const a = arms(set, x, y), { h, base } = slope(terrain, x, y), idx = SLOPES.indexOf(h), key = this.tex(`${kind}:${a}:${idx}:${JSON.stringify(o)}`, () => draw({ arms: a, h, ...o }));
-      const p = toScreen(x + 0.5, y + 0.5); p.y -= base * LH;
-      this.objs.push(sc.add.image(p.x, p.y, key).setOrigin(...this.feet[key]).setScale(0.5).setDepth(depth + p.y / 1e5));
-      return a;
+      put(key, x, y, base, depth); return a;
     };
     const armsAt = new Map();
-    for (const k of roads) {
-      const [x, y] = k.split(',').map(Number), a = place('road', roads, x, y, (o) => drawRoad({ ...o, tier: 'low' }), 3.1, terrain[y]?.[x] === 'w' ? { bridge: true } : {}); // over water: a bridge
-      this.tiles.set(k, 'road'); armsAt.set(k, a); if (a.length >= 3) this.cross.add(k);
+    for (const k of order) {
+      const [x, y] = k.split(',').map(Number);
+      armsAt.set(k, place('road', roads, x, y, (o) => drawRoad({ ...o, tier: 'low' }), 3.1, terrain[y]?.[x] === 'w' ? { bridge: true } : {})); // over water: a bridge
+      yield;
     }
     // A line over a road: crossing it, just the cables; running along a straight street, the pole stands on the far
-    // pavement with its arm out over the carriageway (and the street's lamps keep to the near side: see below).
-    const straight = (a) => a.length === 2 && DIR[a[0]][0] === -DIR[a[1]][0] && DIR[a[0]][1] === -DIR[a[1]][1];
-    const along = (k) => { const a = armsAt.get(k), [x, y] = k.split(',').map(Number), l = arms(power, x, y); return !!a && straight(a) && l.length > 0 && l.every((s) => !!DIR[s][0] === !!DIR[a[0]][0]); };
-    for (const k of power) { const [x, y] = k.split(',').map(Number); place('power', power, x, y, (o) => drawPower(o), 3.5, !roads.has(k) ? {} : along(k) ? { side: DIR[armsAt.get(k)[0]][0] ? [0, -0.42] : [-0.42, 0] } : { pole: false }); if (!roads.has(k)) this.tiles.set(k, 'power'); }
+    // pavement with its arm out over the carriageway (and the street's lamps keep to the near side: see build).
+    for (const k of power) { const [x, y] = k.split(',').map(Number); place('power', power, x, y, (o) => drawPower(o), 3.5, !roads.has(k) ? {} : along(armsAt.get(k), arms(power, x, y)) ? { side: DIR[armsAt.get(k)[0]][0] ? [0, -0.42] : [-0.42, 0] } : { pole: false }); yield; }
+    return armsAt;
+  }
+  // draws every piece these roads and lines will need, without putting anything on the map (see pace.js)
+  *warm(terrain, roads, power) { yield* this.pieces(terrain, roads, power, () => {}); }
+  // roads and power: sets of 'x,y'. Draws each tile joined to its neighbours, then lamps along the roads.
+  build(terrain, roads, power, seed) { drain(this.lay(terrain, roads, power, seed)); }
+  // the same a piece at a time, yielding how much is done (see pace.js): the splash lays its streets so while the
+  // loading card is up. shown(img): each piece and lamp post as it is put down; order: the road tiles in the order to lay them.
+  *lay(terrain, roads, power, seed, shown = () => {}, order = roads) {
+    this.clear(); const sc = this.scene; this.terrain = terrain; this.roads = roads; this.cross = new Set(); this.junc = new Map();
+    const put = (key, x, y, base, depth) => { const p = toScreen(x + 0.5, y + 0.5); p.y -= base * LH; const img = sc.add.image(p.x, p.y, key).setOrigin(...this.feet[key]).setScale(0.5).setDepth(depth + p.y / 1e5); this.objs.push(img); shown(img); };
+    const work = this.pieces(terrain, roads, power, put, order), all = roads.size + power.size + 1; let r, i = 0;
+    while (!(r = work.next()).done) yield ++i / all;
+    const armsAt = r.value, before = this.objs.length;
+    for (const [k, a] of armsAt) { this.tiles.set(k, 'road'); if (a.length >= 3) this.cross.add(k); }
+    for (const k of power) if (!roads.has(k)) this.tiles.set(k, 'power');
     // Lamps: one on a corner of each junction, then one every LAMP_GAP tiles along the streets leading away from it,
     // on alternate sides. None is put within two tiles of another, so a junction never gets a cluster.
     const dist = new Map(), queue = [...(this.cross.size ? this.cross : [...roads].slice(0, 1))], lamps = [];
@@ -5236,10 +5699,12 @@ export class Net {
       if (n % LAMP_GAP === 0 && !lamps.some(([lx, ly]) => Math.max(Math.abs(lx - x), Math.abs(ly - y)) <= 2)) {
         lamps.push([x, y]);
         if (a.length !== 2 || DIR[a[0]][0] !== -DIR[a[1]][0] || DIR[a[0]][1] !== -DIR[a[1]][1]) this.lamp(x, y, -0.4, -0.4); // a junction, bend or street end: on the far corner
-        else { const d = DIR[a[0]], s = power.has(k) && along(k) ? (d[0] || -d[1]) : (n / LAMP_GAP) % 2 ? 1 : -1; this.lamp(x, y, -d[1] * 0.42 * s, d[0] * 0.42 * s); } // (beside a line: the side the poles are not on)
+        else { const d = DIR[a[0]], s = power.has(k) && along(a, arms(power, x, y)) ? (d[0] || -d[1]) : (n / LAMP_GAP) % 2 ? 1 : -1; this.lamp(x, y, -d[1] * 0.42 * s, d[0] * 0.42 * s); } // (beside a line: the side the poles are not on)
       }
       for (const s of a) { const j = K(x + DIR[s][0], y + DIR[s][1]); if (!dist.has(j)) { dist.set(j, n + 1); queue.push(j); } }
     }
+    for (const o of this.objs.slice(before)) if (o.glowAlpha === undefined) shown(o); // the lamp posts (their glow is the night's to show)
+    yield 1;
   }
   // a lamp just off the carriageway (ox, oy: where in the tile, from its centre), with its glow and the pool of light it throws
   lamp(x, y, ox, oy) {
@@ -5283,7 +5748,7 @@ export class Net {
   }
   spawn(kind, trip, r) {
     const F = this.folk, n = this.scene.city.n, p = F.person(trip.pid); if (!p) return null;
-    const m = { kind, x: trip.from % n, y: Math.floor(trip.from / n), d: null, to: null, t: 0, keys: {}, o: [0, 0], goal: [0, 0], fx: [], sp: 0, jam: 0, kt: 0, trip, fade: 0 };
+    const m = { kind, x: trip.from % n, y: Math.floor(trip.from / n), din: null, dout: null, d: [1, 0], to: null, way: null, go: 0, keys: {}, fx: [], sp: 0, jam: 0, kt: 0, trip, fade: 0 };
     if (kind === 'car') {
       const car = carOf(this.scene.city, p.hid); m.id = car.id; m.ride = car.ride; m.v = 0.9 + r() * 0.3; m.side = 0.11; m.scale = 0.28;
       m.beam = this.glow(0, 0, 3.2, 0xfff1cf, 0, 0, 0.26).setTexture('beam').setOrigin(0, 0.5);
@@ -5295,16 +5760,18 @@ export class Net {
     } else { const lk = lookOf(this.scene.city, p); m.id = lk.id; m.look = lk.look; m.v = 0.3 + r() * 0.12; m.side = (r() < 0.5 ? -1 : 1) * 0.3; m.scale = p.age < 13 ? 0.3 : 0.4; }
     m.s = this.scene.add.image(0, 0, 'glow').setScale(m.scale).setVisible(false);
     this.movers.push(m); F.out.set(trip.pid, { code: trip.code, text: trip.text });
-    this.pick(m, r); m.o = m.goal.slice(); m.kk = m.k;
-    m.u = m.x + 0.5 + m.d[0] * m.t + m.o[0]; m.w = m.y + 0.5 + m.d[1] * m.t + m.o[1];
+    this.pick(m); this.place(m); m.kk = headingOf(m.d);
     return m;
   }
-  // the next tile of the way; once there it pulls up (see update). (Or the road was taken away under it.)
+  // The way on from the tile it is on (m.x, m.y), coming in going m.din: the next tile, and the way through this one
+  // (see ways.js). At the end of its trip, or where the road was taken away under it, it pulls in.
   pick(c) {
     const n = this.scene.city.n, cur = c.y * n + c.x, j = cur === c.trip.to || !this.roads.has(K(c.x, c.y)) ? cur : this.folk.next(cur, c.trip.F, c.trip.pid);
-    if (j === cur) { c.park ??= 0; c.d ||= [1, 0]; c.to = [c.x, c.y]; c.t = 0; c.goal = [-c.d[1] * (c.kind === 'car' ? 0.3 : c.side * 1.4), c.d[0] * (c.kind === 'car' ? 0.3 : c.side * 1.4)]; return; }
-    const d = [j % n - c.x, Math.floor(j / n) - c.y]; c.d = d; c.to = [c.x + d[0], c.y + d[1]]; c.t = 0; c.goal = [-d[1] * c.side, d[0] * c.side]; c.k = d[0] === 1 ? 0 : d[1] === 1 ? 2 : d[0] === -1 ? 4 : 6; c.wait = false;
+    c.dout = j === cur ? null : [j % n - c.x, Math.floor(j / n) - c.y]; c.to = c.dout ? [c.x + c.dout[0], c.y + c.dout[1]] : [c.x, c.y];
+    c.way = way(wayThrough(c.din, c.dout, c.side, { walk: c.kind === 'folk', junction: this.cross.has(K(c.x, c.y)) })); c.go = 0;
   }
+  // where it is now on its way, in map tiles (u, w), and the way it faces (d)
+  place(c) { const { p, d } = onWay(c.way, c.go); c.u = c.x + 0.5 + p[0]; c.w = c.y + 0.5 + p[1]; c.d = d; }
   update(dt) {
     const sc = this.scene, view = sc.cameras.main.worldView, all = this.movers, step = Math.min(dt, 0.1), gone = [];
     for (const c of all) {
@@ -5317,26 +5784,26 @@ export class Net {
           else if (c.jam < 6 && ahead > 0.02 && ahead < 0.5 && off < 0.14 && o.d[0] * du + o.d[1] * dv > -0.5) stop = jam = true;
         }
         c.jam = jam || c.jam >= 6 ? c.jam + step : 0; if (c.jam > 7.5) c.jam = 0; // never queue for ever
-        const j = K(c.to[0], c.to[1]);
-        if (this.cross.has(j) && c.t >= 0.25 && c.own !== j) { if (!this.junc.has(j)) { this.junc.set(j, c); c.own = j; } else stop = line = true; }
+        const j = K(c.to[0], c.to[1]); // only one car at a time in a junction: the next waits at the line
+        if (c.dout && this.cross.has(j) && c.go >= c.way.len * 0.4 && c.own !== j) { if (!this.junc.has(j)) { if (c.own) this.junc.delete(c.own); this.junc.set(j, c); c.own = j; } else stop = line = true; }
       }
       if (c.park !== undefined) { stop = true; c.park += step; if (c.park > 1.6) { gone.push(c); continue; } } // there: it pulls in (or they step inside), and is gone
       if (c.fade !== undefined) { c.fade += step * 2; if (c.fade >= 1) c.fade = undefined; }
-      const gx = c.goal[0] - c.o[0], gy = c.goal[1] - c.o[1], gap = Math.hypot(gx, gy), across = !car && gap > 0.04 && c.park === undefined; // a walker rounding a corner
-      if (across) stop = true;
       c.sp += Phaser.Math.Clamp((stop ? 0 : c.v) - c.sp, -(car ? 5 : 9) * step, (car ? 1.6 : 3) * step);
-      c.t += step * c.sp; if (line && c.t > 0.45) { c.t = 0.45; c.sp = 0; }
-      while (c.t >= 1) { c.x = c.to[0]; c.y = c.to[1]; c.t -= 1; this.pick(c); }
-      if (c.own && !(c.own === K(c.to[0], c.to[1]) || (c.own === K(c.x, c.y) && c.t < 0.5))) { this.junc.delete(c.own); c.own = null; }
-      if (gap > 0) { const m = Math.min(1, ((car ? Math.max(0.3, c.sp) * 1.3 : c.v) * step) / gap); c.o[0] += gx * m; c.o[1] += gy * m; }
-      c.u = c.x + 0.5 + c.d[0] * c.t + c.o[0]; c.w = c.y + 0.5 + c.d[1] * c.t + c.o[1];
-      // the way it faces turns a step at a time (leftwards, for a turn right round)
-      const want = across ? ((Math.round(Math.atan2(gy, gx) / (Math.PI / 4)) % 8) + 8) % 8 : c.k; c.kt -= step;
-      if (c.kk !== want && c.kt <= 0) { const turn = ((want - c.kk + 12) % 8) - 4; c.kk = (c.kk + (turn < 0 ? 7 : 1)) % 8; c.kt = car ? 0.08 : 0.05; }
+      c.go += step * c.sp; if (line && c.go > c.way.len * 0.85) { c.go = c.way.len * 0.85; c.sp = 0; }
+      while (c.go >= c.way.len) {
+        if (!c.dout) { c.go = c.way.len; c.park ??= 0; break; } // there: it pulls in (or they step inside)
+        const over = c.go - c.way.len; c.x = c.to[0]; c.y = c.to[1]; c.din = c.dout; this.pick(c); c.go = over;
+      }
+      if (c.own && c.own !== K(c.to[0], c.to[1]) && c.own !== K(c.x, c.y)) { this.junc.delete(c.own); c.own = null; }
+      this.place(c);
+      // the way it faces turns a step at a time, following the curve of its way
+      const want = headingOf(c.d); c.kt -= step;
+      if (c.kk !== want && c.kt <= 0) { const turn = ((want - c.kk + 12) % 8) - 4; c.kk = (c.kk + (turn < 0 ? 7 : 1)) % 8; c.kt = car ? 0.06 : 0.04; }
 
       const p = toScreen(c.u, c.w); p.y -= lift(this.terrain, c.u, c.w);
       if (!(p.x > view.x - 80 && p.x < view.right + 80 && p.y > view.y - 80 && p.y < view.bottom + 80)) { c.s.visible = false; if (car) { c.src.on = 0; c.fxs.forEach((f) => { f.on = 0; }); } continue; }
-      const still = c.sp < 0.03 && !across, anim = car ? (still ? 'idle' : 'drive') : (still ? 'idle' : 'walk');
+      const still = c.sp < 0.03, anim = car ? (still ? 'idle' : 'drive') : (still ? 'idle' : 'walk');
       const n = (car ? CAR_ANIMS : FOLK_ANIMS)[anim], fps = (car ? CAR_FPS : FOLK_FPS)[anim];
       const list = (c.keys[anim + c.kk] ||= car ? ensureCar(sc, c.id, c.ride, anim, c.kk) : ensureFolk(sc, c.id, c.look, anim, c.kk)), key = list[Math.floor(sc.sim * fps) % n];
       c.s.setTexture(key).setOrigin(...folkFeet(key)).setPosition(p.x, p.y).setDepth(3.5 + p.y / 1e5 + 1e-5).setVisible(true).setAlpha(c.park > 0.6 ? Math.max(0, 1.6 - c.park) : c.fade ?? 1); c.lit = c.s.alpha;
@@ -5568,6 +6035,164 @@ export function tint(v, city, x, y) {
 }
 export const css = (v) => `linear-gradient(90deg, ${v.stops.join(', ')})`;
 //# sourceURL=slop-town/src/overlay.js
+// Long jobs in slices. Drawing a map, a town or the catalog takes far longer than one frame, and done in one go it
+// freezes the page: the loading bar stops, the splash card's animation sticks. So a slow job is written as a
+// generator that yields between pieces of work, and pace() runs it a slice at a time: pieces until the slice's
+// time is used up, then a pause for the browser to draw a frame, then the next slice.
+//
+// A piece can yield a number from 0 to 1, how much of the whole job is done, or [share, note] with a word on what
+// is being made ('buildings 12 of 40'); both are handed on to onProgress.
+// drain() runs the same generator in one go, for when there is nothing on screen to keep moving.
+
+// the browser gets a turn: after the next frame where there is one (a page in view), else after a timer
+export const nextTurn = () => new Promise((done) => {
+  if (typeof requestAnimationFrame === 'function' && typeof document !== 'undefined' && document.visibilityState === 'visible') requestAnimationFrame(() => setTimeout(done, 0));
+  else setTimeout(done, 0);
+});
+
+// runs work (a generator) in slices of about budget ms; resolves with what the generator returns.
+//   onProgress(share, note): what the work yields, once per slice, the latest (note: the latest one given)
+//   alive(): asked before each slice; false stops the work (the promise then resolves with undefined)
+//   now, wait: the clock and the pause between slices (for the tests)
+// A piece may also yield a promise, of something being made elsewhere (a picture from a painter: see painters.js):
+// the slice ends there, and the work goes on with what it comes to (as the yield's value) once it is there, or with
+// its error thrown in. The page draws meanwhile.
+const later = (v) => v !== null && typeof v === 'object' && typeof v.then === 'function';
+export async function pace(work, { budget = 10, onProgress, alive = () => true, now = () => performance.now(), wait = nextTurn } = {}) {
+  let note, back = { value: undefined }, end = -Infinity;
+  for (;;) {
+    if (!alive()) { work.return?.(); return undefined; }
+    if (now() >= end) end = now() + budget; // a new slice; else the one a wait broke into goes on
+    let share, owed;
+    for (;;) {
+      const r = 'error' in back ? work.throw(back.error) : work.next(back.value); back = { value: undefined };
+      if (r.done) { if (share !== undefined) onProgress?.(share, note); return r.value; }
+      if (later(r.value)) { owed = r.value; break; }
+      const [s, n] = Array.isArray(r.value) ? r.value : [r.value]; if (typeof s === 'number') share = s; if (n !== undefined) note = n;
+      if (now() >= end) break;
+    }
+    if (share !== undefined) onProgress?.(share, note);
+    if (owed) { try { back = { value: await owed }; } catch (error) { back = { error }; } if (now() < end) continue; }
+    await wait(); end = -Infinity;
+  }
+}
+
+// runs work to the end at once: it must not wait for anything (yield a promise)
+export function drain(work) { for (;;) { const r = work.next(); if (r.done) return r.value; if (later(r.value)) throw new Error('drain: the work waits for something; run it with pace'); } }
+
+// one job as a part of a bigger one: runs work inside another generator, its shares of the work turned into shares
+// of the whole (from a to b); returns what work returns. What it waits for is passed up, and what that comes to (or
+// its error) is passed back down to it.
+export function* part(work, a, b) {
+  const to = (v) => a + (b - a) * v; let back = { value: undefined };
+  for (;;) {
+    const r = 'error' in back ? work.throw(back.error) : work.next(back.value); if (r.done) return r.value;
+    const v = r.value, up = later(v) ? v : typeof v === 'number' ? to(v) : Array.isArray(v) && typeof v[0] === 'number' ? [to(v[0]), v[1]] : v;
+    try { back = { value: yield up }; } catch (error) { back = { error }; }
+  }
+}
+//# sourceURL=slop-town/src/pace.js
+// What a painter paints: the pictures that take longest to make (the ground, the surf, the buildings), by job name.
+// A painter is a worker beside the page (see painters.js): it loads this module, paints the jobs it is sent on
+// OffscreenCanvases and hands back each picture as an ImageBitmap, which the page turns into a texture. The same
+// jobs can be painted on the page itself (paintHere), which is what happens where there are no painters.
+//   ground: (terrain, res, square) → canvas, a square of the ground (art.js)
+//   lap: (terrain, quarter, frame) → canvas, a frame of the surf (art.js)
+//   building, ruin: (spec) → { canvas, normal, foot, lights? }; rubble: (a, b, seed); civic: (spec) (buildings.js, civic.js)
+import { GROUND_JOBS } from 'slop/art.js';
+import { buildingArt, drawRuin } from 'slop/buildings.js';
+import { drawRubble } from 'slop/ruin.js';
+import { drawCivic } from 'slop/civic.js';
+
+export const JOBS = { ...GROUND_JOBS, building: buildingArt, ruin: drawRuin, rubble: drawRubble, civic: drawCivic };
+export const ON_TERRAIN = new Set(['ground', 'lap']); // jobs whose first argument is a map's terrain
+export const paintHere = (kind, ...args) => JOBS[kind](...args);
+
+// A picture as it goes back to the page: every canvas in it an ImageBitmap (moved, not copied: listed in moved).
+// Words that only the catalog uses (a building's description) and the window outlines are left out.
+export function packUp(v, moved) {
+  if (v && typeof v.transferToImageBitmap === 'function') { const b = v.transferToImageBitmap(); moved.push(b); return b; }
+  if (Array.isArray(v)) return v.map((x) => packUp(x, moved));
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) if (k !== 'desc' && k !== 'glow') o[k] = packUp(x, moved); return o; }
+  return v;
+}
+
+// In a painter. It is told each map's terrain once ({ terrain: id, rows }), and keeps the last few; then jobs,
+// { job: id, kind, args } (with a terrain's id in place of the terrain), and answers { job: id, pic } or { job, error }.
+if (typeof document === 'undefined' && typeof WorkerGlobalScope !== 'undefined') {
+  const terrains = new Map();
+  addEventListener('message', ({ data: m }) => {
+    if (m?.terrain !== undefined) { terrains.set(m.terrain, m.rows); if (terrains.size > 3) terrains.delete(terrains.keys().next().value); return; }
+    if (m?.job === undefined) return;
+    try {
+      const args = [...m.args]; if (ON_TERRAIN.has(m.kind)) args[0] = terrains.get(args[0]);
+      const moved = [], pic = packUp(JOBS[m.kind](...args), moved);
+      postMessage({ job: m.job, pic }, moved);
+    } catch (err) { postMessage({ job: m.job, error: String(err?.stack ?? err) }); }
+  });
+}
+//# sourceURL=slop-town/src/paint.js
+// Painters: workers beside the page that paint the slow pictures (see paint.js) on the computer's other cores,
+// several at once, while the page goes on drawing. painters() gives a paint(kind, ...args) function: it returns a
+// promise of the picture, and is marked ahead (it is worth asking for many pictures before they are needed: see
+// inTurn in art.js). Where there can be no painters (an old browser, one core, ?painters=0) it paints on the page,
+// at once, and returns the picture itself.
+// paint.group(name, rank) gives a paint function of its own for one piece of work: its jobs go before those of a
+// higher rank (the default is 1), and paint.drop(name) forgets those not yet started (their promises are rejected).
+//
+// A painter runs boot.js (the only plain script the game has), which loads paint.js and what it imports: from the
+// source tree by their addresses, from a built copy out of the packs the page has already fetched (see boot.js).
+// One that fails to start is let go; if none start, or one fails at a job, the job is painted on the page instead.
+import { paintHere, ON_TERRAIN } from 'slop/paint.js';
+
+export function painters(most = 6) {
+  const here = (kind, ...args) => paintHere(kind, ...args);
+  here.group = () => here; here.drop = () => {};
+  const boot = document.querySelector('script[data-entry]')?.src;
+  const n = Math.min(most, (navigator.hardwareConcurrency || 2) - 1);
+  if (!boot || n < 1 || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return here;
+
+  const queue = [], all = [], ids = new WeakMap(); let nextJob = 0, nextMap = 0;
+  const inline = (j) => { try { j.done(paintHere(j.kind, ...j.args)); } catch (err) { j.fail(err); } };
+  const pump = () => {
+    const ready = all.filter((p) => p.ready);
+    if (!ready.length && all.every((p) => p.gone)) { for (const j of queue.splice(0)) setTimeout(() => inline(j)); return; }
+    for (;;) {
+      const p = ready.filter((q) => !q.gone && q.out.size < 2).sort((a, b) => a.out.size - b.out.size)[0]; // two each, so none waits between jobs
+      if (!p || !queue.length) return;
+      let at = 0; for (let i = 1; i < queue.length; i++) if (queue[i].rank < queue[at].rank) at = i; // the first of the lowest rank
+      const [j] = queue.splice(at, 1), args = [...j.args];
+      if (ON_TERRAIN.has(j.kind)) {
+        let id = ids.get(args[0]); if (id === undefined) ids.set(args[0], (id = nextMap++));
+        if (!p.maps.has(id)) { p.w.postMessage({ terrain: id, rows: args[0] }); p.maps.add(id); }
+        args[0] = id;
+      }
+      j.id = nextJob++; p.out.set(j.id, j); p.w.postMessage({ job: j.id, kind: j.kind, args });
+    }
+  };
+  const letGo = (p) => { if (p.gone) return; p.gone = true; p.w.terminate(); for (const j of p.out.values()) queue.unshift(j); p.out.clear(); pump(); };
+  const pack = globalThis.__slopPack, root = new URL('.', boot).href;
+  for (let i = 0; i < n; i++) {
+    const p = { w: new Worker(boot), ready: false, gone: false, out: new Map(), maps: new Set() };
+    p.w.addEventListener('message', ({ data: m }) => {
+      if (m?.painter === 'ready') { p.ready = true; pump(); return; }
+      if (m?.painter === 'failed') { console.warn('a painter could not start:', m.error); letGo(p); return; }
+      const j = p.out.get(m?.job); if (!j) return;
+      p.out.delete(m.job);
+      if (m.error) { console.warn('a painter failed at a job; painting it here', m.error); setTimeout(() => inline(j)); } else j.done(m.pic);
+      pump();
+    });
+    p.w.addEventListener('error', (e) => { e.preventDefault?.(); console.warn('a painter stopped:', e.message); letGo(p); });
+    p.w.postMessage({ painter: { root, code: pack?.code } });
+    all.push(p);
+  }
+  const asker = (rank, group) => Object.assign((kind, ...args) => new Promise((done, fail) => { queue.push({ kind, args, done, fail, rank, group }); pump(); }), { ahead: true });
+  const paint = asker(1);
+  paint.group = (name, rank = 1) => asker(rank, name);
+  paint.drop = (name) => { for (const j of queue.filter((q) => q.group === name)) { queue.splice(queue.indexOf(j), 1); j.fail(new Error(`${name}: no longer wanted`)); } };
+  return paint;
+}
+//# sourceURL=slop-town/src/painters.js
 // The people of the town. No drawing and no browser here. Every home holds households, every household has members,
 // and every member is somebody: a name, an age, a place in the family, a past, a job to go to and hours to keep.
 //
@@ -5991,7 +6616,7 @@ export class Pops {
 import { rng } from 'slop/iso.js';
 import { kit, C, tone, mix } from 'slop/kit.js';
 
-const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+import { blank as mk } from 'slop/canvas.js';
 const WEED = ['#6f8a3a', '#8a9a45', '#55742f', '#9aa34e', '#7c8f3c'];
 // the lawn colours the kit paints (a pad's top is lit 1.05, a flat patch 1)
 const LAWNS = [C.lawn, C.lawnDry, C.lawnRich].flatMap((h) => [1, 1.05].map((f) => [1, 3, 5].map((i) => Math.min(255, Math.round(parseInt(h.slice(i, i + 2), 16) * f)))));
@@ -7718,3 +8343,68 @@ export function createUi($, on) {
   };
 }
 //# sourceURL=slop-town/src/ui.js
+// The way a car or a walker takes through one road tile: a line of points in the tile, from its middle (u, v), from
+// where it comes in at one edge to where it leaves at another. It keeps to a side of the way it is going: a car to its
+// lane (side about 0.11 of a tile to the right of the middle of the road), a walker to a pavement (side +-0.3).
+//   straight on      a straight line
+//   a turn           a quarter circle round the corner of the tile the road bends about, as the road itself is drawn:
+//                    the lane (or the pavement, inside or outside the bend) follows the curve
+//   a turn or straight on at a junction, on foot
+//                    round the junction's corners on the pavement, and over each street on its zebra crossing, never
+//                    through the middle of the junction (QS: where the corners are)
+//   turning back     round the middle of the tile (a dead end)
+// din: the way it was going coming in (null: it starts here, in the middle of the tile); dout: the way it goes on
+// (null: its trip ends here, and it pulls in to the kerb, or steps off the pavement indoors). Directions are [du, dv]
+// steps to a neighbouring tile.
+export const QS = 0.35;
+const add = (a, b) => [a[0] + b[0], a[1] + b[1]], mul = (a, k) => [a[0] * k, a[1] * k];
+// the side of travel along d, s to its right (in tile space): positive s keeps right
+export const perp = (d, s) => [-d[1] * s, d[0] * s];
+const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+// points round a circle about c, from a to b, the short way (or the long way, with long), every ~0.06 of a tile
+function round(c, a, b, long = false) {
+  const r = Math.hypot(a[0] - c[0], a[1] - c[1]), a0 = Math.atan2(a[1] - c[1], a[0] - c[0]);
+  let sw = Math.atan2(b[1] - c[1], b[0] - c[0]) - a0; while (sw > Math.PI) sw -= 2 * Math.PI; while (sw < -Math.PI) sw += 2 * Math.PI;
+  if (long) sw = sw > 0 ? sw - 2 * Math.PI : sw + 2 * Math.PI;
+  const n = Math.max(2, Math.ceil((Math.abs(sw) * Math.max(r, 0.05)) / 0.06));
+  return Array.from({ length: n + 1 }, (_, i) => [c[0] + Math.cos(a0 + (sw * i) / n) * r, c[1] + Math.sin(a0 + (sw * i) / n) * r]);
+}
+// the four corners of a junction a walker goes round, in order round the square
+const CORNERS = [[-QS, -QS], [QS, -QS], [QS, QS], [-QS, QS]];
+const cornerOf = (p) => CORNERS.findIndex((c) => Math.sign(c[0]) === Math.sign(p[0]) && Math.sign(c[1]) === Math.sign(p[1]));
+
+export function wayThrough(din, dout, side, { walk = false, junction = false, kerb = walk ? side * 1.4 : 0.3 } = {}) {
+  const d0 = din ?? dout ?? [1, 0];
+  const E = din ? add(mul(din, -0.5), perp(din, side)) : perp(d0, side); // where it comes in
+  if (!dout) return [E, add(perp(d0, side), mul(d0, din ? -0.05 : 0.02)), add(mul(d0, din ? 0.15 : 0.12), perp(d0, kerb))]; // pulling in
+  const X = add(mul(dout, 0.5), perp(dout, side)); // where it leaves
+  if (!din) return [E, X];
+  if (walk && junction) { // round the corners, crossing each street on its zebra
+    const s = Math.sign(side) || 1, a = cornerOf(add(mul(din, -QS), perp(din, s * QS))), b = cornerOf(add(mul(dout, QS), perp(dout, s * QS)));
+    const fwd = (b - a + 4) % 4, step = fwd <= 2 ? 1 : -1, out = [E];
+    for (let i = a, n = 0; n < 5; i = (i + step + 4) % 4, n++) { out.push(CORNERS[i]); if (i === b) break; }
+    return [...out, X];
+  }
+  if (same(din, dout)) return [E, X];
+  if (same(din, mul(dout, -1))) { // turning back: round the middle of the tile, the far side first
+    const a = perp(din, side), b = perp(dout, side), mid = mul(din, Math.max(Math.abs(side), 0.12));
+    return [E, ...round([0, 0], a, mid).slice(0, -1), ...round([0, 0], mid, b), X];
+  }
+  return round(add(mul(din, -0.5), mul(dout, 0.5)), E, X); // a bend: round the corner the road turns about
+}
+
+// A way with its length: { pts, at: [distance to each point], len }.
+export function way(pts) {
+  const at = [0]; for (let i = 1; i < pts.length; i++) at.push(at[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  return { pts, at, len: at.at(-1) };
+}
+// where on a way, s along it: { p: [u, v], d: [du, dv] the way it is facing there (a unit step) }
+export function along(w, s) {
+  const { pts, at } = w; let i = 1; while (i < pts.length - 1 && at[i] < s) i++;
+  const a = pts[i - 1], b = pts[i], L = at[i] - at[i - 1] || 1, k = Math.max(0, Math.min(1, (s - at[i - 1]) / L));
+  const d = [b[0] - a[0], b[1] - a[1]], m = Math.hypot(d[0], d[1]) || 1;
+  return { p: [a[0] + d[0] * k, a[1] + d[1] * k], d: [d[0] / m, d[1] / m] };
+}
+// the nearest of the eight headings a sprite is drawn at for a facing [du, dv] (0: +u, 2: +v, 4: -u, 6: -v)
+export const headingOf = (d) => ((Math.round(Math.atan2(d[1], d[0]) / (Math.PI / 4)) % 8) + 8) % 8;
+//# sourceURL=slop-town/src/ways.js
