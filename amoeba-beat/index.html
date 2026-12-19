@@ -43,6 +43,8 @@
   #card { background: linear-gradient(140deg, rgba(255,255,255,.2), rgba(255,255,255,.04) 55%, rgba(255,255,255,.12)), rgba(8,10,38,.62); position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: calc(470 * var(--u)); box-sizing: border-box;
           padding: calc(26 * var(--u)) calc(20 * var(--u)); border-radius: calc(26 * var(--u)); text-align: center; opacity: 0;
           transition: opacity .2s; pointer-events: none; }
+  #save { pointer-events: auto; margin-top: calc(14 * var(--u)); padding: .35em .9em; border-radius: 99px; border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.12); color: #fff; cursor: pointer;
+          font: 700 max(12px, calc(15 * var(--u))) / 1.2 ui-rounded, system-ui, sans-serif; }
   #card h1 { margin: 0; font: 800 max(28px, calc(52 * var(--u))) / 1.1 ui-rounded, system-ui, sans-serif; }
   #card p { margin: calc(9 * var(--u)) 0 0; font: 800 max(13px, calc(18 * var(--u))) / 1.25 ui-rounded, system-ui, sans-serif; }
   .pop { position: absolute; transform: translate(-50%, -100%); white-space: nowrap; pointer-events: none; opacity: 0;
@@ -612,7 +614,9 @@
   let fast = false;                                       // a fast lab run: nothing is drawn or heard
   let lab = null;                                         // the lab run in hand (its step clock, input script), or null for a person's game
   let labCause = "";
-  const clock = () => (lab ? lab.t : A.now());            // seconds: the audio's clock for a person, steps counted for a lab run
+  let take = null;                                        // a person's run under ?lab=1: its seed, step clock and the turns they made. Null otherwise
+  const sitting = [];                                     // the finished takes of this sitting, as record() gives them
+  const clock = () => (lab ? lab.t : take ? take.t : A.now());            // seconds: the audio's clock for a person, steps counted for a lab run
   const nowSec = () => (fast ? 0 : performance.now() / 1000);
 
   // The body a run starts with. Short ones sit in a row; a long one is folded back and forth up the board, a row apart so the
@@ -678,7 +682,7 @@
 
   function begin(keepLab) {
     if (state === "dying" || (state === "over" && performance.now() - overAt < 700)) return;
-    if (keepLab !== true) { lab = null; fast = false; dice = rnd; resetKnobs(); }   // a person starting a game leaves any lab run behind
+    if (keepLab !== true) { lab = null; take = null; fast = false; dice = rnd; resetKnobs(); if (LAB_ON) startTake(); }   // a person starting a game leaves any lab run behind
     cardEl.style.transitionDuration = ""; A.sadStop();
     A.start(); playAt = performance.now();
     reset(); rec("begin", { score, len: snake.length });
@@ -686,11 +690,12 @@
     setState("play");
   }
 
-  function turn(name) { if (state === "play") queueTurn(name); }
-  function queueTurn(name) {
+  function turn(name) { if (state === "play" && queueTurn(name) && take) take.inputs.push([take.n, name]); }
+  function queueTurn(name) {                                // true if the turn was taken
     const d = DIRS[name], last = queue.length ? queue[queue.length - 1] : dir;
-    if ((d.x === last.x && d.y === last.y) || (d.x === -last.x && d.y === -last.y) || queue.length >= 2) return;
+    if ((d.x === last.x && d.y === last.y) || (d.x === -last.x && d.y === -last.y) || queue.length >= 2) return false;
     queue.push(d);
+    return true;
   }
 
   function step() {
@@ -767,7 +772,7 @@
     const s = {
       size: N, body: snake.map((c) => [c.x, c.y]), heading: nameOf(dir), queue: queue.map(nameOf), blob: { x: food.x, y: food.y, value: fruitPoints() },
       score, eaten, combo, tempo: bpmFor(eaten, K), next: { score: carry.score, eaten: carry.eaten, len: carry.len },
-      step: lab ? lab.n : 0, t: lab ? lab.t : 0, done: dead,
+      step: (lab || take || { n: 0 }).n, t: (lab || take || { t: 0 }).t, done: dead,
     };
     if (dead) s.cause = labCause;
     return s;
@@ -794,14 +799,20 @@
     dice = (n) => Math.floor(rng() * n);
     carry = from;
     lab = { t: 0, n: 0, inputs: [], finish: null, wall: false, next: 0 };
+    take = null;
   }
 
   // Moves one step and counts it, the fatal one too. The time it took is the tempo's, so it is the same on every run.
-  function advance() { step(); lab.n++; lab.t += 30 / bpmFor(eaten, K); }
+  function advance() { const r = lab || take; step(); r.n++; r.t += 30 / bpmFor(eaten, K); }
 
   // What the frame loop calls for each beat: a person's step, or a lab run's, which first takes the inputs due before this step.
   function tick() {
-    if (!lab) return step();
+    if (!lab) {
+      if (!take) return step();
+      advance();                                              // a person's step under the hook, counted like a lab run's
+      if (dead) finishTake();
+      return;
+    }
     if (dead) return;
     while (lab.inputs.length && lab.inputs[0][0] <= lab.n) queueTurn(lab.inputs.shift()[1]);
     advance();
@@ -840,8 +851,43 @@
     });
   }
 
+  // A person's run under the hook: a fresh seed, the step clock, and every turn that was taken, by the step it took effect on. What is saved
+  // is what reset({ seed, knobs, start }) and step() (or watch with inputs) need to play it again to the same end.
+  const copy = (x) => JSON.parse(JSON.stringify(x));
+  function startTake() {
+    const seed = Math.floor(Math.random() * 2 ** 31), rng = mulberry32(seed);
+    dice = (n) => Math.floor(rng() * n);
+    take = { seed, t: 0, n: 0, inputs: [], start: { score: carry.score, eaten: carry.eaten, len: carry.len }, knobs: copy(K) };
+  }
+  function finishTake() {
+    sitting.push(copy({ game: "amoeba-beat", version: 1, seed: take.seed, knobs: take.knobs, start: take.start, inputs: take.inputs, final: { score, steps: take.n, t: take.t, cause: labCause } }));
+    take = null;
+  }
+  const record = () => (sitting.length ? copy(sitting[sitting.length - 1]) : null);
+  // Saved as a data: link, so nothing is fetched and no blob: address is made: it works under a page policy that allows only the page's own files.
+  function download(name, data) {
+    const a = document.createElement("a");
+    a.href = "data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(data)); a.download = name; a.click();
+  }
+  const saveRun = () => { const r = record(); if (r) download("amoeba-beat-" + r.seed + ".json", r); };
+  const saveSitting = () => { if (sitting.length) download("amoeba-beat-sitting.json", { game: "amoeba-beat", version: 1, runs: copy(sitting) }); };
+  // R saves the last run, Shift+R the sitting. True if the key was ours.
+  function labKey(e) {
+    if (!LAB_ON || (e.key !== "r" && e.key !== "R") || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (!e.repeat) (e.shiftKey ? saveSitting : saveRun)();
+    return true;
+  }
+  function labCardButton(card) {                              // the game-over card's save button: only under ?lab=1
+    if (!LAB_ON) return null;
+    const b = document.createElement("button");
+    b.id = "save"; b.type = "button"; b.tabIndex = -1; b.hidden = true; b.textContent = "save this run (R)";
+    b.addEventListener("click", (e) => { e.stopPropagation(); saveRun(); b.blur(); });
+    card.appendChild(b);
+    return b;
+  }
+
   if (LAB_ON) {
-    window.__lab = { version: 1, game: "amoeba-beat", actions: ACTIONS.slice(), knobs: JSON.parse(JSON.stringify(KNOBS)), reset: labReset, step: labStep, state: labState, watch: labWatch };
+    window.__lab = { version: 1, game: "amoeba-beat", actions: ACTIONS.slice(), knobs: JSON.parse(JSON.stringify(KNOBS)), reset: labReset, step: labStep, state: labState, watch: labWatch, record };
   }
 
   // ---------------------------------------------------------------- backdrop (the page behind the glass)
@@ -1275,7 +1321,7 @@
   const $ = (id) => document.getElementById(id);
   const scoreEl = $("score"), bpmEl = $("bpm"), eqCv = $("eq"), eqx = eqCv.getContext("2d"), fx = $("fx"), field = $("field"), perfEl = $("perf");
   const runsEl = $("runs");
-  const dimEl = $("dim"), cardEl = $("card"), cardLines = [cardEl.querySelector("h1"), $("l1"), $("l2"), $("l3")];
+  const dimEl = $("dim"), cardEl = $("card"), cardLines = [cardEl.querySelector("h1"), $("l1"), $("l2"), $("l3")], saveEl = labCardButton(cardEl);
   const edgeEls = { up: field.querySelector(".edge.up"), down: field.querySelector(".edge.down"), left: field.querySelector(".edge.left"), right: field.querySelector(".edge.right") };
   const edgeAnim = {};
   let hudKey = "", touchy = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
@@ -1344,6 +1390,7 @@
     const lines = CARDS[next] && CARDS[next]();
     if (lines) lines.forEach(([text, color], k) => { cardLines[k].textContent = text; cardLines[k].style.color = color; });
     cardEl.style.opacity = dimEl.style.opacity = lines ? "1" : "0";
+    if (saveEl) saveEl.hidden = !(next === "over" && record());
   }
 
   function updateHud() {                                        // text only changes when the numbers do
@@ -1431,6 +1478,7 @@
     turn(name);
   }
   addEventListener("keydown", (e) => {
+    if (labKey(e)) return;
     if (e.key === "m" || e.key === "M") { toggleMute(); return; }
     if (e.key === "e" || e.key === "E") { toggleCalm(); return; }
     if (e.key === "l" || e.key === "L") { saveLog(); return; }
@@ -1448,7 +1496,7 @@
   // a quick tap pauses, resumes or starts. After dying, the first moment is ignored so a swipe still in flight can't restart the game.
   let g = null;
   addEventListener("pointerdown", (e) => {
-    if (e.target.closest && e.target.closest("#ctl, #info, #about")) return;
+    if (e.target.closest && e.target.closest("#ctl, #info, #about, #save")) return;
     if (e.pointerType === "touch" && !touchy) { touchy = true; setState(state); }
     g = { x: e.clientX, y: e.clientY, t: performance.now(), swiped: false };
   });
