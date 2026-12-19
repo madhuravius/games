@@ -6,6 +6,7 @@
 import { MAP } from 'slop/config.js';
 import { rng, toScreen, edge } from 'slop/iso.js';
 import { tone } from 'slop/kit.js';
+import { SUN } from 'slop/shade.js';
 
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 const add = (scene, key, c) => { if (!scene.textures.exists(key)) scene.textures.addCanvas(key, c); };
@@ -226,7 +227,7 @@ export class Air {
       const p = toScreen(c.x0 + c.dx * dist - c.dy * wob, c.y0 + c.dy * dist + c.dx * wob), h = o.h + (c.kind === 'jet' ? 0 : Math.sin(now * 1.3 + c.ph) * 4);
       const key = `${c.kind}${c.k}f${Math.floor(now * (o.fps || 1)) % o.frames}`;
       c.s.setTexture(key).setOrigin(...FEET[key]).setPosition(p.x, p.y - h).setAlpha(skyAlpha(high, h) * edge(p.x, p.y - h, 0.5));
-      c.sh?.setPosition(p.x + h * 0.45, p.y + h * 0.15).setAlpha(0.16 * edge(p.x + h * 0.45, p.y + h * 0.15, 0.5));
+      c.sh?.setPosition(p.x + h * SUN.x, p.y + h * SUN.y).setAlpha(0.16 * SUN.k * edge(p.x + h * SUN.x, p.y + h * SUN.y, 0.5)); // away from the sun
       if (c.pts && now - c.last >= TRAIL.every) { // a new point behind each engine, where it is now
         c.last = now;
         o.trail.forEach((q, i) => { const [ox, oy] = offset(c.kind, c.k, q); c.pts[i].push({ x: p.x + ox, y: p.y - h + oy, t: now }); });
@@ -584,22 +585,27 @@ export function drawRuin(spec) {
   return { ...abandoned(b, h & 0xfffff), desc: b.desc + ' · abandoned' };
 }
 const ruins = new Map();
-const addTexture = (scene, key, b) => { if (scene.textures.exists(key)) scene.textures.remove(key); const t = scene.textures.addCanvas(key, b.canvas); if (b.normal) t?.setDataSource?.(b.normal); };
+// a picture's texture, with its normal map, and its height map as a second texture (key|h: see shade.js)
+export const addTexture = (scene, key, b) => {
+  for (const k of [key, key + '|h']) if (scene.textures.exists(k)) scene.textures.remove(k);
+  const t = scene.textures.addCanvas(key, b.canvas); if (b.normal) t?.setDataSource?.(b.normal);
+  if (b.height) scene.textures.addCanvas(key + '|h', b.height);
+};
 // The textures below are made once per look, from pictures painted here or handed in already painted (art: what the
 // matching *Art function returns, made by a painter beside the page: see painters.js).
 // The texture of a lot's building once abandoned, made once per look like buildingTexture. Returns { key, foot }.
 export const ruinKey = (spec) => 'ruin:' + JSON.stringify(spec);
 export function ruinTexture(scene, spec, art) {
   const key = ruinKey(spec);
-  if (!scene.textures.exists(key) || !ruins.has(key)) { const b = art ?? drawRuin(spec); addTexture(scene, key, b); ruins.set(key, b.foot); }
-  return { key, foot: ruins.get(key) };
+  if (!scene.textures.exists(key) || !ruins.has(key)) { const b = art ?? drawRuin(spec); addTexture(scene, key, b); ruins.set(key, { foot: b.foot, cast: b.cast ?? [] }); }
+  return { key, ...ruins.get(key) };
 }
 // The texture of a fallen building on a lot of a by b tiles (a along the map's x axis). Returns { key, foot }.
 export const rubbleKey = (a, b, seed = 1) => `rubble:${a}x${b}:${seed}`;
 export function rubbleTexture(scene, a, b, seed = 1, art) {
   const key = rubbleKey(a, b, seed);
-  if (!scene.textures.exists(key) || !ruins.has(key)) { const d = art ?? drawRubble(a, b, seed); addTexture(scene, key, d); ruins.set(key, d.foot); }
-  return { key, foot: ruins.get(key) };
+  if (!scene.textures.exists(key) || !ruins.has(key)) { const d = art ?? drawRubble(a, b, seed); addTexture(scene, key, d); ruins.set(key, { foot: d.foot, cast: [] }); }
+  return { key, ...ruins.get(key) };
 }
 
 const feet = new Map();
@@ -620,7 +626,7 @@ export function buildingArt(spec) {
     });
     lights.push(c);
   }
-  return { canvas: b.canvas, normal: b.normal, foot: b.foot, lights: lights.length ? lights : null };
+  return { canvas: b.canvas, normal: b.normal, height: b.height, foot: b.foot, lights: lights.length ? lights : null, cast: b.cast ?? [] };
 }
 // The texture for a spec, made once and shared by every building that looks the same. Returns { key, foot, lights }:
 // lights are the keys of its two night pictures (see buildingArt), or null.
@@ -631,7 +637,7 @@ export function buildingTexture(scene, spec, art) {
     const b = art ?? buildingArt(spec), lights = [];
     addTexture(scene, key, b);
     for (const [v, c] of (b.lights ?? []).entries()) { const lk = `${key}:lit${v}`; if (scene.textures.exists(lk)) scene.textures.remove(lk); scene.textures.addCanvas(lk, c); lights.push(lk); }
-    feet.set(key, { foot: b.foot, lights: lights.length ? lights : null });
+    feet.set(key, { foot: b.foot, lights: lights.length ? lights : null, cast: b.cast ?? [] });
   }
   return { key, ...feet.get(key) };
 }
@@ -1374,7 +1380,7 @@ function* rest() {
   let g;
   yield; g = section('Trees and plants', 'Drawn at 2× and shown at half size. Trees grow in stands (round trees and pines keep apart), bushes at the woods\' edges, tufts and flowers in the open. All sway a little.');
   const plants = [
-    ['tree0', 'round tree, green', 'Broadleaf: trunk and two three-tone balls of leaves, lit from the upper left, with a shadow to the lower right.'],
+    ['tree0', 'round tree, green', 'Broadleaf: trunk and two three-tone balls of leaves, lit from the upper left. Its shadow is cast in the game, away from wherever the sun is.'],
     ['tree1', 'round tree, teal', 'Same tree in the teal palette.'], ['tree2', 'round tree, lime', 'Same tree in the lime palette.'],
     ['tree3', 'pine, deep', 'Three stacked cones, light left half and dark right half.'], ['tree4', 'pine, bright', 'Same pine in the brighter palette.'],
     ['bush', 'bush', 'Two small leaf balls.'], ['tuft', 'grass tuft', 'Three pale blades; also the only decor near shores.'],
@@ -1383,7 +1389,7 @@ function* rest() {
   plants.forEach(([k, name, desc], i) => card(g, { id: `T${i + 1}`, name, key: k, desc, c: tex.get(k), scale: 0.5, foot: FOOT[k] }));
 
   chapter('sky');
-  yield; g = section('Birds', `Little 3D models in the iso view, like the aircraft, drawn in ${BIRD_DIRS} headings so they turn smoothly as they circle. Frame 0 is wings out, frame 1 wings raised; they alternate when flapping and hold frame 0 to glide. Each has a shadow (the model flattened), shown in game at 16% opacity on the ground below. Unlike the aircraft they stay solid when you zoom in.`);
+  yield; g = section('Birds', `Little 3D models in the iso view, like the aircraft, drawn in ${BIRD_DIRS} headings so they turn smoothly as they circle. Frame 0 is wings out, frame 1 wings raised; they alternate when flapping and hold frame 0 to glide. Each has a shadow (the model flattened), shown in game at 16% opacity on the ground, thrown away from the sun. Unlike the aircraft they stay solid when you zoom in.`);
   const about = { swift: 'Slim dark swift with a forked tail; quick wingbeats. Pairs loop the map edge.', crow: 'Dark crow with a fanned tail. Pairs loop the map edge (instead of swifts).', gull: 'White gull with dark wingtips and a yellow beak; circles over the biggest water.', heron: 'Big grey heron, legs trailing; circles a pond.', hawk: 'Brown hawk with a pale head; soars slow circles over land.' };
   let i = 0;
   const lab = (k) => String(k);
@@ -3244,7 +3250,9 @@ export function drawHome(spec) {
     for (let k = 0; k < spec.storeys; k++) for (let i = 0; i < n; i++) {
       const s = a0 + len * (i + 1) / (n + 1), z = 2 + k * 13 + 6.5;
       if (k === 0 && side === spec.door && i === n - 1) { // the door takes the last ground floor slot
-        K.panel(b, side, s - 0.095, s + 0.095, 2, 12.2, spec.trim); K.panel(b, side, s - 0.075, s + 0.075, 2, 11.2, spec.doorCol); continue;
+        K.panel(b, side, s - 0.095, s + 0.095, 2, 12.2, spec.trim); K.panel(b, side, s - 0.075, s + 0.075, 2, 11.2, spec.doorCol);
+        K.steps(side, s - 0.08, s + 0.08, (side === 'u' ? hw : hd) + 0.03, 2, -spec.drop, spec.base); // down from the plinth to the ground
+        continue;
       }
       K.win(b, side, s, z, 0.07, 3.2, { trim: spec.trim, glass: spec.glass });
     }
@@ -3786,17 +3794,26 @@ function generate(seed) {
 // Elevation. Every tile corner has a whole-number height level (0..MAXL), and corners next to each other (diagonals
 // too) never differ by more than one, so the land only ever steps up or down one level at a time: no cliffs. Water is
 // level 0 and so is every tile next to water, so shores, lakes and rivers stay flat. Inland, the target height is
-// domain-warped noise (ridges and valleys that wander), and how hilly a map is varies by seed.
+// domain-warped noise kept low and broad, so most of the land is flat, with a few gentle rises of a level or two
+// (how hilly a map is varies a little by seed).
 function heights(t, seed) {
-  const n = t.length, N = n + 1, h = new Int8Array(N * N), s = seed + 313, amp = 0.7 + rng(s)() * 0.7;
+  const n = t.length, N = n + 1, h = new Int8Array(N * N), s = seed + 313, amp = 0.55 + rng(s)() * 0.45;
   const wet = (x, y) => t[Math.max(0, Math.min(n - 1, y))][Math.max(0, Math.min(n - 1, x))] === 'w';
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     let shore = false;
     for (let j = y - 2; j <= y + 1 && !shore; j++) for (let i = x - 2; i <= x + 1; i++) if (wet(i, j)) { shore = true; break; }
     if (shore) continue;
     const wu = x + (noise(x * 0.04, y * 0.04, s + 3) - 0.5) * 16, wv = y + (noise(x * 0.04, y * 0.04, s + 4) - 0.5) * 16;
-    const H = noise(wu * 0.05, wv * 0.05, s) * 0.65 + noise(wu * 0.11, wv * 0.11, s + 1) * 0.25 + noise(x * 0.22, y * 0.22, s + 2) * 0.1;
-    h[y * N + x] = Math.max(0, Math.min(MAXL, Math.round((H - 0.3) * 14 * amp)));
+    const H = noise(wu * 0.04, wv * 0.04, s) * 0.75 + noise(wu * 0.09, wv * 0.09, s + 1) * 0.25; // broad and smooth: wide flats, a few rises
+    h[y * N + x] = Math.max(0, Math.min(MAXL, Math.floor(Math.max(0, H - 0.46) * 9 * amp)));
+  }
+  for (let pass = 0; pass < 3; pass++) { // no lone bumps or thin ridges: a corner with few neighbours as high as itself comes down
+    const was = h.slice();
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const l = was[y * N + x]; if (!l) continue; let up = 0;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const X = x + i, Y = y + j; if ((i || j) && X >= 0 && Y >= 0 && X < N && Y < N && was[Y * N + X] >= l) up++; }
+      if (up < 5) h[y * N + x] = l - 1;
+    }
   }
   for (let changed = true; changed;) { // pull every corner down to at most one above its lowest neighbour
     changed = false;
@@ -3850,7 +3867,7 @@ export const C = {
 export const CARS = ['#ff5d73', '#3fb6ff', '#ffd23f', '#f6f7ff', '#7a5cff', '#2fbf8f', '#ff8a3d'];
 export const LEAVES = ['#3fb86a', '#2fa39b', '#6cc04a'];
 
-export function kit(fu, fv, turn = false, zMax = 80, zMin = 0) { // zMax / zMin: room above and below the ground, in px
+export function kit(fu, fv, turn = false, zMax = 80, zMin = 24) { // zMax / zMin: room above and below the ground, in px (empty rows are cropped off)
   const half = (fu + fv) / 2, M = 12, W = Math.ceil(half * 64 * S + M * 2), OX = W / 2;
   const OY = Math.ceil(M + zMax * S + half * 16 * S), H = Math.ceil(OY + half * 16 * S + M + zMin * S);
   const c = blank(W, H);
@@ -3863,7 +3880,36 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 0) { // zMax / zMin:
   const norm = (nu, nv, nz) => { const sx = (nu - nv) * 0.707, sy = nz * 0.6 - (nu + nv) * 0.32, sz = (nu + nv) * 0.64 + nz * 0.8, m = Math.hypot(sx, sy, sz) || 1; return `rgb(${enc(sx / m)},${enc(sy / m)},${enc(sz / m)})`; };
   nctx.fillStyle = norm(0, 0, 1); nctx.fillRect(0, 0, W, H);
   const nfill = (P, col) => { nctx.fillStyle = col; nctx.beginPath(); P.forEach((p, i) => nctx[i ? 'lineTo' : 'moveTo'](...xy(p))); nctx.closePath(); nctx.fill(); };
+  // And a height map, for the finest shadows (see shade.js): every face writes how high each of its pixels is above the
+  // lot's ground, in red ((z + HZ) / 2, so a pad's sides below the ground fit too), green and blue full (the game tints
+  // them with the ground's height and the building's mark). Written pixel by pixel, not as a canvas gradient, which
+  // the browser dithers. What no face covers (ground, signs) is at the ground.
+  const HZ = 40, red = (z) => Math.max(0, Math.min(255, Math.round((z + HZ) / 2)));
+  let hd = null; // (W x H x 4, made with the first face)
+  const hfill = (P) => {
+    const s = P.map(xy); let best = 0, A = 0, B = 0;
+    for (let i = 1; i + 1 < P.length; i++) { // the affine z(x, y) of the face, from its widest triangle
+      const e1 = [s[i][0] - s[0][0], s[i][1] - s[0][1]], e2 = [s[i + 1][0] - s[0][0], s[i + 1][1] - s[0][1]], det = e1[0] * e2[1] - e1[1] * e2[0];
+      if (Math.abs(det) <= Math.abs(best)) continue;
+      const d1 = P[i][2] - P[0][2], d2 = P[i + 1][2] - P[0][2]; best = det; A = (d1 * e2[1] - d2 * e1[1]) / det; B = (e1[0] * d2 - e2[0] * d1) / det;
+    }
+    if (Math.abs(best) < 1e-6) return;
+    hd ??= new Uint8ClampedArray(W * H * 4);
+    const C0 = P[0][2] - A * s[0][0] - B * s[0][1]; let y0 = Infinity, y1 = -Infinity;
+    for (const p of s) { y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+    for (let y = Math.max(0, Math.ceil(y0 - 0.5)); y <= Math.min(H - 1, Math.floor(y1 - 0.5)); y++) { // (the face is convex: one run of pixels a row)
+      const yc = y + 0.5; let xa = Infinity, xb = -Infinity;
+      for (let i = 0; i < s.length; i++) { const p = s[i], q = s[(i + 1) % s.length]; if ((p[1] <= yc) === (q[1] <= yc)) continue; const x = p[0] + (q[0] - p[0]) * (yc - p[1]) / (q[1] - p[1]); xa = Math.min(xa, x); xb = Math.max(xb, x); }
+      for (let x = Math.max(0, Math.ceil(xa - 0.5)); x <= Math.min(W - 1, Math.floor(xb - 0.5)); x++) { const k = (y * W + x) * 4; hd[k] = red(A * (x + 0.5) + B * yc + C0); hd[k + 1] = hd[k + 2] = hd[k + 3] = 255; }
+    }
+  };
   const glow = []; // every window's glass, as screen quads: the night lights are made from these
+  // What throws a shadow (see shade.js): every solid as its points, [x, y, z] with x and y in tiles from the lot's middle
+  // along the map's axes (turned already) and z in px above its ground. A solid lower than LOW px casts nothing worth drawing.
+  const cast = [], LOW = 3;
+  const caster = (P) => { if (Math.max(...P.map((p) => p[2])) >= LOW) cast.push(P.map((p) => { const q = T(p); return [+q[0].toFixed(3), +q[1].toFixed(3), +q[2].toFixed(1)]; })); };
+  // ways onto the lot: paths and drives that reach its front edges, [side, s0, s1, drive]; and the pad's drop (see pad)
+  const ways = []; let padDrop = null;
   const xy = (p) => [OX + (p[0] - p[1]) * 32 * S, OY + (p[0] + p[1]) * 16 * S - p[2] * S];
   const fill = (P, col) => { ctx.fillStyle = col; ctx.beginPath(); P.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](...xy(p))); ctx.closePath(); ctx.fill(); };
   const poly = (P, col) => fill(P.map(T), col);
@@ -3879,14 +3925,14 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 0) { // zMax / zMin:
     if (n[0] + n[1] + 32 * n[2] <= 1e-9) return 0;
     const N = [n[0], n[1], n[2] * ZW], m = Math.hypot(...N), [x, y, z] = N.map((v) => v / m);
     const f = z * z * 1.05 + y * y * (y > 0 ? 0.9 : 1.08) + x * x * (x > 0 ? 0.74 : 1.1);
-    fill(P, typeof col === 'function' ? col(f) : tone(col, f)); nfill(P, norm(x, y, z)); return f;
+    fill(P, typeof col === 'function' ? col(f) : tone(col, f)); nfill(P, norm(x, y, z)); hfill(P); return f;
   };
   // A box: its visible faces, the top in its own colour. Returns its bounds and the light on its +u and +v walls.
   const box = (u0, u1, v0, v1, z0, z1, col, top = col) => {
     const cc = [(u0 + u1) / 2, (v0 + v1) / 2, (z0 + z1) / 2], q = (z) => [[u0, v0, z], [u1, v0, z], [u1, v1, z], [u0, v1, z]];
     const a = q(z0), b = q(z1), f = [];
     for (let i = 0; i < 4; i++) f[i] = face([a[i], a[(i + 1) % 4], b[(i + 1) % 4], b[i]], col, cc);
-    face(b, top, cc);
+    face(b, top, cc); caster([...a, ...b]);
     return { u0, u1, v0, v1, z0, z1, u: f[1], v: f[2] };
   };
   // A flat shape on a wall of box b: side 'u' (the +u wall; s runs along v) or 'v' (the +v wall; s runs along u).
@@ -3944,6 +3990,7 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 0) { // zMax / zMin:
     const cR = m([0, 0, ze + (top - ze) / 3]);
     for (const [P] of planes) face(P, (f) => tone(col, f * 0.62), cR, -1.6);
     for (const [P, cl] of planes) face(P, cl, cR);
+    caster(planes.flatMap(([P]) => P));
     return { top, ze, D, m, z: (a) => top - (top - ze) * (Math.abs(a) / D) }; // z(a): roof height a tiles from the ridge
   };
   // A flat roof: a rim (parapet) round an inset darker deck. Returns the deck height.
@@ -3957,6 +4004,7 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 0) { // zMax / zMin:
     const ring = (z, rr = r) => Array.from({ length: n }, (_, i) => [cu + Math.cos((i / n) * Math.PI * 2) * rr, cv + Math.sin((i / n) * Math.PI * 2) * rr, z]);
     const a = ring(z0), b = ring(z1), cc = [cu, cv, (z0 + z1) / 2];
     for (let i = 0; i < n; i++) face([a[i], a[(i + 1) % n], b[(i + 1) % n], b[i]], col, cc);
+    caster(cap ? [...a, [cu, cv, z1 + cap]] : [...a, ...b]);
     if (top === null) return; // null: no top, for a band round a taller cylinder
     if (!cap) { face(b, top, cc); return; }
     const ap = [cu, cv, z1 + cap], ccap = [cu, cv, z1 + cap / 3];
@@ -3965,15 +4013,22 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 0) { // zMax / zMin:
   // A mound (a low cone) for piles of scrap, gravel or coal.
   const pile = (cu, cv, r, z, h, col) => cyl(cu, cv, r, z, z + 0.01, col, col, 9, h);
   // A flat rectangle on the ground (or any height), lit as a top.
-  const rect = (u0, u1, v0, v1, z, col, f = 1) => poly([[u0, v0, z], [u1, v0, z], [u1, v1, z], [u0, v1, z]], tone(col, f));
+  // One laid on the lot's ground (z about 1) that runs out to its +v or +u edge is a way in: a path or a yard's mouth.
+  const rect = (u0, u1, v0, v1, z, col, f = 1) => {
+    if (z >= 1 && z < 1.1) { // (a thin strip, like the lines across a plaza, is not a way in; a broad one is a yard, for vehicles)
+      if (v1 >= fv / 2 - 0.06 && u1 - u0 >= 0.08 && u1 - u0 < 1.4) ways.push(['v', u0, u1, u1 - u0 > 0.6]);
+      else if (u1 >= fu / 2 - 0.06 && v1 - v0 >= 0.08 && v1 - v0 < 1.4) ways.push(['u', v0, v1, v1 - v0 > 0.6]);
+    }
+    poly([[u0, v0, z], [u1, v0, z], [u1, v1, z], [u0, v1, z]], tone(col, f));
+  };
   // A car park or yard: a kerb round an asphalt floor (o.col), o.bays bays marked along one long side (o.row 0: the low
   // side, 1: the high side; o.line their colour), and driveways out to the lot's +u or +v edge (o.out 'u' or 'v') at
   // o.at (one place or a list), o.w wide: the ways in. Lots never carry roads, so a park stays off the far edges.
   const park = (u0, u1, v0, v1, o = {}) => {
     const k = 0.03, e = 0.035, col = o.col ?? C.asphalt, kerb = o.kerb ?? C.concrete, w = o.w ?? 0.26, ats = [].concat(o.at ?? []);
-    const mouth = (s, g, z, cl) => (o.out === 'u' ? rect(u1 - 0.01, fu / 2 - e, s - w / 2 - g, s + w / 2 + g, z, cl) : rect(s - w / 2 - g, s + w / 2 + g, v1 - 0.01, fv / 2 - e, z, cl));
+    const mouth = (s, g, z, cl) => (o.out === 'u' ? poly([[u1 - 0.01, s - w / 2 - g, z], [fu / 2 - e, s - w / 2 - g, z], [fu / 2 - e, s + w / 2 + g, z], [u1 - 0.01, s + w / 2 + g, z]], tone(cl, 1)) : poly([[s - w / 2 - g, v1 - 0.01, z], [s + w / 2 + g, v1 - 0.01, z], [s + w / 2 + g, fv / 2 - e, z], [s - w / 2 - g, fv / 2 - e, z]], tone(cl, 1)));
     rect(u0 - k, u1 + k, v0 - k, v1 + k, 1.02, kerb); for (const s of ats) mouth(s, k, 1.02, kerb);
-    rect(u0, u1, v0, v1, 1.03, col); for (const s of ats) mouth(s, 0, 1.03, col);
+    rect(u0, u1, v0, v1, 1.03, col); for (const s of ats) { mouth(s, 0, 1.03, col); ways.push([o.out === 'u' ? 'u' : 'v', s - w / 2, s + w / 2, true]); }
     if (!o.bays) return;
     const alongU = u1 - u0 >= v1 - v0, d = o.depth ?? 0.2, lc = o.line ?? C.line;
     for (let i = 0; i <= o.bays; i++) {
@@ -3982,11 +4037,40 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 0) { // zMax / zMin:
     }
   };
   // The lot's raised ground: a slab from the lowest corner of the lot (drop below) up to z=1, inset by m.
-  const pad = (drop, top, side = C.stone, m = 0.035) => { box(-fu / 2 + m, fu / 2 - m, -fv / 2 + m, fv / 2 - m, -drop, 1, side, top); return 1; };
+  // Where it stands proud of the ground (on a slope), each way in gets steps down to the ground, or a ramp for a drive:
+  // see ingress, which done() calls once everything else is drawn.
+  const pad = (drop, top, side = C.stone, m = 0.035) => { box(-fu / 2 + m, fu / 2 - m, -fv / 2 + m, fv / 2 - m, -drop, 1, side, top); padDrop = { drop, side, edge: m }; return 1; };
+  // Steps out from the +v (or +u) wall at e (tiles from the middle), across s0..s1, from z1 down to z0. Drawn from the
+  // wall outward, each tread lower than the last, so each hides the riser behind it.
+  const steps = (side, s0, s1, e, z1, z0, col = C.concrete) => {
+    const rise = z1 - z0, n = Math.max(1, Math.round(rise / 2.6)), run = 0.045, at = (s, d, z) => (side === 'v' ? [s, e + d, z] : [e + d, s, z]);
+    const bx = (d, z) => { const p = [at(s0, 0, z0), at(s1, d, z)]; box(Math.min(p[0][0], p[1][0]), Math.max(p[0][0], p[1][0]), Math.min(p[0][1], p[1][1]), Math.max(p[0][1], p[1][1]), z0, z, col, tone(col, 1.04)); };
+    for (let i = 1; i <= n; i++) bx(i * run, z1 - (rise * (i - 1)) / n);
+  };
+  // A ramp for a drive: a wedge out from the wall at e, across s0..s1, falling from z1 at the wall to z0.
+  const ramp = (side, s0, s1, e, z1, z0, col = C.asphalt, wall = C.stone) => {
+    const L = Math.min(0.34, 0.06 + (z1 - z0) * 0.024), at = (s, d, z) => (side === 'v' ? [s, e + d, z] : [e + d, s, z]);
+    const c = side === 'v' ? [(s0 + s1) / 2, e + L / 3, z0 + (z1 - z0) / 3] : [e + L / 3, (s0 + s1) / 2, z0 + (z1 - z0) / 3];
+    face([at(s0, 0, z1), at(s0, L, z0), at(s0, 0, z0)], wall, c); face([at(s1, 0, z1), at(s1, L, z0), at(s1, 0, z0)], wall, c);
+    face([at(s0, 0, z1), at(s1, 0, z1), at(s1, L, z0), at(s0, L, z0)], col, c);
+  };
+  // the ways in, once the lot is drawn: only where the pad stands proud of the ground
+  const ingress = () => {
+    if (!padDrop || padDrop.drop <= 0) return;
+    const { drop, edge } = padDrop, seen = [];
+    for (const [side, a, b, drive] of ways) {
+      const mid = (a + b) / 2, w = Math.min(b - a, drive ? 0.5 : 0.16), s0 = mid - w / 2, s1 = mid + w / 2;
+      if (seen.some(([sd, m]) => sd === side && Math.abs(m - mid) < 0.2)) continue; seen.push([side, mid]);
+      const e = (side === 'v' ? fv : fu) / 2 - edge;
+      if (drive) ramp(side, s0, s1, e, 1, -drop); else steps(side, s0, s1, e, 1, -drop);
+    }
+  };
+  // the points of an upright octagonal prism, standing in for something round when it casts a shadow
+  const ring = (u, v, r, z0, z1) => [z0, z1].flatMap((z) => Array.from({ length: 8 }, (_, i) => [u + Math.cos(i * Math.PI / 4) * r, v + Math.sin(i * Math.PI / 4) * r, z]));
   // A round tree, s times the usual size, standing at (u, v, z).
   const tree = (u, v, z, s = 1, col = LEAVES[0]) => {
     const [x, y] = xy(T([u, v, z]));
-    ctx.fillStyle = 'rgba(20,24,60,0.18)'; ctx.beginPath(); ctx.ellipse(x + 5 * s, y + 1, 11 * s, 4.5 * s, 0, 0, Math.PI * 2); ctx.fill();
+    caster(ring(u, v, 0.13 * s, z + 4 * s, z + 15 * s));
     ctx.fillStyle = C.trunk; ctx.fillRect(x - 1.7 * s, y - 13 * s, 3.4 * s, 13 * s);
     circle(x + 1.5 * s, y - 19 * s, 10.5 * s, tone(col, 0.78)); circle(x - 1.5 * s, y - 21 * s, 9 * s, tone(col, 1));
     circle(x - 4.5 * s, y - 25 * s, 3.6 * s, tone(col, 1.28));
@@ -3994,6 +4078,7 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 0) { // zMax / zMin:
   // A slim cypress, for smart gardens.
   const cypress = (u, v, z, s = 1, col = '#2f8f5a') => {
     const [x, y] = xy(T([u, v, z]));
+    caster(ring(u, v, 0.07 * s, z + 2 * s, z + 15 * s));
     ctx.fillStyle = C.trunk; ctx.fillRect(x - 1.2 * s, y - 5 * s, 2.4 * s, 5 * s);
     ctx.fillStyle = tone(col, 0.8); ctx.beginPath(); ctx.ellipse(x, y - 17 * s, 6 * s, 14 * s, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = tone(col, 1.1); ctx.beginPath(); ctx.ellipse(x - 1.6 * s, y - 18 * s, 3.6 * s, 12 * s, 0, 0, Math.PI * 2); ctx.fill();
@@ -4024,15 +4109,26 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 0) { // zMax / zMin:
     circle(x, y, 3, '#dfe3f3');
   };
   // Crops off empty rows at the top; returns the canvas and its ground point (the lot's middle) as a fraction.
+  // Crops off empty rows at the top and the bottom; returns the canvas and its ground point (the lot's middle) as a
+  // fraction, and what casts a shadow.
   const done = () => {
-    const d = ctx.getImageData(0, 0, W, H).data; let top = 0;
+    ingress();
+    const d = ctx.getImageData(0, 0, W, H).data; let top = 0, bot = H;
     scan: for (; top < H; top++) for (let x = 0; x < W; x++) if (d[(top * W + x) * 4 + 3]) break scan;
-    top = Math.max(0, top - 2);
-    const o = blank(W, H - top); o.getContext('2d').drawImage(c, 0, -top);
-    const on = blank(W, H - top); on.getContext('2d').drawImage(nc, 0, -top);
-    return { canvas: o, normal: on, foot: [OX / W, (OY - top) / (H - top)], glow: glow.map((q) => q.map(([x, y]) => [x, y - top])) };
+    scan2: for (; bot > top; bot--) for (let x = 0; x < W; x++) if (d[((bot - 1) * W + x) * 4 + 3]) break scan2;
+    top = Math.max(0, top - 2); bot = Math.max(Math.min(H, bot + 2), OY + 1); const h = bot - top;
+    const o = blank(W, h); o.getContext('2d').drawImage(c, 0, -top);
+    const on = blank(W, h); on.getContext('2d').drawImage(nc, 0, -top);
+    // the height map: unpainted pixels at the ground, and only where the picture is
+    const oh = blank(W, h), hx = oh.getContext('2d'), im = hx.createImageData(W, h), o4 = im.data, g = red(0);
+    for (let y = 0; y < h; y++) for (let x = 0; x < W; x++) {
+      const k = ((y + top) * W + x) * 4, j = (y * W + x) * 4; if (d[k + 3] < 128) continue;
+      o4[j] = hd && hd[k + 3] ? hd[k] : g; o4[j + 1] = o4[j + 2] = o4[j + 3] = 255;
+    }
+    hx.putImageData(im, 0, 0);
+    return { canvas: o, normal: on, height: oh, foot: [OX / W, (OY - top) / h], glow: glow.map((q) => q.map(([x, y]) => [x, y - top])), cast };
   };
-  return { ctx, fu, fv, hu: fu / 2, hv: fv / 2, xy: (p) => xy(T(p)), poly, face, box, panel, win, wins, ribbon, awning, roof, flatRoof, cyl, pile, rect, park, pad, tree, cypress, car, smoke, turbine, done };
+  return { ctx, fu, fv, hu: fu / 2, hv: fv / 2, xy: (p) => xy(T(p)), poly, face, box, panel, win, wins, ribbon, awning, roof, flatRoof, cyl, pile, rect, park, pad, steps, ramp, tree, cypress, car, smoke, turbine, done };
 }
 //# sourceURL=slop-town/src/kit.js
 // Things that move or grow on the island: grass tufts, trees, bushes, water ripples, lapping surf and birds.
@@ -4042,6 +4138,7 @@ import { rng, toScreen, noise, lift, edge } from 'slop/iso.js';
 import { bakeLapSteps } from 'slop/art.js';
 import { drain } from 'slop/pace.js';
 import { loft, plate, mirror, shift, part, drawModel } from 'slop/air.js';
+import { SUN } from 'slop/shade.js';
 
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 const add = (scene, key, c) => { if (!scene.textures.exists(key)) scene.textures.addCanvas(key, c); };
@@ -4052,8 +4149,12 @@ const ball = (ctx, x, y, r, [d, m, l]) => {
   ctx.fillStyle = m; ctx.beginPath(); ctx.arc(x - r * 0.2, y - r * 0.24, r, 0, 7); ctx.fill();
   ctx.fillStyle = l; ctx.beginPath(); ctx.arc(x - r * 0.46, y - r * 0.52, r * 0.68, 0, 7); ctx.fill(); ctx.restore();
 };
-// shadow thrown on the ground, down and to the right
-const cast = (ctx, x, y, rx) => { ctx.fillStyle = 'rgba(14,30,70,.24)'; ctx.beginPath(); ctx.ellipse(x + rx * 0.6, y + rx * 0.12, rx, rx * 0.36, 0.12, 0, 7); ctx.fill(); };
+// What each throws a shadow with (see shade.js), at size 1: an upright ring of points round its leaves (r tiles across,
+// from z0 to z1 px up) and, for a pine, the tip of its cone.
+const ring = (r, z0, z1) => [z0, z1].flatMap((z) => Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4) * r, Math.sin(i * Math.PI / 4) * r, z]));
+const CASTS = { round: [ring(0.26, 15, 37)], pine: [[...ring(0.22, 6, 6), [0, 0, 43]]], bush: [ring(0.22, 2, 11)] };
+const castOf = (key) => (key === 'bush' ? CASTS.bush : key === 'tree3' || key === 'tree4' ? CASTS.pine : key.startsWith('tree') ? CASTS.round : null);
+const sized = (cast, k) => cast.map((P) => P.map(([u, v, z]) => [u * k, v * k, z * k]));
 const trunk = (ctx, x, y0, y1) => { ctx.fillStyle = '#8b5a3c'; ctx.fillRect(x - 3.5, y0, 7, y1 - y0); ctx.fillStyle = '#6b4130'; ctx.fillRect(x, y0, 3.5, y1 - y0); };
 const LEAF = [['#1f8a5b', '#35b36c', '#72d680'], ['#15786f', '#22a58b', '#5fd3aa'], ['#4c9c3c', '#7ec64e', '#b6e26c']];
 const PINE = [['#126a58', '#27a07a', '#4cc394'], ['#1b7a4c', '#34ad62', '#66cf7c']];
@@ -4095,17 +4196,17 @@ export const drawBird = (kind, k, f, shadow = false) => drawModel(birdModel(BIRD
 export function makeLifeArt(scene) {
   let c, x;
   LEAF.forEach((pal, i) => { // round trees
-    c = mk(72, 92); x = c.getContext('2d'); cast(x, 30, 84, 22); trunk(x, 30, 50, 84);
+    c = mk(72, 92); x = c.getContext('2d'); trunk(x, 30, 50, 84);
     ball(x, 44, 44, 13, pal); ball(x, 30, 31, 26, pal); add(scene, 'tree' + i, c);
   });
   PINE.forEach(([d, m, l], i) => { // pines: three stacked cones, light half and dark half
-    c = mk(60, 104); x = c.getContext('2d'); cast(x, 24, 92, 18); trunk(x, 24, 76, 92);
+    c = mk(60, 104); x = c.getContext('2d'); trunk(x, 24, 76, 92);
     [[80, 20], [59, 16], [39, 12]].forEach(([y, w], k) => {
       x.fillStyle = d; x.beginPath(); x.moveTo(24, y - 34); x.lineTo(24 + w, y); x.quadraticCurveTo(24, y + 6, 24 - w, y); x.fill();
       x.fillStyle = k === 2 ? l : m; x.beginPath(); x.moveTo(24, y - 34); x.lineTo(24 - w, y); x.quadraticCurveTo(18, y + 4, 22, y + 2); x.fill();
     }); add(scene, 'tree' + (3 + i), c);
   });
-  c = mk(56, 40); x = c.getContext('2d'); cast(x, 26, 32, 18); ball(x, 17, 23, 10, LEAF[0]); ball(x, 32, 20, 13, LEAF[0]); add(scene, 'bush', c);
+  c = mk(56, 40); x = c.getContext('2d'); ball(x, 17, 23, 10, LEAF[0]); ball(x, 32, 20, 13, LEAF[0]); add(scene, 'bush', c);
   c = mk(24, 20); x = c.getContext('2d'); x.lineCap = 'round'; x.lineWidth = 3; x.strokeStyle = '#a9ee8e';
   for (const [dx, h] of [[-7, 11], [0, 16], [7, 10]]) { x.beginPath(); x.moveTo(12, 18); x.quadraticCurveTo(12, 18 - h / 2, 12 + dx, 18 - h); x.stroke(); } add(scene, 'tuft', c);
   ['#ffffff', '#ffd85a', '#ff8fb3'].forEach((col, i) => { // a few flowers
@@ -4126,6 +4227,7 @@ export class Life {
   constructor(scene) { this.scene = scene; this.items = []; this.waves = []; this.laps = []; this.birds = []; this.tiles = new Map(); this.lapKeys = []; }
 
   clear() {
+    for (const it of this.items) if (it.cast) this.scene.shade?.drop(it.id);
     for (const o of [...this.items, ...this.waves, ...this.birds, ...this.laps]) { o.sh?.destroy(); (o.s || o).destroy(); }
     for (const k of this.lapKeys) if (this.scene.textures.exists(k)) this.scene.textures.remove(k);
     this.items = []; this.waves = []; this.birds = []; this.laps = []; this.lapKeys = []; this.tiles.clear();
@@ -4139,8 +4241,9 @@ export class Life {
     const grass = (x, y) => at(x, y)[0] === 'g', allLand = (x, y) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]].every(([a, b]) => at(x + a, y + b) !== 'w');
     const allWater = (x, y) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]].every(([a, b]) => at(x + a, y + b) === 'w');
     const put = (key, x, y, u, v, depth, amp, sp, size = 1) => {
-      const p = toScreen(x + u, y + v); p.y -= lift(terrain, x + u, y + v); const img = sc.add.image(p.x, p.y, key).setOrigin(...FOOT[key]).setScale(0.5 * size).setDepth(depth + p.y / 1e5);
-      const it = { s: img, key: `${x},${y}`, ph: r() * 6.28, amp, sp, hidden: false };
+      const p = toScreen(x + u, y + v), base = lift(terrain, x + u, y + v); p.y -= base; const img = sc.add.image(p.x, p.y, key).setOrigin(...FOOT[key]).setScale(0.5 * size).setDepth(depth + p.y / 1e5);
+      const it = { s: img, key: `${x},${y}`, ph: r() * 6.28, amp, sp, hidden: false, id: 'd' + this.items.length, cast: castOf(key) && sized(castOf(key), size), base };
+      if (it.cast) sc.shade?.set(it.id, p.x, p.y, it.cast, img, { kind: 'tree', base });
       this.items.push(it); (this.tiles.get(it.key) || this.tiles.set(it.key, []).get(it.key)).push(it);
     };
     const spot = () => 0.15 + r() * 0.7;
@@ -4205,7 +4308,10 @@ export class Life {
 
   // hide decor on tiles that have been zoned
   sync(zones) {
-    for (const [k, list] of this.tiles) for (const it of list) it.hidden = zones.has(k);
+    for (const [k, list] of this.tiles) for (const it of list) {
+      const hide = zones.has(k); if (hide === it.hidden) continue; it.hidden = hide;
+      if (it.cast) { if (hide) this.scene.shade?.drop(it.id); else this.scene.shade?.set(it.id, it.s.x, it.s.y, it.cast, it.s, { kind: 'tree', base: it.base }); }
+    }
   }
 
   update(t) {
@@ -4232,7 +4338,8 @@ export class Life {
       const f = Math.sin(t * 0.4 + b.ph) > o.glide ? Math.floor((t * o.flap + b.ph) % 2) : 0; // now and then it glides
       const key = `${b.kind}${k}f${f}`, skey = `${b.kind}S${k}f${f}`;
       b.s.setTexture(key).setOrigin(...BIRD_FEET[key]).setPosition(p.x, p.y - b.h + Math.sin(t * 1.1 + b.ph) * 4).setAlpha(edge(p.x, p.y - b.h, 0.3, 1.5));
-      b.sh.setTexture(skey).setOrigin(...BIRD_FEET[skey]).setPosition(p.x + b.h * 0.45, p.y + b.h * 0.15).setAlpha(0.16 * edge(p.x + b.h * 0.45, p.y + b.h * 0.15, 0.3, 1.5));
+      const sx = p.x + b.h * SUN.x, sy = p.y + b.h * SUN.y; // its shadow, away from the sun
+      b.sh.setTexture(skey).setOrigin(...BIRD_FEET[skey]).setPosition(sx, sy).setAlpha(0.16 * SUN.k * edge(sx, sy, 0.3, 1.5));
     }
   }
 }
@@ -4320,7 +4427,7 @@ export function packLots(zones, terrain, seed, { keep = [], cap, front } = {}) {
 import Phaser from 'phaser';
 import { COLORS, ZONES, MAP, TW, TH, LH, MAXL } from 'slop/config.js';
 import { toScreen, toTile, inBounds, makeTerrain, parseSeed, rng, corner, quad, lift, level, edge } from 'slop/iso.js';
-import { lotSpec, buildingTexture, ruinTexture, rubbleTexture, buildingKey, ruinKey, rubbleKey } from 'slop/buildings.js';
+import { lotSpec, buildingTexture, ruinTexture, rubbleTexture, buildingKey, ruinKey, rubbleKey, addTexture } from 'slop/buildings.js';
 import { span } from 'slop/lots.js';
 import { City } from 'slop/sim.js';
 import { loadJSON } from 'slop/data.js';
@@ -4337,6 +4444,7 @@ import { createHud, fmt } from 'slop/hud.js';
 import { createUi } from 'slop/ui.js';
 import { view as viewOf, tint } from 'slop/overlay.js';
 import { skyTint } from 'slop/sky.js';
+import { Shade, Auto, LEVELS } from 'slop/shade.js';
 import { Night, makeGlowArt, MAX_LIGHTS } from 'slop/night.js';
 import { Net } from 'slop/net.js';
 import { carOf, lookOf } from 'slop/looks.js';
@@ -4374,6 +4482,17 @@ const GROUND_RES = matchMedia('(max-width: 720px), (max-height: 520px)').matches
 const typing = () => document.activeElement?.tagName === 'INPUT' && document.activeElement.type !== 'range' && document.activeElement.type !== 'checkbox';
 const hud = createHud($, typing);
 const debug = createDebug($); // Settings: show debug info
+// Settings: how fine the shadows are, one of LEVELS or auto (the finest the device keeps up with: see Auto in shade.js)
+const SHADOWS = 'slop-town-shadows';
+const shadows = { pref: (() => { try { const v = localStorage.getItem(SHADOWS); return v === 'auto' || LEVELS.includes(v) ? v : 'auto'; } catch { return 'auto'; } })(), auto: new Auto('medium'), shown: '' };
+const shadowLevel = (dt) => (shadows.pref === 'auto' ? shadows.auto.tick(dt) : shadows.pref);
+const NAMES = { off: 'Off', low: 'Low', medium: 'Medium', high: 'High' };
+function wireShadows() {
+  const box = $('opt-shadows'); box.value = shadows.pref;
+  box.addEventListener('change', () => { shadows.pref = box.value; try { localStorage.setItem(SHADOWS, box.value); } catch { /* no room */ } });
+}
+// the auto choice says which level it has settled on
+function showShadows(level) { if (shadows.shown === level) return; shadows.shown = level; const o = $('opt-shadows')?.querySelector('option[value=auto]'); if (o) o.textContent = `Auto (${NAMES[level]})`; }
 const ui = createUi($, { pops: (p) => bus.dispatchEvent(new CustomEvent('pops', { detail: p })), goto: (x, y) => bus.dispatchEvent(new CustomEvent('goto', { detail: [x, y] })), spot: () => bus.dispatchEvent(new Event('spot')), links: (l) => bus.dispatchEvent(new CustomEvent('links', { detail: l })), clock: () => hud.clock(), car: (hid) => bus.car?.(hid) ?? null, focus: (pid) => bus.dispatchEvent(new CustomEvent('focus', { detail: pid })), view: (k) => bus.dispatchEvent(new CustomEvent('view', { detail: k })), change: () => bus.dispatchEvent(new Event('change')) });
 const poly = (g, pts, color, a = 1) => { g.fillStyle(color, a).beginPath().moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) g.lineTo(p[0], p[1]); g.closePath().fillPath(); };
 // a tile's raised corners, pulled in toward its middle by k
@@ -4414,8 +4533,8 @@ function badgeOf(scene, pid, entry, age) {
 const civicFeet = new Map();
 function civicTexture(scene, spec, art) {
   const key = 'civ:' + JSON.stringify(spec);
-  if (!scene.textures.exists(key) || !civicFeet.has(key)) { const b = art ?? drawCivic(spec); if (scene.textures.exists(key)) scene.textures.remove(key); scene.textures.addCanvas(key, b.canvas)?.setDataSource(b.normal); civicFeet.set(key, b.foot); }
-  return { key, foot: civicFeet.get(key) };
+  if (!scene.textures.exists(key) || !civicFeet.has(key)) { const b = art ?? drawCivic(spec); addTexture(scene, key, b); civicFeet.set(key, { foot: b.foot, cast: b.cast ?? [] }); }
+  return { key, ...civicFeet.get(key) };
 }
 // A lot's texture as it stands (a site and a building look the same; abandoned and fallen ones have their own). { key, foot, lights }
 function lotTexture(scene, L) { return lotLook(L).make(scene); }
@@ -4480,7 +4599,7 @@ class Town extends Phaser.Scene {
     this.pipeGfx = this.add.graphics().setDepth(5.3).setVisible(false);
     this.halo = this.add.image(0, 0, 'glow').setVisible(false).setBlendMode(Phaser.BlendModes.ADD).setLighting(false); this.halos = []; this.halo2 = this.add.image(0, 0, 'glow').setVisible(false).setBlendMode(Phaser.BlendModes.ADD).setLighting(false); this.badge = this.add.image(0, 0, 'glow').setVisible(false).setOrigin(0.5, 1).setScale(0.5).setDepth(5.7).setLighting(false); this.focus = null; this.lit = null; this.links = []; // the golden glow on whatever the pointer is over
     this.hover = this.add.graphics().setDepth(5.5); this.pinGfx = this.add.graphics().setDepth(5.45); // what a tool would do, or what is pointed at; and what was clicked on to keep its details open
-    this.sites = new Sites(this); this.fires = new Fires(this); this.pops = new Pops(this); this.life = new Life(this); this.air = new Air(this, Math.floor(Math.random() * 1e9)); this.sea = new Sea(this, Math.floor(Math.random() * 1e9));
+    this.shade = new Shade(this); this.sites = new Sites(this); this.fires = new Fires(this); this.pops = new Pops(this); this.life = new Life(this); this.air = new Air(this, Math.floor(Math.random() * 1e9)); this.sea = new Sea(this, Math.floor(Math.random() * 1e9));
     this.dim.push(this.air.g, this.sea.g, this.sea.top);
     this.addClouds(); this.addFrame();
     if (Q.has('debug')) window.town = this;
@@ -4603,7 +4722,7 @@ class Town extends Phaser.Scene {
   // shows a map made by prepare(), in place of the one on screen: as much of it as has been made
   enter(w, record = true) {
     ++this.turns; // the map going stops being dressed, if it still was
-    this.terrain = w.terrain; this.seedNum = w.num; this.seedText = w.seed; this.clearBuilds(); this.life.clear();
+    this.terrain = w.terrain; this.shade.setGround(w.terrain, lift); this.seedNum = w.num; this.seedText = w.seed; this.clearBuilds(); this.life.clear();
     for (const c of this.chunks) c.destroy();
     this.chunks = [];
     const keep = new Set(w.ground.map(([k]) => k)); // the old map's pictures go with it, all it had made
@@ -4732,7 +4851,7 @@ class Town extends Phaser.Scene {
     const rate = this.held ? 0 : hud.rate(); // held: the splash town is still being put up (see load)
     this.sim = (this.sim || 0) + dt * rate; // the world's own clock: everything that moves runs on it, so Pause stops it and 3x speeds it up
     const sdt = dt * rate;
-    { const tint = skyTint(this.demo ? (DEMO_DUSK + (this.demoT += this.held ? 0 : dt) / DEMO_DAY) % 1 : hud.phase()); debug.part('cars and walkers', () => this.net.update(sdt)); this.nav.update(this.sim, this.air, this.sea); debug.part('lights', () => this.night.update(tint, dt)); this.air.craft?.s.setTint(tint); debug.part('windows', () => this.lightWindows(this.sim)); const a = 1 - 0.6 * this.night.dark; for (const g of this.dim) g.setAlpha(a); this.sky?.(tint); }
+    { const phase = this.demo ? (DEMO_DUSK + (this.demoT += this.held ? 0 : dt) / DEMO_DAY) % 1 : hud.phase(), tint = skyTint(phase); debug.part('cars and walkers', () => this.net.update(sdt)); debug.part('shadows', () => { const lv = shadowLevel(dt); this.shade.setLevel(lv); showShadows(this.shade.level); this.shade.update(phase); }); this.nav.update(this.sim, this.air, this.sea); debug.part('lights', () => this.night.update(tint, dt)); this.air.craft?.s.setTint(tint); debug.part('windows', () => this.lightWindows(this.sim)); const a = 1 - 0.6 * this.night.dark; for (const g of this.dim) g.setAlpha(a); this.sky?.(tint); }
     const blink = 0.65 + 0.35 * Math.sin(time / 260); for (const m of this.marks.values()) m.setAlpha(blink);
     this.glow(this.lit, 0.8 + 0.2 * Math.sin(time / 320)); debug.part('who is picked out', () => this.follow(dt, time));
     if (!this.demo && (this.saveT += dt) > 15) { this.saveT = 0; debug.part('saving', () => this.save()); }
@@ -4983,9 +5102,11 @@ class Town extends Phaser.Scene {
   // the cars and people on the streets: whoever is out at this hour (see Net.streets). Asked again every second or so.
   traffic() { this.streetT = 0; this.net.streets(this.clock(), { most: this.demo ? { car: 70, folk: 60 } : { car: 60, folk: 50 } }); }
   civic(c) {
-    const { spec, hi } = civicLook(this.terrain, c), { key, foot } = civicTexture(this, spec);
+    const { spec, hi } = civicLook(this.terrain, c), { key, foot, cast } = civicTexture(this, spec);
     const p = toScreen(c.x + c.a / 2, c.y + c.b / 2); p.y -= hi * LH;
-    const img = this.add.image(p.x, p.y, key).setOrigin(...foot).setScale(0.5).setDepth(3.5 + p.y / 1e5); this.civs.set(c.id, img); return img;
+    const img = this.add.image(p.x, p.y, key).setOrigin(...foot).setScale(0.5).setDepth(3.5 + p.y / 1e5); this.civs.set(c.id, img);
+    const id = 'c' + c.id; this.shade.set(id, p.x, p.y, cast, img, { kind: 'building', base: hi * LH, lot: [c.x, c.y, c.a, c.b] }); img.once('destroy', () => this.shade.drop(id, img));
+    return img;
   }
   syncCivics() {
     const keep = new Set();
@@ -5017,9 +5138,10 @@ class Town extends Phaser.Scene {
     this.sites.sync(city, this.builds); this.fires.sync(city, this.builds);
   }
   building(L) {
-    const { key, foot, lights } = lotTexture(this, L);
+    const { key, foot, lights, cast } = lotTexture(this, L);
     const p = toScreen(L.x + L.a / 2, L.y + L.b / 2); p.y -= L.hi * LH; const depth = 3.5 + p.y / 1e5;
     const img = this.add.image(p.x, p.y, key).setOrigin(...foot).setScale(0.5).setDepth(depth);
+    this.shade.set(L.key, p.x, p.y, cast, img, { kind: 'building', base: L.hi * LH, lot: [L.x, L.y, L.a, L.b] }); img.once('destroy', () => this.shade.drop(L.key, img)); // (only its own: a new look for the lot may already stand)
     if (L.state === 'building') img.setTint(0xc8cbe0);
     if (lights && L.state === 'built') this.windows(img, lights, depth, L);
     return img;
@@ -5462,7 +5584,7 @@ function wireUi() {
   $('opt-vol').addEventListener('input', (e) => { music.setVolume(e.target.value / 100); if (music.state.muted) { music.setMuted(false); paint(); } });
   paint();
 }
-wireUi();
+wireUi(); wireShadows();
 
 new Phaser.Game({
   type: Phaser.AUTO, parent: 'game', transparent: false, backgroundColor: COLORS.bg,
@@ -5633,7 +5755,6 @@ const along = (a, l) => !!a && straight(a) && l.length > 0 && l.every((s) => !!D
 function lampArt(scene) {
   if (scene.textures.exists('lamp')) return;
   const c = document.createElement('canvas'); c.width = 36; c.height = 100; const x = c.getContext('2d');
-  x.fillStyle = 'rgba(14,30,70,.24)'; x.beginPath(); x.ellipse(18, 94, 10, 3.5, 0, 0, 7); x.fill();
   x.fillStyle = '#4a4f73'; x.fillRect(16, 14, 4, 82); x.fillStyle = '#6a7099'; x.fillRect(16, 14, 1.6, 82);
   x.fillStyle = '#4a4f73'; x.fillRect(16, 12, 14, 3.5);
   x.fillStyle = '#2b2f4f'; x.beginPath(); x.roundRect(24, 14, 11, 6, 2); x.fill();
@@ -5641,19 +5762,30 @@ function lampArt(scene) {
   scene.textures.addCanvas('lamp', c);
 }
 const LAMP_HEAD = [29.5 / 36, 19.5 / 100], LAMP_FOOT = [18 / 36, 94 / 100];
+// What casts a shadow (see shade.js): [x, y, z] points, x and y in tiles from the foot, z in px up. A lamp post is its
+// pole and its arm (which reaches out to the right on the screen: along +x, -y); a person, a slim upright prism;
+// a car, a box turned to its heading (k, eighths of a turn).
+const LAMP_CAST = [[[-0.015, -0.015, 0], [0.015, 0.015, 0], [-0.015, -0.015, 41], [0.015, 0.015, 41]], [[0, 0, 40], [0.11, -0.11, 40], [0, 0, 42], [0.11, -0.11, 42]]];
+const FOLK_CAST = [[0, 1, 2, 3, 4, 5].flatMap((i) => [0, 13].map((z) => [Math.cos(i * 1.047) * 0.035, Math.sin(i * 1.047) * 0.035, z]))];
+const CARS_CAST = Array.from({ length: 8 }, (_, k) => {
+  const a = k * Math.PI / 4, c = Math.cos(a), s = Math.sin(a);
+  return [[-0.14, 0.14].flatMap((l) => [-0.075, 0.075].flatMap((w) => [0, 7].map((z) => [l * c - w * s, l * s + w * c, z])))];
+});
+const carCast = (k) => CARS_CAST[((k % 8) + 8) % 8];
 
 export class Net {
   constructor(scene) { this.scene = scene; this.objs = []; this.srcs = []; this.movers = []; this.tiles = new Map(); this.made = {}; lampArt(scene); }
   clear() {
     for (const o of this.objs) o.destroy();
+    for (const id of this.shades) this.scene.shade?.drop(id); this.shades = [];
     for (const s of this.srcs) this.scene.night.remove(s);
     for (const c of this.movers) { c.s.destroy(); for (const o of c.fx) o.destroy(); if (c.src) this.scene.night.remove(c.src); c.fxs?.forEach((f) => this.scene.night.sources.delete(f)); }
     this.folk?.out.clear();
     this.objs = []; this.srcs = []; this.movers = []; this.tiles.clear(); this.rr = null; this.made = {};
   }
   get folk() { return this.scene.city?.folk; } // the town's people: everybody on the street is one of them (see People.moving)
-  tex(key, draw) { const sc = this.scene; if (!sc.textures.exists(key)) { const b = draw(); sc.textures.addCanvas(key, b.canvas); this.feet[key] = b.foot; } return key; }
-  feet = {};
+  tex(key, draw) { const sc = this.scene; if (!sc.textures.exists(key)) { const b = draw(); sc.textures.addCanvas(key, b.canvas); this.feet[key] = b.foot; this.casts[key] = b.cast; } return key; }
+  feet = {}; casts = {}; shades = []; // the ids of the shadows it has handed to the scene's shade
   glow(x, y, depth, color, sx, sy, a = 1) { // an additive soft spot, shining only at night (see Night)
     const g = this.scene.add.image(x, y, 'glow').setScale(sx, sy).setTint(color).setDepth(depth).setBlendMode(Phaser.BlendModes.ADD).setLighting(false).setAlpha(0);
     this.objs.push(g); return Object.assign(g, { glowAlpha: a });
@@ -5684,7 +5816,10 @@ export class Net {
   // loading card is up. shown(img): each piece and lamp post as it is put down; order: the road tiles in the order to lay them.
   *lay(terrain, roads, power, seed, shown = () => {}, order = roads) {
     this.clear(); const sc = this.scene; this.terrain = terrain; this.roads = roads; this.cross = new Set(); this.junc = new Map();
-    const put = (key, x, y, base, depth) => { const p = toScreen(x + 0.5, y + 0.5); p.y -= base * LH; const img = sc.add.image(p.x, p.y, key).setOrigin(...this.feet[key]).setScale(0.5).setDepth(depth + p.y / 1e5); this.objs.push(img); shown(img); };
+    const put = (key, x, y, base, depth) => {
+      const p = toScreen(x + 0.5, y + 0.5); p.y -= base * LH; const img = sc.add.image(p.x, p.y, key).setOrigin(...this.feet[key]).setScale(0.5).setDepth(depth + p.y / 1e5); this.objs.push(img); shown(img);
+      if (key.startsWith('power:') && this.casts[key]?.length) { const id = `pole:${x},${y}`; sc.shade?.set(id, p.x, p.y, this.casts[key], null, { kind: 'prop', base: base * LH }); this.shades.push(id); } // a road's kerbs are too low to bother with
+    };
     const work = this.pieces(terrain, roads, power, put, order), all = roads.size + power.size + 1; let r, i = 0;
     while (!(r = work.next()).done) yield ++i / all;
     const armsAt = r.value, before = this.objs.length;
@@ -5715,7 +5850,7 @@ export class Net {
     const pool = this.glow(foot.x + 3, foot.y + 2, 3.2, WARM, 1.1, 0.55, 0.2), bulb = this.glow(hx, hy, 3.6 + foot.y / 1e5, 0xfff0c0, 0.3, 0.3, 0.9);
     const thr = 0.16 + Math.random() * 0.3, src = sc.night.add({ x: hx, y: hy + 18, r: 120, color: WARM, i: 0.38, z: 40, glow: pool, on: 1, thr });
     this.srcs.push(src, sc.night.add({ x: hx, y: hy, r: 0, color: WARM, i: 0, glow: bulb, on: 1, thr }));
-    this.objs.push(img);
+    this.objs.push(img); const id = `lamp:${u},${v}`; sc.shade?.set(id, foot.x, foot.y, LAMP_CAST, null, { kind: 'prop', base: lift(this.terrain, u, v) }); this.shades.push(id);
   }
 
   // Everybody on the streets is somebody (see People.moving): a car is a household's car carrying one of its people to
@@ -5773,7 +5908,7 @@ export class Net {
   // where it is now on its way, in map tiles (u, w), and the way it faces (d)
   place(c) { const { p, d } = onWay(c.way, c.go); c.u = c.x + 0.5 + p[0]; c.w = c.y + 0.5 + p[1]; c.d = d; }
   update(dt) {
-    const sc = this.scene, view = sc.cameras.main.worldView, all = this.movers, step = Math.min(dt, 0.1), gone = [];
+    const sc = this.scene, view = sc.cameras.main.worldView, all = this.movers, step = Math.min(dt, 0.1), gone = [], shades = [];
     for (const c of all) {
       const car = c.kind === 'car', [du, dv] = c.d; let stop = false, line = false, jam = false;
       if (car) {
@@ -5807,6 +5942,7 @@ export class Net {
       const n = (car ? CAR_ANIMS : FOLK_ANIMS)[anim], fps = (car ? CAR_FPS : FOLK_FPS)[anim];
       const list = (c.keys[anim + c.kk] ||= car ? ensureCar(sc, c.id, c.ride, anim, c.kk) : ensureFolk(sc, c.id, c.look, anim, c.kk)), key = list[Math.floor(sc.sim * fps) % n];
       c.s.setTexture(key).setOrigin(...folkFeet(key)).setPosition(p.x, p.y).setDepth(3.5 + p.y / 1e5 + 1e-5).setVisible(true).setAlpha(c.park > 0.6 ? Math.max(0, 1.6 - c.park) : c.fade ?? 1); c.lit = c.s.alpha;
+      if (c.s.alpha > 0.5) shades.push({ x: p.x, y: p.y, cast: car ? carCast(c.kk) : FOLK_CAST });
       if (!car) continue;
       { const lit = c.park > 0.6 || c.fade !== undefined ? 0 : 1; c.src.on = lit; c.fxs.forEach((f) => { f.on = lit; }); }
       const a = c.kk * Math.PI / 4, fu = Math.cos(a), fv = Math.sin(a), fx = (fu - fv) * 32, fy = (fu + fv) * 16;
@@ -5819,6 +5955,7 @@ export class Net {
       c.tail[0].depth = c.tail[1].depth = c.s.depth + 1e-5; // (the beam stays down on the road, under trees, buildings and the car itself)
     }
     for (const c of gone) this.remove(c);
+    sc.shade?.moving(shades);
   }
 }
 //# sourceURL=slop-town/src/net.js
@@ -6772,7 +6909,7 @@ export function abandoned(b, seed = 1) {
     let py = H - 1; while (py > 0 && alpha(px, py) < 40) py--;
     if (py > 0 && r() < 0.8) tuft(x, r, px, py - 1 - r() * 3, 7 + r() * 11);
   }
-  return { canvas: out, foot: b.foot, normal: b.normal };
+  return { canvas: out, foot: b.foot, normal: b.normal, height: b.height, cast: b.cast };
 }
 
 // A fallen building on a lot of a by b tiles (a along the map's x): a cracked slab, heaps of broken brick and concrete,
@@ -7084,6 +7221,410 @@ export class Sea {
   }
 }
 //# sourceURL=slop-town/src/sea.js
+// Shadows. Everything that stands up (buildings, trees, lamp posts, power poles, cars and people) throws one away from
+// the sun, and the sun moves: low in the east in the morning (long shadows), high at noon, low in the west at dusk, and
+// gone at night. At noon it shines from where the art is lit, the upper left, so a shadow falls to the lower right, as
+// the walls are shaded.
+//
+// What casts a shadow is a list of solids, each as its points (see kit.js, which records them as it draws). How much is
+// drawn depends on the quality (the settings), one of LEVELS:
+//   off     no shadows at all (nor under the birds and aircraft)
+//   low     buildings only, onto flat ground: the outline (convex hull) of each solid pushed along the ground
+//   medium  everything that stands up; the shadows follow the lie of the land, and fall on the roofs and the sunny walls
+//           of the buildings beside them (worked out solid by solid, as boxes)
+//   high    every pixel is asked whether anything stands between it and the sun: the buildings paint a height map as
+//           they are drawn (kit.js), the town is kept as a map of how tall it is from above, and a shader steps from
+//           each pixel toward the sun through that map. Cars and people still throw theirs as outlines.
+// Outlines are drawn in one flat colour into a texture the size of the screen, laid over the ground once, see-through,
+// so where two overlap the ground is no darker than under one.
+import { TW, TH, LH } from 'slop/config.js';
+
+export const LEVELS = ['off', 'low', 'medium', 'high'];
+const ZT = 30; // px of height that make one tile: how tall things are beside how wide (a storey is about 12 px)
+const NOON = Math.atan2(0.42, -1), SWING = 1.25; // the way to the sun at noon (in map x, y), and how far it swings either side by dawn and dusk (radians)
+const TOP = 0.95, MOST = 3.2; // the sun's height at noon (radians); the longest a shadow gets, in tiles per tile of height
+const ALPHA = 0.26, COLOR = 0x101a4a; // how dark a shadow is at its darkest, and its tint (shadows are tinted, not grey)
+const DEPTH = 3.3; // over the roads (3.1) and the building sites' ground, under anything standing (3.5 and up)
+const OVER = 4.05; // the finest shadows: over everything standing (3.5 to 3.6), under the sea's spout, birds and aircraft
+const FIELD = 6; // px per tile of the town's height map, seen from above
+const STEP = 0.12; // tiles between the shader's steps toward the sun
+const HZ = 40; // a height map's red is (z + HZ) / 2 (see kit.js)
+const LINEAR = 0, NEAREST = 1; // (Phaser's texture filters)
+const KINDS = { off: [], low: ['building'], medium: ['building', 'tree', 'prop'], high: ['building', 'tree', 'prop'] };
+
+// The sun at a time of day (phase: 0 midnight, .25 sunrise, .5 noon, .75 sunset): where a point h px up throws its
+// shadow, as screen px per px of height (x, y) and as tiles per px of height (du, dv), and how strong shadows are (k).
+export function sunAt(phase) {
+  const s = Math.sin((phase - 0.25) * Math.PI * 2), k = Math.max(0, Math.min(1, (s - 0.02) / 0.16)); // shadows fade in after sunrise and out before sunset
+  const elev = Math.max(0.05, s) * TOP, len = Math.min(MOST, 1 / Math.tan(elev)) / ZT; // tiles of shadow per px of height
+  const az = NOON + Math.max(-1, Math.min(1, (phase - 0.5) * 4)) * SWING, du = -Math.cos(az) * len, dv = -Math.sin(az) * len; // away from the sun
+  return { x: (du - dv) * TW / 2, y: (du + dv) * TH / 2, du, dv, k };
+}
+// the shared sun, for whoever draws a shadow of their own (birds, aircraft): set each frame by Shade.update
+export const SUN = sunAt(0.5);
+
+// The outline of a set of 2D points, counter-clockwise (Andrew's monotone chain), as a list of [x, y].
+export function hullPts(pts) {
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], hi = [];
+  for (const p of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+  for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], p) <= 0) hi.pop(); hi.push(p); }
+  lo.pop(); hi.pop(); return [...lo, ...hi];
+}
+const hull = (pts) => hullPts(pts).flat();
+// A polygon (a list of [a, b]) cut to the box a0..a1, b0..b1 (Sutherland and Hodgman).
+export function clip(P, a0, a1, b0, b1) {
+  const edge = (P, inside, cut) => { const o = []; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length], ip = inside(p), iq = inside(q); if (ip) o.push(p); if (ip !== iq) o.push(cut(p, q)); } return o; };
+  const at = (p, q, i, v) => { const t = (v - p[i]) / (q[i] - p[i]); return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; };
+  for (const [i, v, lo] of [[0, a0, true], [0, a1, false], [1, b0, true], [1, b1, false]]) { if (P.length < 3) return []; P = edge(P, (p) => (lo ? p[i] >= v : p[i] <= v), (p, q) => at(p, q, i, v)); }
+  return P.length >= 3 ? P : [];
+}
+// The shadow of one solid (its points [x, y, z]: x, y in tiles from (X, Y), z in px above the ground there) onto flat
+// ground, as an outline. A solid standing on something (a chimney on a roof) is pushed from its own foot, so it is
+// pushed by its own height only. cap: the highest it reaches yet (a building going up), in px.
+function shadowOf(P, X, Y, sx, sy, cap = Infinity) {
+  let base = Infinity; for (const p of P) base = Math.min(base, p[2]); base = Math.max(0, Math.min(cap, base));
+  return hull(P.map(([u, v, z]) => { const h = Math.max(0, Math.min(cap, z) - base); return [X + (u - v) * TW / 2 + h * sx, Y + (u + v) * TH / 2 - base + h * sy]; }));
+}
+// The same onto the land as it lies: each point follows its ray down until it meets the ground (ground(u, v), px).
+// t: the thing ({ U, V: its foot in tiles; base: px of ground there; cap }).
+export function shadowOnLand(P, t, sun, ground) {
+  let base = Infinity; for (const p of P) base = Math.min(base, p[2]); if (base > 1.5) return shadowOf(P, t.x, t.y, sun.x, sun.y, t.cap);
+  return hull(P.map(([u, v, z]) => {
+    const Z = t.base + Math.max(0, Math.min(t.cap ?? Infinity, z)), pu = t.U + u, pv = t.V + v; let d = Math.max(0, Z - t.base);
+    for (let i = 0; i < 6; i++) d = 0.5 * d + 0.5 * Math.max(0, Z - ground(pu + sun.du * d, pv + sun.dv * d)); // (halfway each time: it settles even where the land is steep)
+    const qu = pu + sun.du * d, qv = pv + sun.dv * d; return [(qu - qv) * TW / 2, (qu + qv) * TH / 2 - (Z - d)];
+  }));
+}
+
+// The finest shadows' shader: for each pixel of the screen, where it is in the town (from the height map of what is
+// drawn there, or else the land), then up toward the sun in steps through the town's height map, seen from above.
+const FRAG = `#pragma phaserTemplate(shaderName)
+#pragma phaserTemplate(extensions)
+#pragma phaserTemplate(features)
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+#pragma phaserTemplate(fragmentDefine)
+varying vec2 outTexCoord;
+#pragma phaserTemplate(outVariables)
+#pragma phaserTemplate(fragmentHeader)
+uniform sampler2D uH;   // what is drawn at each pixel: red, its height in its own picture; green, its ground's; blue, its mark
+uniform sampler2D uF;   // the town from above: red, how tall (px / 2); green, whose (its mark)
+uniform sampler2D uT;   // the land: red, px up at each corner
+uniform vec4 uView;     // the world at the top left (x, y), world px per pixel, 1 to turn the picture upside down
+uniform vec2 uSize;     // pixels across and down
+uniform vec4 uSun;      // the way a shadow goes, tiles per px of height (du, dv); how dark; the tallest thing (px)
+uniform vec3 uColor;
+uniform vec4 uMap;      // tiles across, field px per tile, 1 to read the textures drawn by the game upside down, step (tiles)
+vec2 tileAt(vec2 w, float z) { float a = w.x / 32.0, b = (w.y + z) / 16.0; return vec2(a + b, b - a) * 0.5; }
+vec2 fy(vec2 uv) { return uMap.z > 0.5 ? vec2(uv.x, 1.0 - uv.y) : uv; }
+float occ(vec2 q, float zr, float self) {
+  float n = uMap.x * uMap.y; vec2 f = q * uMap.y - 0.5, i = floor(f), r = f - i; float o = 0.0;
+  for (int k = 0; k < 4; k++) {
+    vec2 d = vec2(mod(float(k), 2.0), floor(float(k) / 2.0));
+    vec4 c = texture2D(uF, fy((i + d + 0.5) / n));
+    float id = floor(c.g * 255.0 + 0.5), hit = (id > 0.5 && abs(id - self) > 0.5) ? clamp((c.r * 510.0 - zr - 1.0) / 6.0, 0.0, 1.0) : 0.0; // (a ramp, not a step: the height maps are dithered a little)
+    o += hit * mix(1.0 - r.x, r.x, d.x) * mix(1.0 - r.y, r.y, d.y);
+  }
+  return o;
+}
+void main () {
+  vec2 s = vec2(outTexCoord.x, uView.w > 0.5 ? 1.0 - outTexCoord.y : outTexCoord.y);
+  vec2 w = uView.xy + s * uSize * uView.z;
+  vec4 h = texture2D(uH, fy(s));
+  float z = 0.0, self = 0.0;
+  if (h.a > 0.5) {
+    vec3 c = h.rgb / h.a * 255.0; z = c.r * 2.0 - ${HZ.toFixed(1)} + c.g * 2.0; self = floor(c.b + 0.5);
+    // heights come in steps of 2 px: smoothed with the pixels round about that are of the same thing and near enough
+    float sum = z, n = 1.0;
+    for (int k = 0; k < 8; k++) {
+      float a = float(k) * 0.785398;
+      vec4 q = texture2D(uH, fy(s + vec2(cos(a), sin(a)) * 3.0 / uSize));
+      if (q.a < 0.5) continue;
+      vec3 e = q.rgb / q.a * 255.0; float zq = e.r * 2.0 - ${HZ.toFixed(1)} + e.g * 2.0;
+      if (abs(floor(e.b + 0.5) - self) < 0.5 && abs(zq - z) < 5.0) { sum += zq; n += 1.0; }
+    }
+    z = sum / n;
+  }
+  else for (int i = 0; i < 4; i++) { vec2 uv = tileAt(w, z); z = texture2D(uT, (uv + 0.5) / (uMap.x + 1.0)).r * 255.0; }
+  vec2 p = tileAt(w, z);
+  float top = uSun.w - z, len = length(uSun.xy), shade = 0.0;
+  if (top > 0.0 && len > 0.0) {
+    float dt = uMap.w / len, t = dt * 0.5;
+    for (int i = 0; i < 80; i++) { if (t > top || shade > 0.99) break; shade = max(shade, occ(p - uSun.xy * t, z + t, self)); t += dt; }
+  }
+  float a = uSun.z * shade;
+  gl_FragColor = vec4(uColor * a, a);
+}`;
+
+export class Shade {
+  constructor(scene) {
+    this.scene = scene; this.things = new Map(); this.movers = []; this.key = 'shade'; this.stamp = 0; this.last = ''; this.level = 'medium';
+    this.ground = null; this.n = 0; this.pads = null; this.padOf = new Map(); this.marks = 0; this.recv = new Map(); this.max = 0;
+    this.g = scene.make.graphics({}, false); // drawn into the texture, never shown itself
+    const cam = scene.cameras.main; this.w = Math.max(1, Math.ceil(cam.width)); this.h = Math.max(1, Math.ceil(cam.height));
+    if (scene.textures.exists(this.key)) scene.textures.remove(this.key);
+    this.rt = scene.textures.addDynamicTexture(this.key, this.w, this.h);
+    this.img = scene.add.image(0, 0, this.key).setOrigin(0).setDepth(DEPTH).setAlpha(0);
+  }
+  // the quality (one of LEVELS): what throws a shadow, and how finely
+  setLevel(level) {
+    if (level === 'high' && !this.ready()) level = 'medium'; // (no shader where WebGL is missing)
+    if (!LEVELS.includes(level) || level === this.level) return;
+    this.level = level; this.last = ''; this.hiLast = ''; this.hbufLast = '';
+    if (level !== 'high') this.hi?.out?.setVisible(false);
+    if (level !== 'medium') for (const r of this.recv.values()) r.g.setVisible(false);
+  }
+  // The map: its terrain (rows of tiles with their corners' heights, see iso.js) and the height of the land at any point
+  // (lift(terrain, u, v), px). A lot's ground is its pad's, not the land's (see set).
+  setGround(terrain, lift) {
+    this.n = terrain.length; this.pads = new Int16Array(this.n * this.n).fill(-1); this.padOf = new Map(); this.terrain = terrain;
+    this.ground = (u, v) => { const x = Math.floor(u), y = Math.floor(v); if (x >= 0 && y >= 0 && x < this.n && y < this.n) { const p = this.pads[y * this.n + x]; if (p >= 0) return p; } return lift(terrain, u, v); };
+    this.stamp++;
+  }
+  // Something standing still that throws a shadow: id, its foot on the screen (x, y), its solids (see kit.js), optionally
+  // whose shadow it is (its image: see drop; it is also what the finest shadows read the height of), and o:
+  // { kind: 'building' | 'tree' | 'prop' (what it is, for the quality), base: px of ground under its foot,
+  //   lot: [x, y, a, b] (the tiles it raises to its base) }. Its outlines are worked out again only when the sun moves on.
+  set(id, x, y, cast, owner = null, o = {}) {
+    this.unpad(id);
+    if (!cast?.length) { if (this.things.delete(id)) this.stamp++; return; }
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, top = 0;
+    for (const P of cast) for (const [u, v, z] of P) { const px = (u - v) * TW / 2, py = (u + v) * TH / 2; x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); top = Math.max(top, z); }
+    const base = o.base ?? 0, a = x / (TW / 2), b = (y + base) / (TH / 2), mark = (this.marks = this.marks % 254 + 1);
+    this.things.set(id, { id, x, y, cast, box: [x + x0, y + y0, x + x1, y + y1], top, cap: Infinity, at: -1, out: null, owner, kind: o.kind ?? 'prop', base, U: (a + b) / 2, V: (b - a) / 2, mark });
+    if (o.lot && this.pads) {
+      const [lx, ly, la, lb] = o.lot, tiles = [];
+      for (let j = ly; j < ly + lb; j++) for (let i = lx; i < lx + la; i++) if (i >= 0 && j >= 0 && i < this.n && j < this.n) { this.pads[j * this.n + i] = base; tiles.push(j * this.n + i); }
+      this.padOf.set(id, tiles);
+    }
+    this.stamp++;
+  }
+  unpad(id) { const tiles = this.padOf.get(id); if (tiles) { for (const k of tiles) this.pads[k] = -1; this.padOf.delete(id); } }
+  // how much of a thing has risen so far (0..1: a building going up), so its shadow is only as tall as it is
+  rise(id, k) { const t = this.things.get(id), cap = k >= 1 ? Infinity : t ? t.top * k : 0; if (!t || Math.abs((t.cap === Infinity ? t.top : t.cap) - (cap === Infinity ? t.top : cap)) < 0.5) return; t.cap = cap; t.at = -1; this.stamp++; }
+  // owner: drop it only if it is still that one's shadow
+  drop(id, owner) {
+    const t = this.things.get(id); if (!t || (owner !== undefined && t.owner !== owner)) return;
+    this.things.delete(id); this.unpad(id); this.stamp++;
+    const r = this.recv.get(id); if (r) { r.g.destroy(); this.recv.delete(id); }
+  }
+  clear() { this.things.clear(); this.pads?.fill(-1); this.padOf.clear(); for (const r of this.recv.values()) r.g.destroy(); this.recv.clear(); this.stamp++; }
+  // things that move, for this frame only: a list of { x, y, cast } (see net.js)
+  moving(list) { this.movers = list; }
+  // the stamp as the slower work sees it: moved on at most every 0.4 s (a building going up changes it every frame)
+  slow() { const now = performance.now(); if (this.sStamp !== this.stamp && now - (this.sT ?? -1e9) > 400) { this.sStamp = this.stamp; this.sT = now; } return this.sStamp; }
+
+  // Once a frame: phase, the time of day; shown, false to hide every shadow (another view of the map).
+  update(phase, shown = true) {
+    const cam = this.scene.cameras.main, sun = sunAt(phase), lvl = this.level, kinds = KINDS[lvl];
+    if (lvl === 'off') sun.k = 0; Object.assign(SUN, sun);
+    const a = shown ? ALPHA * sun.k : 0; this.img.setAlpha(a);
+    if (!a) { this.last = ''; this.hiLast = ''; this.hi?.out?.setVisible(false); for (const r of this.recv.values()) r.g.setVisible(false); return; }
+    if (Math.ceil(cam.width) !== this.w || Math.ceil(cam.height) !== this.h) { this.w = Math.max(1, Math.ceil(cam.width)); this.h = Math.max(1, Math.ceil(cam.height)); this.rt.setSize(this.w, this.h); this.last = ''; this.hiLast = ''; this.hbufLast = ''; }
+    const v = cam.worldView, z = cam.zoom, bucket = Math.round(phase * 720); // the sun is moved on in steps of two minutes of the day
+    const view = `${v.x.toFixed(1)},${v.y.toFixed(1)},${z.toFixed(4)}`, len = Math.hypot(sun.x, sun.y);
+    if (lvl === 'medium') this.onWalls(sun, bucket, v, a);
+    if (lvl === 'high') this.fine(sun, bucket, v, z, view);
+    const sig = `${lvl}|${bucket}|${view}|${this.stamp}`;
+    if (sig === this.last && !this.movers.length) return; this.last = sig;
+    const g = this.g.clear().fillStyle(COLOR, 1), land = lvl !== 'low' && this.ground;
+    const tri = (o) => { for (let i = 2; i + 3 < o.length; i += 2) g.fillTriangle(o[0], o[1], o[i], o[i + 1], o[i + 2], o[i + 3]); };
+    if (lvl !== 'high') for (const t of this.things.values()) {
+      if (!kinds.includes(t.kind)) continue;
+      const [bx0, by0, bx1, by1] = t.box, r = t.top * len; // (its shadow reaches no further from its foot than r)
+      if (bx1 + r < v.x || bx0 - r > v.right || by1 + r < v.y || by0 - r > v.bottom) continue;
+      if (t.at !== bucket || t.land !== !!land) { t.at = bucket; t.land = !!land; t.out = t.cast.map((P) => (land ? shadowOnLand(P, t, sun, this.ground) : shadowOf(P, t.x, t.y, sun.x, sun.y, t.cap))); }
+      for (const o of t.out) tri(o);
+    }
+    if (lvl !== 'low') for (const m of this.movers) for (const P of m.cast) tri(shadowOf(P, m.x, m.y, sun.x, sun.y));
+    g.setScale(z).setPosition(-v.x * z, -v.y * z);
+    this.rt.clear(); this.rt.draw(g, 0, 0); this.rt.render();
+    this.img.setPosition(v.x, v.y).setScale(1 / z);
+  }
+
+  // --- medium: shadows on the roofs and sunny walls of buildings, drawn just over each building ----------------------
+  // Each box of a building (a solid of 8 points) takes the shadows of the solids that stand near it toward the sun: on
+  // its top, and on its +u and +v walls (the two that can be seen) when they face the sun. Exact for boxes.
+  onWalls(sun, bucket, v, alpha) {
+    const kinds = KINDS.medium, len = Math.hypot(sun.du, sun.dv), stamp = this.slow(), sig = `${bucket}|${stamp}`;
+    if (this.gridAt !== stamp) { // the things in cells of 4 by 4 tiles, to find who stands near whom
+      this.gridAt = stamp; this.grid = new Map(); this.max = 0;
+      for (const t of this.things.values()) { if (!kinds.includes(t.kind)) continue; this.max = Math.max(this.max, t.top); const k = `${Math.floor(t.U / 4)},${Math.floor(t.V / 4)}`; let c = this.grid.get(k); if (!c) this.grid.set(k, (c = [])); c.push(t); }
+    }
+    const reach = this.max * len + 2, seen = new Set();
+    for (const R of this.things.values()) {
+      if (R.kind !== 'building' || !R.owner?.active) continue;
+      const [bx0, by0, bx1, by1] = R.box; if (bx1 < v.x - 40 || bx0 > v.right + 40 || by1 < v.y - 40 || by0 - R.top > v.bottom + 40) continue;
+      seen.add(R.id); let r = this.recv.get(R.id);
+      if (!r) { r = { g: this.scene.add.graphics(), sig: '' }; this.recv.set(R.id, r); }
+      r.g.setDepth(R.owner.depth + 5e-7).setAlpha(alpha).setVisible(R.owner.visible);
+      if (r.sig === sig) continue; r.sig = sig;
+      const g = r.g.clear().fillStyle(COLOR, 1), boxes = [];
+      for (const P of R.cast) {
+        if (P.length !== 8) continue;
+        let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+        for (const [u, vv, zz] of P) { u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, vv); v1 = Math.max(v1, vv); z0 = Math.min(z0, zz); z1 = Math.max(z1, Math.min(R.cap, zz)); }
+        if (z1 - z0 >= 3) boxes.push({ u0: R.U + u0, u1: R.U + u1, v0: R.V + v0, v1: R.V + v1, z0: R.base + z0, z1: R.base + z1, rz1: z1 });
+      }
+      for (const b of boxes) b.under = R.cast.some((P) => { // a roof (or anything broad) standing on this box's top hides it
+        let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+        for (const [u, vv, zz] of P) { u0 = Math.min(u0, R.U + u); u1 = Math.max(u1, R.U + u); v0 = Math.min(v0, R.V + vv); v1 = Math.max(v1, R.V + vv); z0 = Math.min(z0, zz); z1 = Math.max(z1, zz); }
+        const ou = Math.min(u1, b.u1) - Math.max(u0, b.u0), ov = Math.min(v1, b.v1) - Math.max(v0, b.v0);
+        return z0 >= b.rz1 - 8 && z1 > b.rz1 + 2 && ou > 0 && ov > 0 && ou * ov > 0.5 * (b.u1 - b.u0) * (b.v1 - b.v0);
+      });
+      if (!boxes.length) continue;
+      const near = [];
+      for (let cy = Math.floor((R.V - reach) / 4); cy <= Math.floor((R.V + reach) / 4); cy++) for (let cx = Math.floor((R.U - reach) / 4); cx <= Math.floor((R.U + reach) / 4); cx++) for (const C of this.grid.get(`${cx},${cy}`) ?? []) if (C !== R && C.base + Math.min(C.top, C.cap) > R.base) near.push(C);
+      const fan = (pts) => { for (let i = 1; i + 1 < pts.length; i++) g.fillTriangle(pts[0][0], pts[0][1], pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]); };
+      for (const C of near) {
+        // all of a neighbour's solids at once, so one face takes one outline from it (no darker where its parts overlap)
+        const Q = []; let qt = 0;
+        for (const P of C.cast) for (const [u, vv, zz] of P) { const q = [C.U + u, C.V + vv, C.base + Math.max(0, Math.min(C.cap, zz))]; Q.push(q); qt = Math.max(qt, q[2]); }
+        for (const b of boxes) {
+          if (qt <= b.z0) continue;
+          if (qt > b.z1 && !b.under) { // on its top (unless a roof sits on it)
+            const pts = clip(hullPts(Q.map(([u, vv, zz]) => { const d = Math.max(0, zz - b.z1); return [u + sun.du * d, vv + sun.dv * d]; })), b.u0, b.u1, b.v0, b.v1);
+            fan(pts.map(([u, vv]) => [(u - vv) * TW / 2, (u + vv) * TH / 2 - b.z1]));
+          }
+          // on its +u wall, if the sun is on that side (a shadow going toward -u); its +v wall likewise
+          if (sun.du < -1e-6 && Q.some((q) => q[0] > b.u1)) {
+            const pts = clip(hullPts(Q.filter((q) => q[0] > b.u1 - 0.05).map(([u, vv, zz]) => { const d = Math.max(0, (u - b.u1) / -sun.du); return [vv + sun.dv * d, zz - d]; })), b.v0, b.v1, b.z0, b.z1);
+            fan(pts.map(([vv, zz]) => [(b.u1 - vv) * TW / 2, (b.u1 + vv) * TH / 2 - zz]));
+          }
+          if (sun.dv < -1e-6 && Q.some((q) => q[1] > b.v1)) {
+            const pts = clip(hullPts(Q.filter((q) => q[1] > b.v1 - 0.05).map(([u, vv, zz]) => { const d = Math.max(0, (vv - b.v1) / -sun.dv); return [u + sun.du * d, zz - d]; })), b.u0, b.u1, b.z0, b.z1);
+            fan(pts.map(([u, zz]) => [(u - b.v1) * TW / 2, (u + b.v1) * TH / 2 - zz]));
+          }
+        }
+      }
+    }
+    for (const [id, r] of this.recv) if (!seen.has(id)) r.g.setVisible(false);
+  }
+
+  // --- high: the shader --------------------------------------------------------------------------------------------
+  // Returns false where it cannot be done.
+  fine(sun, bucket, v, z, view) {
+    const hi = this.ready(); if (!hi) return false;
+    const stamp = this.slow();
+    if (this.landOf !== this.terrain) this.land();
+    if (this.fieldAt !== stamp) this.field(stamp);
+    if (hi.w !== this.w || hi.h !== this.h) this.size();
+    hi.out.setVisible(true).setPosition(v.x, v.y).setScale(1 / z);
+    const hsig = `${view}|${stamp}|${this.w}x${this.h}`, sig = `${hsig}|${bucket}`;
+    if (sig === this.hiLast) return true; this.hiLast = sig;
+    if (hsig !== this.hbufLast) { // what is drawn at each pixel, back to front, as its height (each picture's key|h: see kit.js)
+      this.hbufLast = hsig; const H = hi.hbuf, list = []; H.clear();
+      for (const t of this.things.values()) {
+        const o = t.owner; if (!o?.active || !o.visible || o.isCropped || t.cap !== Infinity) continue;
+        const [bx0, by0, bx1, by1] = t.box; if (bx1 < v.x - 64 || bx0 > v.right + 64 || by1 < v.y - 32 || by0 - t.top - 32 > v.bottom) continue;
+        const hk = this.heightKey(o.texture.key, o); if (hk) list.push([o, hk, t]);
+      }
+      list.sort((p, q) => p[0].depth - q[0].depth);
+      for (const [o, hk, t] of list) H.stamp(hk, undefined, (o.x - v.x) * z, (o.y - v.y) * z, { originX: o.originX, originY: o.originY, scaleX: o.scaleX * z, scaleY: o.scaleY * z, tint: (255 << 16) | (Math.max(0, Math.min(255, Math.round(t.base / 2))) << 8) | t.mark });
+      H.render();
+    }
+    const s = hi.shader;
+    s.setUniform('uView', [v.x, v.y, 1 / z, hi.flipOut]);
+    s.setUniform('uSize', [this.w, this.h]);
+    s.setUniform('uSun', [sun.du, sun.dv, ALPHA * sun.k, this.max]);
+    s.setUniform('uMap', [this.n || 144, FIELD, hi.flipIn, STEP]);
+    s.renderImmediate();
+    return true;
+  }
+  // the textures and the shader, made the first time the finest shadows are asked for (null where they cannot be)
+  ready() {
+    if (this.hi !== undefined) return this.hi;
+    const sc = this.scene; this.hi = null;
+    if (!sc.sys.renderer?.gl || !sc.add.shader) return null;
+    try {
+      const hbuf = sc.textures.addDynamicTexture('shade-h', this.w, this.h); hbuf.setFilter(NEAREST);
+      this.hi = { hbuf, w: 0, h: 0, color: [((COLOR >> 16) & 255) / 255, ((COLOR >> 8) & 255) / 255, (COLOR & 255) / 255], flipIn: 1, flipOut: 1 };
+      this.land(); this.field(this.slow()); this.size(); return this.hi;
+    } catch (err) { console.warn('the finest shadows cannot be drawn here', err); this.hi = null; return null; }
+  }
+  // (again) the shader the size of the screen, drawing into a texture shown over the town
+  size() {
+    const sc = this.scene, hi = this.hi; hi.w = this.w; hi.h = this.h; hi.hbuf.setSize(this.w, this.h);
+    hi.out?.destroy(); hi.shader?.destroy(); if (sc.textures.exists('shade-o')) sc.textures.remove('shade-o');
+    hi.shader = sc.add.shader({ name: 'slopShade', fragmentSource: FRAG, initialUniforms: { uH: 0, uF: 1, uT: 2, uColor: hi.color } }, 0, 0, this.w, this.h, ['shade-h', 'shade-f', 'shade-t']);
+    hi.shader.removeFromDisplayList?.(); // (it draws into a texture, never onto the screen itself)
+    hi.shader.setOrigin(0).setRenderToTexture('shade-o');
+    hi.out = sc.add.image(0, 0, 'shade-o').setOrigin(0).setDepth(OVER).setVisible(false);
+    this.hiLast = ''; this.hbufLast = '';
+  }
+  // The land's height at each corner, a texture (n + 1) square, read smoothly between corners as lift does.
+  land() {
+    const sc = this.scene, t = this.terrain; this.landOf = t;
+    const N = (t?.length ?? 144) + 1, c = document.createElement('canvas'); c.width = c.height = N; const x = c.getContext('2d'), im = x.createImageData(N, N);
+    for (let k = 0; k < N * N; k++) { im.data[k * 4] = Math.min(255, (t?.h?.[k] ?? 0) * LH); im.data[k * 4 + 3] = 255; }
+    x.putImageData(im, 0, 0);
+    if (sc.textures.exists('shade-t')) sc.textures.remove('shade-t');
+    sc.textures.addCanvas('shade-t', c)?.setFilter(LINEAR);
+    this.hi?.shader?.setTextures(['shade-h', 'shade-f', 'shade-t']);
+  }
+  // The town seen from above: every solid's footprint filled with how tall it reaches and whose it is, lowest first, so
+  // the tallest wins where two overlap.
+  field(stamp) {
+    const sc = this.scene, size = (this.n || 144) * FIELD; this.fieldAt = stamp;
+    let F = sc.textures.exists('shade-f') ? sc.textures.get('shade-f') : null;
+    if (!F || F.width !== size) { if (F) sc.textures.remove('shade-f'); F = sc.textures.addDynamicTexture('shade-f', size, size); F.setFilter(NEAREST); this.hi?.shader?.setTextures(['shade-h', 'shade-f', 'shade-t']); }
+    const all = [], kinds = KINDS.high; this.max = 0;
+    for (const t of this.things.values()) {
+      if (!kinds.includes(t.kind)) continue;
+      for (const P of t.cast) {
+        let top = 0; for (const p of P) top = Math.max(top, Math.min(t.cap, p[2]));
+        if (top < 2) continue; const zt = t.base + top; this.max = Math.max(this.max, zt);
+        all.push([zt, t.mark, hull(P.map(([u, v]) => [(t.U + u) * FIELD, (t.V + v) * FIELD]))]);
+      }
+    }
+    all.sort((a, b) => a[0] - b[0]);
+    const g = (this.fg ??= sc.make.graphics({}, false)).clear();
+    for (const [zt, mark, o] of all) { g.fillStyle((Math.min(255, Math.round(zt / 2)) << 16) | (mark << 8), 1); for (let i = 2; i + 3 < o.length; i += 2) g.fillTriangle(o[0], o[1], o[i], o[i + 1], o[i + 2], o[i + 3]); }
+    F.clear(); F.draw(g, 0, 0); F.render();
+  }
+  // The height map of a picture: its own (painted with it: see kit.js) or, for a tree, made here: each pixel as high as
+  // it is above the picture's foot. null for anything else (it is read as the ground under it).
+  heightKey(key, img) {
+    const hk = key + '|h', T = this.scene.textures; if (T.exists(hk)) return hk;
+    if ((this.noHeight ??= new Set()).has(key)) return null;
+    const fr = T.getFrame(key), src = fr?.source?.image;
+    if (!fr || !src || !(key.startsWith('tree') || key === 'bush')) { this.noHeight.add(key); return null; }
+    const w = fr.cutWidth, h = fr.cutHeight, c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
+    x.drawImage(src, fr.cutX, fr.cutY, w, h, 0, 0, w, h); x.globalCompositeOperation = 'source-in';
+    const foot = img.originY * h, k = 0.5, gr = x.createLinearGradient(0, foot + HZ / k, 0, foot - (510 - HZ) / k); // (z = (foot - y) * k px: drawn at 2x)
+    gr.addColorStop(0, 'rgb(0,255,255)'); gr.addColorStop(1, 'rgb(255,255,255)'); x.fillStyle = gr; x.fillRect(0, 0, w, h);
+    T.addCanvas(hk, c); return hk;
+  }
+  destroy() {
+    this.g.destroy(); this.img.destroy(); this.fg?.destroy(); this.hi?.out?.destroy(); this.hi?.shader?.destroy(); for (const r of this.recv.values()) r.g.destroy();
+    for (const k of [this.key, 'shade-h', 'shade-f', 'shade-t', 'shade-o']) if (this.scene.textures.exists(k)) this.scene.textures.remove(k);
+  }
+}
+
+// Auto: the finest shadows the device keeps up with. Fed each frame's length, it steps down a level when the frame rate
+// stays under SLOW for a couple of seconds, and back up when it has stayed over FAST for a while. A level it had to step
+// down from is not tried again for a while, longer each time, so it does not see-saw.
+export class Auto {
+  static SLOW = 40; static FAST = 55;
+  constructor(level = 'high') { this.level = level; this.fps = 60; this.low = 0; this.high = 0; this.wait = 0; this.ban = {}; this.tries = {}; this.t = 0; }
+  // dt: seconds since the last frame. Returns the level to draw at.
+  tick(dt) {
+    if (!(dt > 0) || dt > 0.25) return this.level; // a hitch (a level changing, a hidden tab) says nothing about the drawing
+    this.t += dt; this.fps += (1 / dt - this.fps) * Math.min(1, dt * 2); // (smoothed over about half a second)
+    if (this.wait > 0) { this.wait -= dt; return this.level; }
+    const i = LEVELS.indexOf(this.level);
+    this.low = this.fps < Auto.SLOW ? this.low + dt : 0; this.high = this.fps > Auto.FAST ? this.high + dt : 0;
+    if (this.low > 2 && i > 1) { const n = (this.tries[this.level] = (this.tries[this.level] ?? 0) + 1); this.ban[this.level] = this.t + 30 * 2 ** (n - 1); this.go(LEVELS[i - 1]); }
+    else if (this.high > 8 && i < LEVELS.length - 1 && !(this.ban[LEVELS[i + 1]] > this.t)) this.go(LEVELS[i + 1]);
+    return this.level;
+  }
+  go(level) { this.level = level; this.low = this.high = 0; this.wait = 1.5; this.fps = Math.max(this.fps, Auto.SLOW + 1); }
+}
+//# sourceURL=slop-town/src/shade.js
 // The town's rules. No drawing and no browser here: a City holds the map's zones, roads, power lines, pipes, civic
 // buildings and lots, and tick() moves it on a quarter of a week. Every number comes from economy.json (E).
 //
@@ -7794,7 +8335,7 @@ export class Sites {
       this.drop(s); this.sites.delete(key);
     }
   }
-  drop(s) { for (const h of s.hammers) h.img.destroy(); s.ghost?.destroy(); s.dots?.destroy(); if (s.img.active) s.img.setCrop(); }
+  drop(s) { for (const h of s.hammers) h.img.destroy(); s.ghost?.destroy(); s.dots?.destroy(); if (s.img.active) { s.img.setCrop(); this.scene.shade?.rise(s.L.key, 1); } }
   clear() { for (const s of this.sites.values()) this.drop(s); this.sites.clear(); for (const p of this.puffs) { p.img.setVisible(false); this.spare.push(p.img); } this.puffs = []; this.ground.clear(); this.bars.clear(); }
 
   // a puff of dust: from (x, y) it rises by `rise` and drifts by `drift`, swelling from s0 to s1 and fading, over `dur` seconds
@@ -7819,7 +8360,7 @@ export class Sites {
     for (const s of this.sites.values()) {
       const img = s.img, f = img.frame, goal = progress(s.L); s.shown += (goal - s.shown) * Math.min(1, 3 * Math.max(dt, 0.016));
       const on = this.near(s.x, s.y, 220); if (!on) { for (const h of s.hammers) h.img.setVisible(false); s.ghost.setVisible(false); s.dots.setVisible(false); continue; }
-      img.setCrop(0, f.height * (1 - s.shown), f.width, f.height * s.shown);
+      img.setCrop(0, f.height * (1 - s.shown), f.width, f.height * s.shown); this.scene.shade?.rise(s.L.key, s.shown); // its shadow only as tall as what has risen
       for (const g of [s.ghost, s.dots]) g.setVisible(town).setCrop(0, 0, f.width, f.height * (1 - s.shown) + 1); // the part still to come
       const bottom = img.y + (1 - img.originY) * img.displayHeight, top = bottom - s.shown * img.displayHeight;
       if (!fine) { for (const h of s.hammers) h.img.setVisible(false); continue; }
