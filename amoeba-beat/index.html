@@ -587,11 +587,33 @@
   try { best = Number(localStorage.getItem("amoeba-beat-best") || 0); } catch (e) { /* private mode */ }
 
   // Starts gentle and never stops climbing: quick at first, then slower, and without a ceiling.
-  const bpmFor = (n) => 82 + 150 * (1 - Math.exp(-n / 22)) + n * 0.9;
+  const bpmFor = (n, { tempoStart = 82, tempoRise = 150, tempoEase = 22, tempoSlope = 0.9 } = {}) => tempoStart + tempoRise * (1 - Math.exp(-n / tempoEase)) + n * tempoSlope;
   const levelFor = (eaten) => Math.floor(eaten / 6);      // a layer of music every six blobs eaten (about what 70 points used to be), whatever each one scored
   const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
   const smooth = (f) => f * f * (3 - 2 * f);
   const rnd = (n) => Math.floor(Math.random() * n);
+  // The numbers of the rules that a play-hook run may override (see the play hook below). K holds the ones in force: always the defaults, except in a lab run.
+  const KNOBS = {
+    tempoStart: { value: 82, min: 40, max: 200, note: "the tempo in beats per minute before anything is eaten" },
+    tempoRise: { value: 150, min: 0, max: 300, note: "how many beats per minute the quick early climb adds in all" },
+    tempoEase: { value: 22, min: 1, max: 100, note: "how many blobs the early climb takes: bigger is slower" },
+    tempoSlope: { value: 0.9, min: 0, max: 3, note: "beats per minute added by every blob eaten, for ever" },
+    fruitTop: { value: 30, min: 1, max: 100, note: "what a blob is worth the moment it appears" },
+    fruitFloor: { value: 10, min: 0, max: 100, note: "the least a blob is ever worth (never above its top value)" },
+    fruitFall: { value: 0.25, min: 0.05, max: 2, note: "seconds a blob takes to lose one point" },
+    quickWindow: { value: 10, min: 0, max: 40, note: "steps since the last blob that still count as quick, for the combo" },
+    slideEvery: { value: 6, min: 1, max: 50, note: "a blob slides one cell every this many steps" },
+    keepShare: { value: 0.5, min: 0, max: 1, note: "share of the score a restart keeps after dying" },
+  };
+  const K = {};
+  const resetKnobs = () => { for (const k in KNOBS) K[k] = KNOBS[k].value; };
+  resetKnobs();
+  let dice = rnd;                                         // the dice that affect play: where a blob appears and slides. Seeded in a lab run
+  let fast = false;                                       // a fast lab run: nothing is drawn or heard
+  let lab = null;                                         // the lab run in hand (its step clock, input script), or null for a person's game
+  let labCause = "";
+  const clock = () => (lab ? lab.t : A.now());            // seconds: the audio's clock for a person, steps counted for a lab run
+  const nowSec = () => (fast ? 0 : performance.now() / 1000);
 
   // The body a run starts with. Short ones sit in a row; a long one is folded back and forth up the board, a row apart so the
   // head has room to turn either way, and the head is always at the front, moving right.
@@ -620,9 +642,8 @@
     prev = snake.map((s) => ({ x: s.x, y: s.y }));
     hist = [{ score: carry.score, eaten: carry.eaten, len: snake.length }];
     dir = DIRS.right; queue = []; score = carry.score; eaten = carry.eaten; combo = 0; sinceEat = 0; stepCount = 0; shake = 0;
-    ripples = []; slime = []; chomp = null; headAng = 0; segAng.length = 0; dead = false; document.body.classList.remove("dead");
-    A.shuffle(); A.bpm = bpmFor(eaten); A.level = levelFor(eaten); A.points = score;
-    lastStep = A.now();
+    ripples = []; slime = []; chomp = null; headAng = 0; segAng.length = 0; dead = false;
+    if (!fast) { document.body.classList.remove("dead"); A.shuffle(); A.bpm = bpmFor(eaten, K); A.level = levelFor(eaten); A.points = score; lastStep = A.now(); }
     food = null;
     placeFood();
   }
@@ -632,18 +653,18 @@
   // A blob is worth 30 points and loses one every quarter second down to 10, counted on the music's clock so a pause doesn't cost you.
   const FRUIT_MAX = 30, FRUIT_MIN = 10, FRUIT_TICK = 0.25;
   let fruitAt = 0;
-  const fruitValue = (secs) => Math.max(FRUIT_MIN, FRUIT_MAX - Math.floor(secs / FRUIT_TICK));
-  const fruitPoints = () => fruitValue(A.now() - fruitAt);
+  const fruitValue = (secs, { fruitTop = FRUIT_MAX, fruitFloor = FRUIT_MIN, fruitFall = FRUIT_TICK } = {}) => Math.max(Math.min(fruitFloor, fruitTop), fruitTop - Math.floor(secs / fruitFall));
+  const fruitPoints = () => fruitValue(clock() - fruitAt, K);
 
   function placeFood() {
-    fruitAt = A.now();
+    fruitAt = clock();
     const free = [];
     for (let x = 0; x < N; x++) for (let y = 0; y < N; y++) if (!occupied(x, y)) free.push({ x, y });
-    const c = free[rnd(free.length)] || { x: 0, y: 0 };
+    const c = free[dice(free.length)] || { x: 0, y: 0 };
     let p, k;
     do { p = rnd(PALETTES.length); } while (p === pal && PALETTES.length > 1);
     do { k = rnd(KINDS); } while (food && k === food.kind);
-    food = { x: c.x, y: c.y, from: { x: c.x, y: c.y }, moved: -9, pal: p, kind: k, fl: pickFl(), hAng: Math.random() * TAU, maw: rnd(4), born: performance.now() / 1000, seed: Math.random() * 10 };
+    food = { x: c.x, y: c.y, from: { x: c.x, y: c.y }, moved: -9, pal: p, kind: k, fl: pickFl(), hAng: Math.random() * TAU, maw: rnd(4), born: nowSec(), seed: Math.random() * 10 };
   }
 
   // Now and then the amoeba slithers a cell, like something that isn't quite solid.
@@ -651,12 +672,13 @@
     const open = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => ({ x: food.x + dx, y: food.y + dy }))
       .filter((c) => c.x >= 0 && c.y >= 0 && c.x < N && c.y < N && !occupied(c.x, c.y));
     if (!open.length) return;
-    const c = open[rnd(open.length)];
-    food.from = { x: food.x, y: food.y }; food.x = c.x; food.y = c.y; food.moved = performance.now() / 1000;
+    const c = open[dice(open.length)];
+    food.from = { x: food.x, y: food.y }; food.x = c.x; food.y = c.y; food.moved = nowSec();
   }
 
-  function begin() {
+  function begin(keepLab) {
     if (state === "dying" || (state === "over" && performance.now() - overAt < 700)) return;
+    if (keepLab !== true) { lab = null; fast = false; dice = rnd; resetKnobs(); }   // a person starting a game leaves any lab run behind
     cardEl.style.transitionDuration = ""; A.sadStop();
     A.start(); playAt = performance.now();
     reset(); rec("begin", { score, len: snake.length });
@@ -664,8 +686,8 @@
     setState("play");
   }
 
-  function turn(name) {
-    if (state !== "play") return;
+  function turn(name) { if (state === "play") queueTurn(name); }
+  function queueTurn(name) {
     const d = DIRS[name], last = queue.length ? queue[queue.length - 1] : dir;
     if ((d.x === last.x && d.y === last.y) || (d.x === -last.x && d.y === -last.y) || queue.length >= 2) return;
     queue.push(d);
@@ -677,19 +699,27 @@
     const head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y, pal, kind: snake[0].kind, fl: snake[0].fl };
     const eating = food && head.x === food.x && head.y === food.y;
     const body = eating ? snake : snake.slice(0, -1);
-    if (head.x < 0 || head.y < 0 || head.x >= N || head.y >= N || body.some((s) => s.x === head.x && s.y === head.y)) return die();
+    const wall = head.x < 0 || head.y < 0 || head.x >= N || head.y >= N;
+    if (wall || body.some((s) => s.x === head.x && s.y === head.y)) return die(wall ? "wall" : "self");
     if (eating) eat(head);
     else { snake.unshift(head); snake.pop(); }
     stepCount++; sinceEat++;
-    if (!eating && stepCount % 6 === 5) slideFood();
+    if (!eating && stepCount % K.slideEvery === K.slideEvery - 1) slideFood();
   }
 
   function eat(head) {
     pal = food.pal; head.pal = pal; head.kind = food.kind; head.fl = food.fl; eaten++;
-    combo = sinceEat <= 10 ? combo + 1 : 0;                   // quick: within ten steps of the last one
+    combo = sinceEat <= K.quickWindow ? combo + 1 : 0;        // quick: within ten steps of the last one
     sinceEat = 0;
     const pts = fruitPoints();
     score += pts;
+    if (!fast) eatEffects(head, pts);
+    hist.push({ score, eaten, len: snake.length + 1 });
+    snake.unshift(head);
+    placeFood();
+  }
+
+  function eatEffects(head, pts) {
     const tier = PRAISE[Math.min(3, Math.ceil(combo / 2))], word = tier[rnd(tier.length)], now = performance.now();
     const hx = head.x * CELL + CELL / 2, hy = head.y * CELL + CELL / 2, box = cv.getBoundingClientRect(), k = box.width / GRID;
     praise(word + (combo > 1 ? " x" + combo : "") + "  +" + pts, Math.max(90, Math.min(GRID - 90, hx)), Math.max(40, head.y * CELL), PALETTES[pal].light);
@@ -697,28 +727,121 @@
     ripples.push({ born: now, pal, px: (box.left + hx * k) / innerWidth, py: (box.top + hy * k) / innerHeight });   // the page behind flushes with it too
     chomp = { born: now, kind: food.maw };
     if (!calm) hue = (hue + 22) % 360;
-    A.bpm = bpmFor(eaten); A.level = levelFor(eaten); A.points = score;
+    A.bpm = bpmFor(eaten, K); A.level = levelFor(eaten); A.points = score;
     A.blip(true, combo);
-    hist.push({ score, eaten, len: snake.length + 1 });
     rec("eat", { score, level: A.level, len: snake.length + 1, bpm: Math.round(A.bpm) });
-    snake.unshift(head);
-    placeFood();
   }
 
-  function die() {
-    shake = calm ? 0 : 1; overAt = diedAt = performance.now(); deathT = diedAt / 1000; dead = true; lastPhase = 1; document.body.classList.add("dead");
-    A.stop(); A.dirge(); A.sadStart(2.6); A.plop((GRAVE_AT + GRAVE_DROP) / 1000);
+  function die(cause) {
+    dead = true; labCause = cause;
     // Rewind to the moment this run was at half its score: that score, and the length and tempo it had then (not the length it died at).
-    const half = Math.floor(score / 2);
+    const half = Math.floor(score * K.keepShare);
     if (half > carry.score) {
       let at = hist[0];
       for (const h of hist) if (h.score <= half) at = h;
       carry = { score: half, eaten: at.eaten, len: at.len };
     }
+    if (fast) return;
+    shake = calm ? 0 : 1; overAt = diedAt = performance.now(); deathT = diedAt / 1000; lastPhase = 1; document.body.classList.add("dead");
+    A.stop(); A.dirge(); A.sadStart(2.6); A.plop((GRAVE_AT + GRAVE_DROP) / 1000);
     rec("die", { score, len: snake.length });
-    runs.push({ n: ++attempts, score }); showRuns();
-    if (score > best) { best = score; try { localStorage.setItem("amoeba-beat-best", String(best)); } catch (e) { /* private mode */ } }
+    if (!lab) {                                                 // a lab run is not the player's: it leaves their best and their attempts alone
+      runs.push({ n: ++attempts, score }); showRuns();
+      if (score > best) { best = score; try { localStorage.setItem("amoeba-beat-best", String(best)); } catch (e) { /* private mode */ } }
+    }
     setState("dying");
+  }
+
+  // ---------------------------------------------------------------- play hook
+  // index.html?lab=1 sets window.__lab, so a program can play the game: start a run from a seed, step it instantly, and watch it back at real speed.
+  // A run counts its own time in steps (a step lasts what the tempo says) and rolls its play dice from its seed, so the same seed, knobs, start and
+  // inputs always give the same states, fast or watched. The README has the details. Without ?lab=1 none of this is reachable.
+  const ACTIONS = ["up", "down", "left", "right"];
+  const INT_KNOBS = new Set(["quickWindow", "slideEvery"]);
+  const LAB_ON = (() => { try { return new URLSearchParams(location.search).get("lab") === "1"; } catch (e) { return false; } })();
+  const nameOf = (d) => ACTIONS.find((a) => DIRS[a].x === d.x && DIRS[a].y === d.y);
+  const mulberry32 = (a) => () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const needAction = (a) => { if (!ACTIONS.includes(a)) throw new Error("unknown action: " + a); return a; };
+
+  function labState() {
+    const s = {
+      size: N, body: snake.map((c) => [c.x, c.y]), heading: nameOf(dir), queue: queue.map(nameOf), blob: { x: food.x, y: food.y, value: fruitPoints() },
+      score, eaten, combo, tempo: bpmFor(eaten, K), next: { score: carry.score, eaten: carry.eaten, len: carry.len },
+      step: lab ? lab.n : 0, t: lab ? lab.t : 0, done: dead,
+    };
+    if (dead) s.cause = labCause;
+    return s;
+  }
+
+  // Checks everything first, so a bad call changes nothing; then makes the run: knobs, dice, where it starts, a clock at zero.
+  function prepare({ seed = 0, knobs = {}, start } = {}) {
+    if (!Number.isInteger(seed)) throw new Error("seed must be an integer");
+    const set = {};
+    for (const [k, v] of Object.entries(knobs || {})) {
+      if (!KNOBS[k]) throw new Error("unknown knob: " + k);
+      if (typeof v !== "number" || !Number.isFinite(v)) throw new Error("knob " + k + " must be a number");
+      const x = Math.min(KNOBS[k].max, Math.max(KNOBS[k].min, v));
+      set[k] = INT_KNOBS.has(k) ? Math.round(x) : x;
+    }
+    let from = { score: 0, eaten: 0, len: 3 };
+    if (start) {                                              // as ?score=&len= does: what is left out follows from the score
+      const sc = Math.max(0, Math.round(Number(start.score) || 0));
+      from = { score: sc, eaten: Math.max(0, Math.round(start.eaten ?? sc / 12)), len: Math.max(3, Math.round(start.len ?? 3 + sc / 25)) };
+    }
+    if (lab && lab.finish) lab.finish(labState());              // a watch still going is abandoned: it ends with the state it had
+    resetKnobs(); Object.assign(K, set);
+    const rng = mulberry32(seed >>> 0);
+    dice = (n) => Math.floor(rng() * n);
+    carry = from;
+    lab = { t: 0, n: 0, inputs: [], finish: null, wall: false, next: 0 };
+  }
+
+  // Moves one step and counts it, the fatal one too. The time it took is the tempo's, so it is the same on every run.
+  function advance() { step(); lab.n++; lab.t += 30 / bpmFor(eaten, K); }
+
+  // What the frame loop calls for each beat: a person's step, or a lab run's, which first takes the inputs due before this step.
+  function tick() {
+    if (!lab) return step();
+    if (dead) return;
+    while (lab.inputs.length && lab.inputs[0][0] <= lab.n) queueTurn(lab.inputs.shift()[1]);
+    advance();
+    if (dead && lab.finish) { const f = lab.finish; lab.finish = null; f(labState()); }
+  }
+
+  // With the audio locked there is no beat to follow, so a watched run steps on the wall clock, silently.
+  function driveWall(now) {
+    if (now - lab.next > 1000) lab.next = now;
+    while (state === "play" && lab.next <= now) { lab.next += 30000 / bpmFor(eaten, K); lastStep = A.now(); tick(); }
+  }
+
+  function labReset(opts) {
+    prepare(opts);
+    if (state !== "title") { A.stop(); setState("title"); }
+    fast = true;
+    reset();
+    return labState();
+  }
+
+  function labStep(input = null) {
+    const list = input === null ? [] : Array.isArray(input) ? input : [input];
+    list.forEach(needAction);
+    if (!lab || !fast) throw new Error("no fast run: call reset() first");
+    if (!dead) { list.forEach(queueTurn); advance(); }
+    return labState();
+  }
+
+  function labWatch(opts = {}) {
+    return new Promise((resolve) => {
+      const inputs = (opts.inputs || []).map(([at, a]) => [Number(at), needAction(a)]).sort((a, b) => a[0] - b[0]);
+      prepare(opts);
+      fast = false; lab.inputs = inputs; lab.finish = resolve; lab.watching = true;
+      if (state !== "title") { A.stop(); setState("title"); }
+      begin(true);
+    });
+  }
+
+  if (LAB_ON) {
+    window.__lab = { version: 1, game: "amoeba-beat", actions: ACTIONS.slice(), knobs: JSON.parse(JSON.stringify(KNOBS)), reset: labReset, step: labStep, state: labState, watch: labWatch };
   }
 
   // ---------------------------------------------------------------- backdrop (the page behind the glass)
@@ -1267,8 +1390,13 @@
     const diff = ((Math.atan2(dir.y, dir.x) - headAng + 3 * Math.PI) % TAU) - Math.PI;   // the head swings round to its new heading
     headAng += diff * Math.min(1, dt * 11);
     if (state === "dying" && now - diedAt > CARD_AT) { overAt = now; cardEl.style.transitionDuration = ".5s"; setState("over"); }
-    if (state === "play" && A.ctx && A.ctx.state !== "running" && now - playAt > 1500) pause();   // the browser kept the audio suspended: the game clock is the audio clock, so wait for a tap
-    if (state === "play") while (A.stepTimes.length && A.stepTimes[0] <= ct && state === "play") { lastStep = A.stepTimes.shift(); step(); }
+    const watching = lab && lab.watching;                       // a lab run being watched: it never waits for a tap
+    if (watching && state === "play" && !lab.wall && now - playAt > 1500 && !(A.ctx && A.ctx.state === "running")) { lab.wall = true; lab.next = now; A.stop(); }
+    if (state === "play" && !watching && A.ctx && A.ctx.state !== "running" && now - playAt > 1500) pause();   // the browser kept the audio suspended: the game clock is the audio clock, so wait for a tap
+    if (state === "play") {
+      if (watching && lab.wall) driveWall(now);
+      else while (A.stepTimes.length && A.stepTimes[0] <= ct && state === "play") { lastStep = A.stepTimes.shift(); tick(); }
+    }
     const span = (A.stepTimes[0] || lastStep + 60 / A.bpm / 2) - lastStep;
     if (state === "play") lastPhase = clamp01((ct - lastStep) / span);
     const live = state === "play" || state === "paused" || dead, phase = live ? lastPhase : (t * 1.8) % 1;
