@@ -5379,6 +5379,7 @@ new Phaser.Game({
 // Slow jazzy 8-bar loop (maj9 / m9 / 13 chords), electric piano, warm pad, soft bass, brushes,
 // and a sparse pentatonic melody that is different every time. start() can run at once, but most browsers keep the sound
 // held until the page is first clicked or a key is pressed: start() again from that gesture lets it out.
+const FADE = 3; // seconds to fade the music in
 const BPM = 66, BEAT = 60 / BPM, STEP = BEAT / 2, BAR = BEAT * 4;
 const hz = (m) => 440 * 2 ** ((m - 69) / 12);
 const CHORDS = [
@@ -5397,7 +5398,7 @@ export function createMusic() {
   const saved = JSON.parse(localStorage.getItem('slop-town-audio') || '{}');
   const state = { muted: !!saved.muted, volume: saved.volume ?? 0.7 };
   const save = () => localStorage.setItem('slop-town-audio', JSON.stringify(state));
-  let ctx, master, dry, wet, echo, noiseBuf, timer, next = 0, step = 0, mel = 3;
+  let ctx, master, dry, wet, echo, noiseBuf, timer, next = 0, step = 0, mel = 3, faded = false, live = false, fadeEnd = 0;
 
   const env = (g, t, peak, attack, dur) => { g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); };
   const osc = (type, f, t, dur, dest, detune = 0) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; o.detune.value = detune; o.connect(dest); o.start(t); o.stop(t + dur + 0.1); return o; };
@@ -5435,13 +5436,28 @@ export function createMusic() {
     if (k === 2 || k === 6) brush(t, 0.022, 3200, 0.2);
     if (Math.random() < (k % 2 ? 0.07 : 0.15)) { mel = Math.max(0, Math.min(MELODY.length - 1, mel + [-2, -1, -1, 0, 1, 1, 2][Math.floor(Math.random() * 7)])); piano(t + j(), MELODY[mel], 0.045, 2.8, 1.2); }
   }
+  // The first sound fades in from silence over FADE seconds, once, and only when the context is really running.
+  const goal = () => (state.muted ? 0 : state.volume * 0.9);
+  function beginFade() {
+    if (faded || ctx.state !== 'running') return;
+    faded = true; fadeEnd = ctx.currentTime + FADE;
+    const g = master.gain; g.cancelScheduledValues(ctx.currentTime); g.setValueAtTime(0, ctx.currentTime); g.linearRampToValueAtTime(goal(), fadeEnd);
+  }
   function tick() {
+    if (ctx.state !== 'running') { live = false; return; } // blocked or hidden: schedule nothing, so no stale notes burst out later
+    if (!live) { live = true; next = ctx.currentTime + 0.15; }
+    beginFade();
     while (next < ctx.currentTime + 0.5) { schedule(next, step); next += STEP; step = (step + 1) % (8 * CHORDS.length); }
   }
-  const apply = () => { if (master) master.gain.setTargetAtTime(state.muted ? 0 : state.volume * 0.9, ctx.currentTime, 0.15); };
+  const apply = () => {
+    if (!master || !faded) return; // before the fade begins it reads the latest state itself
+    const g = master.gain, now = ctx.currentTime;
+    if (now < fadeEnd) { g.cancelScheduledValues(now); g.setValueAtTime(g.value, now); g.linearRampToValueAtTime(goal(), fadeEnd); } // retarget the ramp
+    else g.setTargetAtTime(goal(), now, 0.15);
+  };
 
   function start() {
-    if (ctx) { ctx.resume(); return; }
+    if (ctx) { ctx.resume(); tick(); return; }
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     master = ctx.createGain(); master.gain.value = 0;
     const comp = ctx.createDynamicsCompressor(); master.connect(comp); comp.connect(ctx.destination);
@@ -5453,7 +5469,7 @@ export function createMusic() {
     echo = ctx.createDelay(2); echo.delayTime.value = BEAT * 0.75; const fb = ctx.createGain(); fb.gain.value = 0.32; const lpf = ctx.createBiquadFilter();
     lpf.type = 'lowpass'; lpf.frequency.value = 2200; echo.connect(lpf); lpf.connect(fb); fb.connect(echo); lpf.connect(master);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const nd = noiseBuf.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-    next = ctx.currentTime + 0.15; timer = setInterval(tick, 150); tick(); apply();
+    next = ctx.currentTime + 0.15; timer = setInterval(tick, 150); ctx.addEventListener?.('statechange', tick); tick();
     document.addEventListener('visibilitychange', () => { if (document.hidden) ctx.suspend(); else ctx.resume(); });
   }
   return {
