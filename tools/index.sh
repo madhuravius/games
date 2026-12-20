@@ -1,8 +1,8 @@
 #!/bin/sh
 # Prints a landing page: one card per top-level folder with an index.html, grouped into sections.
 # From each game's own files it reads: <title>, <meta name="description">, <meta name="section">,
-# and thumb.(svg|png|jpg|webp). Sections: "lab" (the default, also for a missing or unknown value)
-# and "kids" (headed "Kids' Games"), shown in that order; an empty section is left out.
+# and thumb.(svg|png|jpg|webp). Sections: "lab" (the default, also for a missing or unknown value),
+# "games" (headed "Games") and "kids" (headed "Kids' Games"), shown in that order; an empty section is left out.
 cat <<'HTML'
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -32,9 +32,9 @@ a.card:hover,a.card:focus-visible{transform:translateY(-3px);border-color:#7fe0b
 </style></head><body><main><h1>Playground</h1><p class="sub">Games and experiments that run right in your browser, with a corner for kids.</p>
 HTML
 esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'; }
-section_of() { # prints the section a game's index.html asks for: kids, else lab
+section_of() { # prints the section a game's index.html asks for: games or kids, else lab
   s=$(sed -n 's:.*<meta name="section" content="\([^"]*\)".*:\1:p' "$1" | head -1 | tr '[:upper:]' '[:lower:]')
-  case "$s" in kids) echo kids;; *) echo lab;; esac
+  case "$s" in games|kids) echo "$s";; *) echo lab;; esac
 }
 section() { # $1 = section id, $2 = heading; prints the heading and one card per game in that section
   open=""
@@ -58,5 +58,6 @@ section() { # $1 = section id, $2 = heading; prints the heading and one card per
   [ -z "$open" ] || echo '</div>'
 }
 section lab Lab
+section games Games
 section kids "Kids' Games"
 echo '</main></body></html>'

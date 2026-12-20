@@ -12,12 +12,13 @@ The landing page (`tools/index.sh`) builds one card per folder from that game's 
 | --- | --- | --- |
 | `index.html` | `<title>` | card name (falls back to the folder name) |
 | `index.html` | `<meta name="description" content="...">` | card text |
-| `index.html` | `<meta name="section" content="lab\|kids">` | which section the card goes in |
+| `index.html` | `<meta name="section" content="lab\|games\|kids">` | which section the card goes in |
 | `thumb.svg` / `.png` / `.jpg` / `.webp` | 16:10 picture | card picture |
 
 Sections, in page order:
 
 - **Lab** (`lab`): the regular section, and the default when the tag is missing or has any other value.
+- **Games** (`games`): the games, e.g. `amoeba-beat`.
 - **Kids' Games** (`kids`): things made for small children, e.g. `mem-flash`.
 
 Each tag must sit on one line, with the attributes in the order shown. A section with no games is left out.
