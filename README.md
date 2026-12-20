@@ -4,6 +4,10 @@ Built output only (each game's `dist/`), one folder per game, plus a generated l
 Don't edit game folders by hand: each source repo pushes its own on merge to `main`
 (see `.forgejo/workflows/publish-dist.yml` in that repo). Manual: `make add ...`, then `make publish`.
 
+## Where it's published
+
+This repo is what GitHub Pages serves. Each game's own workflow pushes its build here; Pages changes on `make publish`.
+
 ## What a game provides
 
 The landing page (`tools/index.sh`) builds one card per folder from that game's own files:
