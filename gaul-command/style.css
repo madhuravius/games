@@ -344,3 +344,7 @@ body.lit #game { opacity: 1; }
 #howto:hover, #howto:focus-visible { color: #fff; }
 /* the turn pips live in a span inside a bar label: don't squeeze them into the label column's fixed width */
 #vitals label span.moves { width: auto; flex: none; }
+/* ?lab=1 (src/lab.js): the play hook. No panels or cards; the canvas shows only while a run is watched. */
+body.lab > :not(canvas) { display: none !important; }
+body.lab #game { opacity: 0; }
+body.lab.watch #game { opacity: 1; }
