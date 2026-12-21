@@ -1,4 +1,4 @@
-# Playground
+# Games
 
 A small collection of browser games. Play them at https://madhuravius.github.io/games/.
 
