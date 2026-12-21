@@ -1,0 +1,22 @@
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#12121a;color:#eee;padding:1.5rem 1rem 3rem}
+main{max-width:42rem;margin:0 auto}
+a{color:#7fe0b8}
+.up{display:inline-block;margin-bottom:1rem;text-decoration:none;color:#9a9ab0}
+.kicker{color:#7fe0b8;font-size:.85rem;letter-spacing:.06em;text-transform:uppercase;margin:0 0 .3rem}
+h1{font-size:1.7rem;line-height:1.2;margin:0 0 .6rem}
+.lead{font-size:1.1rem;margin:0 0 1.25rem}
+.pic{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:.8rem;margin:0 0 1.25rem;background:#262638}
+h2{font-size:1.05rem;margin:0 0 .25rem}
+section{border-top:1px solid #2a2a3c;padding:1rem 0}
+section p{margin:0 0 .6rem;color:#cfcfe0}
+ul{margin:0;padding-left:1.1rem;color:#cfcfe0}
+li{margin:.2rem 0}
+.go{scroll-margin-top:1rem}
+.go:target{background:#1c1c28;border:1px solid #7fe0b8;border-radius:.8rem;padding:1rem;margin:.5rem -1rem}
+.btn{display:inline-block;background:#7fe0b8;color:#06231a;font-weight:700;text-decoration:none;border-radius:.6rem;padding:.65rem 1.1rem;margin-top:.2rem}
+.btn.quiet{background:none;color:#7fe0b8;border:1px solid #7fe0b8}
+.go:target .btn.quiet{background:#7fe0b8;color:#06231a}
+.small{color:#9a9ab0;font-size:.88rem;margin-top:1.25rem}
+@media (max-width:30rem){.btn{display:block;text-align:center}}

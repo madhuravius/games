@@ -1,0 +1,1589 @@
+<!doctype html>
+<html lang="en">
+<head><script src="../../warp.js"></script><script src="../site.js"></script><script src="../../watch.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Amoeba Beat</title>
+<meta name="description" content="A snake game that moves on the beat: eat the blobs and the music speeds up and gains layers.">
+<meta name="section" content="games">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='.35' cy='.3' r='.8'%3E%3Cstop offset='0' stop-color='%23c9ffe8'/%3E%3Cstop offset='.55' stop-color='%2335d6a0'/%3E%3Cstop offset='1' stop-color='%231a9c80'/%3E%3C/radialGradient%3E%3C/defs%3E%3Cpath d='M32 5c9 0 12 6 19 9s10 11 6 19-3 14-12 19-15 6-23 3S5 46 6 36 7 18 17 11 24 5 32 5z' fill='url(%23g)'/%3E%3Ccircle cx='30' cy='34' r='9' fill='%23ff6b8a'/%3E%3Ccircle cx='15' cy='29' r='3' fill='%23ffe066'/%3E%3Ccircle cx='46' cy='39' r='3.4' fill='%23ffe066'/%3E%3Ccircle cx='38' cy='17' r='2.6' fill='%23ffe066'/%3E%3Ccircle cx='24' cy='47' r='2.8' fill='%23ffe066'/%3E%3C/svg%3E">
+<style>
+  :root { --u: 1px; }                                                       /* one game pixel, in screen pixels: set from the window's size */
+  html, body { margin: 0; height: 100%; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; background: #0a0720; overflow: hidden; touch-action: none;
+               font-family: ui-rounded, "Nunito", system-ui, sans-serif; color: #f2f4ff; }
+  #bg { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }          /* the psychedelic page, drawn small and stretched */
+  #wrap { position: relative; height: 100%; display: grid; place-items: center; }
+  /* Glass. The page behind it is already soft, so the frosting is painted (a sheen, a darker body, a lit edge) and the
+     browser is never asked to blur live. These are plain boxes: the browser draws each once and only moves them. */
+  .pane { background: linear-gradient(140deg, rgba(255,255,255,.2), rgba(255,255,255,.04) 55%, rgba(255,255,255,.12)), rgba(8,10,38,.3);
+          box-shadow: inset 0 0 0 1px rgba(255,255,255,.3), inset 0 1px 0 rgba(255,255,255,.45); }
+  #glass { position: relative; width: calc(672 * var(--u)); height: calc(724 * var(--u)); border-radius: calc(28 * var(--u));
+           background: linear-gradient(140deg, rgba(255,255,255,.2), rgba(255,255,255,.06) 55%, rgba(255,255,255,.13)), rgba(10,8,40,.22);
+           box-shadow: 0 24px 70px rgba(0,0,0,.4), inset 0 0 0 1px rgba(255,255,255,.28), inset 0 1px 0 rgba(255,255,255,.5); }
+  #field { position: absolute; left: calc(16 * var(--u)); top: calc(16 * var(--u)); width: calc(640 * var(--u)); height: calc(640 * var(--u));
+           border-radius: calc(12 * var(--u)); overflow: hidden; }
+  #c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  /* Where an arrow was pressed, the snake's colour glows along that inside edge (animated by the browser, not by the game). */
+  /* Cytoplasm: slow translucent blobs and granules drifting at different depths, some behind the creatures and a few in front.
+     Each is a plain box with a painted gradient that only moves (transform), so the browser composites them and the game never touches them. */
+  .cyto { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .cyto i { position: absolute; display: block; left: 0; top: 0; will-change: transform; animation: drift var(--d) ease-in-out var(--dl) infinite alternate; }
+  .cyto .b { width: var(--s); height: var(--s); border-radius: var(--r); opacity: var(--o);
+             background: radial-gradient(ellipse at 34% 30%, rgba(255,255,255,.3), rgba(var(--h),.35) 38%, rgba(var(--h),.1) 66%, rgba(var(--h),0) 74%); }
+  .cyto .g { width: var(--s); height: var(--s); border-radius: 50%; opacity: var(--o); background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.7), rgba(var(--h),.5) 55%, rgba(var(--h),0) 72%); }
+  @keyframes drift { from { transform: translate(var(--x0), var(--y0)) rotate(var(--a0)) scale(1); } to { transform: translate(var(--x1), var(--y1)) rotate(var(--a1)) scale(var(--k)); } }
+  @media (prefers-reduced-motion: reduce) { .cyto i { animation: none; } }
+  #bg, .cyto { transition: filter .5s; }
+  body.dead #bg, body.dead .cyto { filter: grayscale(1) brightness(.85); transition: filter 1.6s ease-in; }   /* the world goes grey with the snake */
+  .edge { position: absolute; pointer-events: none; opacity: 0; --c: 255, 255, 255; }
+  .edge.up    { left: 0; right: 0; top: 0;    height: calc(62 * var(--u)); background: linear-gradient(to bottom, rgba(var(--c),1), rgba(var(--c),.55) 10%, rgba(var(--c),.15) 40%, rgba(var(--c),0)); }
+  .edge.down  { left: 0; right: 0; bottom: 0; height: calc(62 * var(--u)); background: linear-gradient(to top,    rgba(var(--c),1), rgba(var(--c),.55) 10%, rgba(var(--c),.15) 40%, rgba(var(--c),0)); }
+  .edge.left  { top: 0; bottom: 0; left: 0;   width: calc(62 * var(--u));  background: linear-gradient(to right,  rgba(var(--c),1), rgba(var(--c),.55) 10%, rgba(var(--c),.15) 40%, rgba(var(--c),0)); }
+  .edge.right { top: 0; bottom: 0; right: 0;  width: calc(62 * var(--u));  background: linear-gradient(to left,   rgba(var(--c),1), rgba(var(--c),.55) 10%, rgba(var(--c),.15) 40%, rgba(var(--c),0)); }
+  #dim { position: absolute; inset: 0; background: rgba(6,8,30,.32); opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #card { background: linear-gradient(140deg, rgba(255,255,255,.2), rgba(255,255,255,.04) 55%, rgba(255,255,255,.12)), rgba(8,10,38,.62); position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: calc(470 * var(--u)); box-sizing: border-box;
+          padding: calc(26 * var(--u)) calc(20 * var(--u)); border-radius: calc(26 * var(--u)); text-align: center; opacity: 0;
+          transition: opacity .2s; pointer-events: none; }
+  #save { pointer-events: auto; margin-top: calc(14 * var(--u)); padding: .35em .9em; border-radius: 99px; border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.12); color: #fff; cursor: pointer;
+          font: 700 max(12px, calc(15 * var(--u))) / 1.2 ui-rounded, system-ui, sans-serif; }
+  #card h1 { margin: 0; font: 800 max(28px, calc(52 * var(--u))) / 1.1 ui-rounded, system-ui, sans-serif; }
+  #card p { margin: calc(9 * var(--u)) 0 0; font: 800 max(13px, calc(18 * var(--u))) / 1.25 ui-rounded, system-ui, sans-serif; }
+  .pop { position: absolute; transform: translate(-50%, -100%); white-space: nowrap; pointer-events: none; opacity: 0;
+         padding: calc(4 * var(--u)) calc(14 * var(--u)); border-radius: 999px; font: 800 max(12px, calc(17 * var(--u))) / 1.3 system-ui, sans-serif; }
+  #hud { position: absolute; left: calc(16 * var(--u)); top: calc(666 * var(--u)); width: calc(640 * var(--u)); height: calc(42 * var(--u));
+         border-radius: calc(21 * var(--u)); box-sizing: border-box; padding: 0 calc(22 * var(--u)); display: flex; align-items: center; gap: calc(16 * var(--u)); }
+  #score { font: 700 max(15px, calc(22 * var(--u))) system-ui, sans-serif; min-width: calc(60 * var(--u)); }
+  #eq { flex: 1; min-width: 0; height: calc(28 * var(--u)); }
+  #bpm { font: 600 max(10px, calc(13 * var(--u))) system-ui, sans-serif; color: rgba(225,230,255,.88); white-space: pre; }
+  /* What was just eaten rings out across the whole page: scaled and faded by the browser, so it costs the game nothing. */
+  #fx { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 3; }
+  .ring { position: absolute; width: 240px; height: 240px; margin: -120px 0 0 -120px; border-radius: 50%; opacity: 0; will-change: transform, opacity;
+          background: radial-gradient(circle, rgba(var(--c),0) 52%, rgba(var(--c),.6) 60%, rgba(var(--c),.2) 66%, rgba(var(--c),0) 72%); }
+  #info { position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); z-index: 6; width: 34px; height: 34px; padding: 0;
+          border-radius: 50%; color: #f2f4ff; border: 1px solid rgba(255,255,255,.3); font: 700 16px/1 system-ui, sans-serif; cursor: pointer; opacity: .8;
+          background: linear-gradient(140deg, rgba(255,255,255,.26), rgba(255,255,255,.07)), rgba(10,8,40,.28); box-shadow: inset 0 1px 0 rgba(255,255,255,.4); }
+  #info:hover, #info[aria-expanded="true"] { opacity: 1; }
+  #about { position: fixed; top: calc(max(12px, env(safe-area-inset-top)) + 42px); right: max(14px, env(safe-area-inset-right)); z-index: 6; width: min(300px, calc(100vw - 28px));
+           box-sizing: border-box; padding: 14px 16px 15px; border-radius: 18px; color: #f2f4ff; font: 500 13px/1.45 system-ui, sans-serif;
+           background: linear-gradient(140deg, rgba(255,255,255,.24), rgba(255,255,255,.07)), rgba(10,8,40,.62); border: 1px solid rgba(255,255,255,.3);
+           box-shadow: inset 0 1px 0 rgba(255,255,255,.4), 0 14px 40px rgba(0,0,0,.35); }
+  #about[hidden] { display: none; }
+  #about b { display: block; font: 800 17px/1.1 system-ui, sans-serif; }
+  #about .by { margin: 3px 0 10px; color: rgba(242,244,255,.75); font-size: 12px; }
+  #about h2 { margin: 0 0 4px; font: 700 11px/1 system-ui, sans-serif; letter-spacing: .1em; text-transform: uppercase; color: #ffe066; }
+  #about ul { margin: 0; padding-left: 17px; } #about li { margin: 2px 0; }
+  #about button { font: 600 12.5px system-ui, sans-serif; color: #f2f4ff; padding: 7px 11px; border-radius: 12px; cursor: pointer; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.12); }
+  #about button[aria-pressed="true"] { border-color: rgba(255,224,102,.75); }
+  #about kbd { font: 600 11.5px ui-monospace, monospace; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,.16); }
+  #about a { color: #fff; text-decoration: none; border-bottom: 1px dotted rgba(255,255,255,.6); }
+  #brand { position: fixed; top: max(12px, env(safe-area-inset-top)); right: calc(max(14px, env(safe-area-inset-right)) + 44px); z-index: 4; height: 34px; box-sizing: border-box; padding: 0 14px; border-radius: 17px;
+           display: flex; align-items: center; font: 800 15px/1 ui-rounded, system-ui, sans-serif; letter-spacing: .14em; white-space: nowrap; pointer-events: none;
+           background: linear-gradient(140deg, rgba(255,255,255,.2), rgba(255,255,255,.05)), rgba(10,8,40,.34); border: 1px solid rgba(255,255,255,.26); box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+  #brand[hidden] { display: none; }
+  #runs { position: fixed; left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); z-index: 4; box-sizing: border-box; padding: 10px 14px 11px; border-radius: 16px;
+          background: linear-gradient(140deg, rgba(255,255,255,.2), rgba(255,255,255,.05)), rgba(10,8,40,.34); border: 1px solid rgba(255,255,255,.26); box-shadow: inset 0 1px 0 rgba(255,255,255,.35);
+          font: 600 13px/1.5 system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
+  #runs[hidden] { display: none; }
+  #runs h2 { margin: 0 0 3px; font: 700 11px/1 system-ui, sans-serif; letter-spacing: .1em; text-transform: uppercase; color: #ffe066; }
+  #runs div { display: flex; justify-content: space-between; gap: 18px; } #runs span:first-child { color: rgba(225,230,255,.7); } #runs b { font-weight: 700; }
+  #perf { position: fixed; left: 10px; bottom: 10px; z-index: 5; font: 600 12px ui-monospace, monospace; color: #9dffb0; background: rgba(0,0,0,.6); padding: 4px 9px; border-radius: 8px; }
+  #ctl { position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); right: max(14px, env(safe-area-inset-right)); z-index: 4; display: flex; align-items: center; gap: 8px; }
+  #mute, #calm { color: #f2f4ff; border: 1px solid rgba(255,255,255,.3); border-radius: 14px;
+          background: linear-gradient(140deg, rgba(255,255,255,.26), rgba(255,255,255,.08)), rgba(10,8,40,.3);
+          box-shadow: inset 0 1px 0 rgba(255,255,255,.4); font: 600 14px/1 system-ui, sans-serif; padding: 9px 13px; cursor: pointer; }
+  #mute:hover, #calm:hover { background: linear-gradient(140deg, rgba(255,255,255,.38), rgba(255,255,255,.14)), rgba(10,8,40,.3); }
+  #calm[aria-pressed="true"] { border-color: rgba(255,224,102,.75); }
+  #vol { width: 84px; accent-color: #ffe066; cursor: pointer; }
+  #mute:focus-visible, #calm:focus-visible, #vol:focus-visible, #info:focus-visible { outline: 2px solid #ffe066; outline-offset: 2px; }
+  /* Calm effects: no drifting layers, no page-wide rings, no edge flashes (the backdrop and shake are handled in the script). */
+  .calm .cyto i { animation: none; } .calm #fx, .calm .edge { display: none; }
+</style>
+</head>
+<body>
+<canvas id="bg" aria-hidden="true"></canvas>
+<div id="wrap">
+  <div id="glass">
+    <div id="field" class="pane">
+      <div class="cyto far" aria-hidden="true"></div>
+      <canvas id="c" aria-label="Amoeba Beat, a snake game"></canvas>
+      <div class="cyto near" aria-hidden="true"></div>
+      <div class="edge up"></div><div class="edge down"></div><div class="edge left"></div><div class="edge right"></div>
+      <div id="dim"></div>
+      <div id="card" class="pane"><h1></h1><p id="l1"></p><p id="l2"></p><p id="l3"></p></div>
+    </div>
+    <div id="hud" class="pane"><span id="score">0</span><canvas id="eq" aria-hidden="true"></canvas><span id="bpm"></span></div>
+  </div>
+</div>
+<div id="fx" aria-hidden="true"></div>
+<button id="info" type="button" aria-label="About and how to play" aria-expanded="false" aria-controls="about">?</button>
+<div id="about" hidden></div>
+<div id="brand" hidden>AMOEBA BEAT</div>
+<div id="runs" hidden></div>
+<div id="perf" hidden></div>
+<div id="ctl">
+  <button id="calm" type="button" aria-label="Calm the flashing effects" aria-pressed="false">✦ full</button>
+  <input id="vol" type="range" min="0" max="100" step="1" value="80" aria-label="Volume">
+  <button id="mute" type="button" aria-label="Mute or unmute the music">♪ on</button>
+</div>
+<script>
+"use strict";
+(() => {
+  const TAU = Math.PI * 2;
+  const N = 20, CELL = 32, GRID = N * CELL;                    // the field: 20 x 20 cells. Everything round it is the page's, not the canvas's
+  const cv = document.getElementById("c");
+  const ctx = cv.getContext("2d");
+  // quality 2 is full resolution; 1 is 1x; 0 drops the extras. It only ever goes down, if frames are slow (see watchSpeed).
+  let dpr = 1, quality = 2, uPx = 1, pinned = false;            // pinned: a watcher chose the quality (__lab.detail), so it stays
+  // The canvas only draws the field, at the size it is shown (uPx: how many screen pixels one game pixel is), so a small window costs less.
+  function setQuality(q) {
+    quality = q; dpr = q >= 2 ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    cv.width = cv.height = Math.round(GRID * dpr * Math.min(uPx, 1.6));
+  }
+
+  // Cytoplasm. Far ones are big, faint and slow; near ones small-ish, fainter still, and a touch quicker, which is what gives the depth.
+  (function cytoplasm() {
+    const rnd = (a, b) => a + Math.random() * (b - a), HUES = ["120,255,200", "150,200,255", "255,170,230", "255,230,150", "190,160,255"];
+    const fill = (host, n, big, op, speed, grains) => {
+      const el = document.querySelector(host); let html = "";
+      for (let i = 0; i < n + grains; i++) {
+        const g = i >= n, s = g ? rnd(4, 10) : rnd(big * 0.5, big), pc = () => rnd(-10, 100).toFixed(1) + "%";
+        const r = `${rnd(40, 60) | 0}% ${rnd(40, 60) | 0}% ${rnd(40, 60) | 0}% ${rnd(40, 60) | 0}% / ${rnd(40, 60) | 0}% ${rnd(40, 60) | 0}% ${rnd(40, 60) | 0}% ${rnd(40, 60) | 0}%`;
+        html += `<i class="${g ? "g" : "b"}" style="--s:${s.toFixed(1)}%;--o:${(g ? op * 1.6 : op) * rnd(0.6, 1)};--h:${HUES[(Math.random() * HUES.length) | 0]};--r:${r};` +
+          `--x0:calc(${rnd(-60, 600) | 0} * var(--u));--y0:calc(${rnd(-60, 600) | 0} * var(--u));--x1:calc(${rnd(-60, 600) | 0} * var(--u));--y1:calc(${rnd(-60, 600) | 0} * var(--u));--a0:${rnd(-40, 40) | 0}deg;--a1:${rnd(-80, 80) | 0}deg;--k:${rnd(0.85, 1.25).toFixed(2)};` +
+          `--d:${rnd(speed, speed * 1.8).toFixed(1)}s;--dl:-${rnd(0, speed * 2).toFixed(1)}s"></i>`;
+      }
+      el.innerHTML = html;
+    };
+    fill(".cyto.far", 6, 40, 0.085, 40, 8);
+    fill(".cyto.near", 2, 28, 0.04, 28, 4);
+  })();
+
+  // Kurzgesagt-ish: flat, saturated, rounded, on a calm dark blue. Each amoeba gets one of these.
+  const PALETTES = [
+    { body: "#ff5d8f", light: "#ffb0c8", nuc: "#ffd93d", org: "#7b2cbf" },
+    { body: "#2ec4ff", light: "#a5e8ff", nuc: "#ff6bcb", org: "#0b5394" },
+    { body: "#ffb627", light: "#ffe0a0", nuc: "#00b4a6", org: "#c9482b" },
+    { body: "#6fe38a", light: "#c9f9d0", nuc: "#ff4d6d", org: "#1b7f4b" },
+    { body: "#b388ff", light: "#e1d2ff", nuc: "#ffe066", org: "#5b2a9e" },
+    { body: "#ff7b54", light: "#ffc4ae", nuc: "#4cc9f0", org: "#9e2a2b" },
+  ];
+  const mix = (a, b, t) => {                                  // two #rrggbb colours, blended
+    const pa = [1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16)), pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
+    return "rgb(" + pa.map((v, i) => Math.round(v + (pb[i] - v) * t)).join(",") + ")";
+  };
+  const sprite = (size, paint) => { const c = document.createElement("canvas"); c.width = c.height = size; paint(c.getContext("2d"), size); return c; };
+  const soft = (x, size, stops) => { const g = x.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2); stops.forEach(([o, c]) => g.addColorStop(o, c)); x.fillStyle = g; x.fillRect(0, 0, size, size); };
+  const SHADOW = sprite(64, (x, n) => soft(x, n, [[0, "rgba(4,2,18,.55)"], [0.6, "rgba(4,2,18,.3)"], [1, "rgba(4,2,18,0)"]]));       // a creature's shadow on the floor
+  const GLOSS = sprite(64, (x, n) => soft(x, n, [[0, "rgba(255,255,255,.8)"], [0.4, "rgba(255,255,255,.3)"], [1, "rgba(255,255,255,0)"]]));   // a wet highlight
+  const BOKEH = sprite(64, (x, n) => soft(x, n, [[0, "rgba(255,255,255,.22)"], [0.7, "rgba(255,255,255,.3)"], [0.9, "rgba(255,255,255,.6)"], [1, "rgba(255,255,255,0)"]]));   // a drifting out-of-focus speck
+  PALETTES.forEach((P) => {                                  // what drawing needs from a palette, worked out once
+    const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(",");
+    P.rgb = rgbOf(P.body); P.fea1 = `rgba(${rgbOf(P.body)},.26)`; P.fea2 = `rgba(${rgbOf(P.body)},.3)`; P.rings = [P.light, P.body, P.nuc].map(rgbOf);
+    // All in unit space: the caller scales to the radius. A lit dome (light from the upper left), a back-lit rim on the far side,
+    // like a jelly with light coming through it, and a nucleus that is a little sphere of its own.
+    P.grad = ctx.createRadialGradient(-0.3, -0.36, 0.04, -0.22, -0.26, 1.62);   // centred up and left: the near edge sits in the lit part, the far edge glows
+    P.grad.addColorStop(0, mix(P.light, "#ffffff", 0.55)); P.grad.addColorStop(0.2, P.light); P.grad.addColorStop(0.48, P.body);
+    P.grad.addColorStop(0.72, mix(P.body, "#150a2a", 0.16)); P.grad.addColorStop(0.9, mix(P.body, "#150a2a", 0.06)); P.grad.addColorStop(1, mix(P.light, P.body, 0.35));
+    P.nucG = ctx.createRadialGradient(-0.32, -0.34, 0.05, 0, 0, 1);
+    P.nucG.addColorStop(0, mix(P.nuc, "#ffffff", 0.75)); P.nucG.addColorStop(0.4, P.nuc); P.nucG.addColorStop(1, mix(P.nuc, "#12081f", 0.45));
+    P.halo = sprite(64, (x, n) => soft(x, n, [[0, "rgba(" + P.rgb + ",.55)"], [1, "rgba(" + P.rgb + ",0)"]]));
+  });
+  const DIRS = { left: { x: -1, y: 0 }, up: { x: 0, y: -1 }, right: { x: 1, y: 0 }, down: { x: 0, y: 1 } };
+  const KEYS = { ArrowLeft: "left", ArrowUp: "up", ArrowRight: "right", ArrowDown: "down" };
+  // What a snack is called, by how quickly you got to it after the last one: only flavour, only when you eat.
+  const PRAISE = [["NOM", "YUM", "TASTY"], ["GOOD", "NICE", "SMOOTH"], ["GREAT", "GROOVY", "FUNKY"], ["PERFECT", "ON FIRE", "UNREAL"]];
+
+  // ---------------------------------------------------------------- performance log
+  // Always recording, cheaply: one row per frame and a list of events. Press L to save it as JSON for tools/perf-report.mjs.
+  // For finding what causes a slowdown: index.html?off=bg,eq,fx,delay,comp,music switches parts off, then compare the saved logs.
+  //   bake no pre-rendered sounds (the old way)   bg backdrop   eq spectrum analyser and bars   fx flourishes and extra effects   delay echo on the lead   comp compressor   music every note (the beat still ticks)
+  const OFF = new Set(((() => { try { return new URLSearchParams(location.search).get("off") || ""; } catch (e) { return ""; } })()).split(",").filter(Boolean));
+  const REC = { t0: performance.now(), frames: [], events: [], longtasks: [], lastNodes: 0 };
+  function rec(type, data) { if (REC.events.length < 4000) REC.events.push(Object.assign({ t: Math.round(performance.now() - REC.t0), type }, data)); }
+  try {
+    new PerformanceObserver((l) => { for (const e of l.getEntries()) if (REC.longtasks.length < 2000) REC.longtasks.push({ t: Math.round(e.startTime - REC.t0), d: Math.round(e.duration), type: e.entryType, name: e.name }); })
+      .observe({ entryTypes: PerformanceObserver.supportedEntryTypes.filter((x) => x === "longtask" || x === "long-animation-frame") });
+  } catch (e) { /* not supported here */ }
+
+  // ---------------------------------------------------------------- music
+  // One scheduler, on the audio clock. Every 8th note is a snake step, so the snake moves on the beat, and a faster
+  // snake is a faster song: the tempo follows the amoebas eaten, and more of the track comes in as it climbs.
+  const A = {
+    ctx: null, master: null, volume: 0.64, bpm: 110, level: 0, points: 0, order: [], next: 0, s16: 0, timer: null, stepTimes: [], muted: false,
+    init() {
+      if (this.ctx) return;
+      const C = window.AudioContext || window.webkitAudioContext;
+      if (!C) return;
+      this.ctx = new C();
+      this.nodes = 0;                                           // counted, for the performance log
+      for (const m of ["createOscillator", "createBufferSource", "createBiquadFilter", "createGain"]) { const f = this.ctx[m].bind(this.ctx); this.ctx[m] = () => { this.nodes++; return f(); }; }
+      const comp = this.ctx.createDynamicsCompressor();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.gainLevel();
+      this.master.connect(comp); if (OFF.has("comp")) this.master.connect(this.ctx.destination); else comp.connect(this.ctx.destination);
+      if (!OFF.has("eq")) {
+        this.an = this.ctx.createAnalyser(); this.an.fftSize = 256; this.an.smoothingTimeConstant = 0.72;   // feeds the equalizer
+        this.master.connect(this.an); this.bins = new Uint8Array(this.an.frequencyBinCount || 128);
+      }
+      const len = this.ctx.sampleRate;
+      this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const d = this.noise.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      this.delay = this.ctx.createDelay(1); this.delay.delayTime.value = 0.28;
+      const fb = this.ctx.createGain(); fb.gain.value = 0.32;
+      const wet = this.ctx.createGain(); wet.gain.value = 0.3;
+      this.delay.connect(fb); fb.connect(this.delay); this.delay.connect(wet); wet.connect(this.master);
+      // Shared filters for the noise voices: one node each, instead of a new filter for every hat and clap.
+      this.hatBus = this.ctx.createBiquadFilter(); this.hatBus.type = "highpass"; this.hatBus.frequency.value = 7500; this.hatBus.connect(this.master);
+      this.clapBus = this.ctx.createBiquadFilter(); this.clapBus.type = "bandpass"; this.clapBus.frequency.value = 1700; this.clapBus.Q.value = 0.8; this.clapBus.connect(this.master);
+      this.snareBus = this.ctx.createBiquadFilter(); this.snareBus.type = "highpass"; this.snareBus.frequency.value = 1400; this.snareBus.connect(this.master);
+      this.wrapVoices();
+      this.warm();
+      this.prime();
+    },
+    // Play every voice once, silently, so the first real notes don't pay for setup in the middle of a run.
+    warm() {
+      const t = this.ctx.currentTime, m = this.master.gain.value;
+      this.master.gain.cancelScheduledValues(t); this.master.gain.setValueAtTime(0, t);
+      this.kick(t); this.hat(t, 1, 0.02); this.clap(t, 0.1); this.bass(t, 55); this.lead(t, 220, 0.05); this.blip(true, 0);
+      this.snare(t, 0.1); this.tom(t, 200, 0.1); this.rim(t); this.shaker(t); this.cow(t); this.zap(t); this.crash(t, 0.1); this.riser(t, 0.2);
+      this.master.gain.setValueAtTime(m, t + 0.25);
+    },
+    start() {
+      this.init();
+      if (!this.ctx) return;
+      if (this.ctx.resume) this.ctx.resume();
+      this.next = this.ctx.currentTime + 0.12; this.s16 = 0; this.stepTimes = []; this.lastSched = 0;
+      clearInterval(this.timer);
+      this.timer = setInterval(() => this.schedule(), 25);
+    },
+    stop() { clearInterval(this.timer); this.timer = null; },
+    // Layers come in at random: each run shuffles which of these joins next as the level climbs, so the track never builds the same way twice.
+    shuffle() {
+      this.order = ["hat", "clap", "bass", "arp", "busy", "run"].sort(() => Math.random() - 0.5);
+      this.fxOrder = ["rim", "shaker", "tom", "cow", "zap", "pluck"].sort(() => Math.random() - 0.5);   // the extras, in the order they rotate in
+      this.pat = {}; this.flourish = null; this.crashNext = false;
+    },
+    // From level 5 (thirty blobs) the track rotates in extra sounds, one more kind every level, a few at random each bar.
+    // From level 2 (twelve blobs) every fourth bar ends in a flourish that fills the last half of the bar, 16th note after 16th note, before a crash.
+    bar(bar, t) {
+      this.pat = {}; this.flourish = null;
+      if (OFF.has("fx")) return;
+      if (this.level >= 5) this.rotate();
+      if (bar % 4 === 3 && this.level >= 2) {
+        this.flourish = ["roll", "toms", "sweep"][Math.floor(Math.random() * 3)];
+        this.crashNext = true;
+        if (this.flourish === "sweep" && !this.priming) this.riser(t, 16 * 60 / this.bpm / 4);
+        if (!this.priming) rec("flourish", { kind: this.flourish, bar });
+      }
+    },
+    rotate() {
+      const pool = this.fxOrder.slice(0, Math.min(this.fxOrder.length, this.level - 4)), picks = 1 + Math.floor(Math.random() * Math.min(3, pool.length));
+      pool.sort(() => Math.random() - 0.5);
+      for (const name of pool.slice(0, picks)) {
+        for (let k = 1 + Math.floor(Math.random() * 3); k > 0; k--) {
+          const at = [1, 3, 5, 7, 9, 11, 13, 15, 6, 14][Math.floor(Math.random() * 10)];
+          (this.pat[at] = this.pat[at] || []).push(name);
+        }
+      }
+    },
+    extras(i, bar, t, root) {
+      if (OFF.has("fx")) return;
+      if (i === 0) { this.bar(bar, t); if (this.crashNext && !this.flourish) { this.crash(t, 0.32); this.crashNext = false; } }
+      for (const name of this.pat[i] || []) {
+        if (name === "rim") this.rim(t);
+        else if (name === "shaker") this.shaker(t);
+        else if (name === "tom") this.tom(t, [196, 147, 110][Math.floor(Math.random() * 3)], 0.5);
+        else if (name === "cow") this.cow(t);
+        else if (name === "zap") this.zap(t);
+        else this.lead(t, 660 * 2 ** (([0, 3, 5, 7, 10][Math.floor(Math.random() * 5)] + root) / 12), 0.06, 0.25);
+      }
+      const fl = this.flourish;
+      if (!fl || i < 8) return;
+      const u = (i - 8) / 7;                                    // 0..1 across the second half of the bar
+      if (fl === "roll") { this.snare(t, 0.12 + 0.5 * u); if (i % 2) this.hat(t, 0.6, 0.03); }
+      else if (fl === "toms") { if (i >= 10) this.tom(t, 260 * Math.pow(0.86, i - 10), 0.55); this.hat(t, 0.5, 0.03); if (i >= 14) this.snare(t, 0.5); }
+      else { this.hat(t, 0.3 + 0.5 * u, 0.03); if (i >= 13) this.snare(t, 0.45); if (i === 15) this.zap(t); }
+    },
+    // ---- baked sounds. Every drum hit and synth note used to be built from two or three fresh audio nodes (an oscillator or noise
+    // source, a filter, a gain), hundreds a second at the fast tempos, and the browser stalled cleaning them up. Now each distinct sound is
+    // rendered once, in the background, into a buffer; after that a note is a single buffer source. The first time a sound is needed it
+    // plays the old way, so nothing waits. Noise-based sounds keep three variants so they don't repeat exactly.
+    bank: new Map(), pending: new Set(), queue: [], draining: false, rendering: false, priming: false, wrapped: false,
+    wrapVoices() {
+      if (this.wrapped) return;
+      this.wrapped = true;
+      const dur = { kick: () => 0.35, hat: (v, d) => d + 0.03, clap: () => 0.19, bass: () => 0.23, lead: (f, v, len = 0.13) => len + 0.03, snare: () => 0.17,
+                    tom: () => 0.29, rim: () => 0.06, shaker: () => 0.13, cow: () => 0.25, zap: () => 0.19, crash: () => 0.96 };
+      const noisy = new Set(["clap", "snare", "shaker"]), echoed = new Set(["lead", "cow", "zap"]);
+      for (const name of Object.keys(dur)) {
+        const raw = this[name];
+        this[name] = function (t, ...a) {
+          if (this.rendering || OFF.has("bake")) return raw.call(this, t, ...a);
+          const args = a.map((x) => (typeof x === "number" ? Math.round(x * 1000) / 1000 : x)), base = name + ":" + args.join(",");
+          if (this.priming) { for (let v = 0; v < (noisy.has(name) ? 3 : 1); v++) this.want(base + "#" + v, raw, args, dur[name](...args)); return; }
+          const key = base + "#" + (noisy.has(name) ? Math.floor(Math.random() * 3) : 0), buf = this.bank.get(key);
+          if (!buf) { this.want(key, raw, args, dur[name](...args)); return raw.call(this, t, ...args); }
+          const s = this.ctx.createBufferSource();
+          s.buffer = buf; s.connect(this.master);
+          if (echoed.has(name) && this.delay && !OFF.has("delay")) s.connect(this.delay);
+          s.start(t);
+        };
+      }
+    },
+    want(key, raw, args, dur) {
+      if (this.bank.has(key) || this.pending.has(key)) return;
+      this.pending.add(key); this.queue.push({ key, raw, args, dur });
+      if (!this.draining) { this.draining = true; setTimeout(() => this.drain(), 0); }
+    },
+    drain() {                                                   // one at a time, so rendering never piles up on the page
+      const job = this.queue.shift();
+      if (!job) { this.draining = false; return; }
+      let p; try { p = this.render(job); } catch (e) { p = Promise.reject(e); }
+      p.then((buf) => this.bank.set(job.key, buf)).catch(() => {}).then(() => setTimeout(() => this.drain(), 0));
+    },
+    render(job) {
+      const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      if (!OC) return Promise.reject(new Error("no offline audio"));
+      const off = new OC(1, Math.ceil(job.dur * 48000), 48000);
+      const keep = { ctx: this.ctx, master: this.master, hatBus: this.hatBus, clapBus: this.clapBus, snareBus: this.snareBus, delay: this.delay };
+      this.rendering = true;
+      try {                                                     // the voices read these, so point them at the offline graph for this one synchronous call
+        this.ctx = off; this.master = off.destination; this.delay = null;
+        this.hatBus = off.createBiquadFilter(); this.hatBus.type = "highpass"; this.hatBus.frequency.value = 7500; this.hatBus.connect(off.destination);
+        this.clapBus = off.createBiquadFilter(); this.clapBus.type = "bandpass"; this.clapBus.frequency.value = 1700; this.clapBus.Q.value = 0.8; this.clapBus.connect(off.destination);
+        this.snareBus = off.createBiquadFilter(); this.snareBus.type = "highpass"; this.snareBus.frequency.value = 1400; this.snareBus.connect(off.destination);
+        job.raw.call(this, 0, ...job.args);
+      } finally { Object.assign(this, keep); this.rendering = false; }
+      return off.startRendering();
+    },
+    prime() {                                                   // walk the song silently at busy settings, to queue every sound it will ask for
+      if (OFF.has("bake")) return;
+      this.priming = true; this.shuffle();
+      try { for (const lvl of [6, 8]) { this.order = ["hat", "clap", "bass", "arp", "busy", "run"]; this.level = lvl; this.points = 999; this.bpm = 150; for (let s = 0; s < 16 * 16; s++) this.play(s, 0); } }
+      catch (e) { /* baking is an optimisation: if priming fails the sounds are just made live */ }
+      finally { this.priming = false; this.stepTimes = []; this.shuffle(); this.level = 0; this.points = 0; }
+    },
+    has(name) { return this.order.indexOf(name) < Math.min(this.level, this.order.length) && this.order.indexOf(name) >= 0; },
+    suspend() { if (this.ctx && this.ctx.suspend) this.ctx.suspend(); },     // the audio clock stops, so the game does
+    resume() { if (this.ctx && this.ctx.resume) this.ctx.resume(); },
+    // Bar heights 0..1, log-spaced across the spectrum.
+    spectrum(n) {
+      const out = new Array(n).fill(0);
+      if (!this.an || !this.bins || !this.bins.length) return out;
+      this.an.getByteFrequencyData(this.bins);
+      for (let k = 0; k < n; k++) {
+        const lo = Math.floor(1.2 * Math.pow(64 / 1.2, k / n)), hi = Math.max(lo + 1, Math.floor(1.2 * Math.pow(64 / 1.2, (k + 1) / n)));
+        let m = 0; for (let b = lo; b < hi; b++) m = Math.max(m, this.bins[b] || 0);
+        out[k] = m / 255;
+      }
+      return out;
+    },
+    now() { return this.ctx ? this.ctx.currentTime : 0; },
+    gainLevel() { return this.muted ? 0 : 0.55 * this.volume; },
+    setVolume(v) {                                              // 0..1 from the slider, squared so the lower half is usable
+      this.volume = v * v;
+      if (this.master) this.master.gain.setTargetAtTime(this.gainLevel(), this.ctx.currentTime, 0.02);
+    },
+    setMuted(m) {
+      this.muted = m;
+      if (this.master) this.master.gain.setTargetAtTime(this.gainLevel(), this.ctx.currentTime, 0.02);
+    },
+    schedule() {
+      const t0 = performance.now();
+      if (this.lastSched && t0 - this.lastSched > 70) rec("schedgap", { ms: Math.round(t0 - this.lastSched) });   // the timer ran late: the page was busy
+      this.lastSched = t0;
+      if (this.next < this.ctx.currentTime) rec("underrun", { lateMs: Math.round((this.ctx.currentTime - this.next) * 1000) });   // notes scheduled in the past: a glitch
+      while (this.next < this.ctx.currentTime + 0.15) {
+        try { this.play(this.s16, this.next); } catch (e) { /* one bad note must not stop the song, or the snake */ }
+        this.next += 60 / this.bpm / 4;
+        this.s16++;
+      }
+      const took = performance.now() - t0; if (took > 4) rec("slowsched", { ms: +took.toFixed(1) });
+    },
+    play(s, t) {
+      const i = s % 16, bar = Math.floor(s / 16), lvl = this.level;
+      if (i % 2 === 0) this.stepTimes.push(t);
+      if (OFF.has("music")) return;
+      // A layer for every hundred points: the track starts as a bare kick and is added to as you score.
+      // The kick is always there; hat, clap, bass, arpeggio, busy hats and "run" (faster arpeggio + high line) join in a random order. 7+ louder.
+      const H = (n) => this.has(n);
+      if (i % 4 === 0) this.kick(t);
+      if (H("hat") && i % 4 === 2) this.hat(t, 0.9, 0.09);
+      if (H("busy") && i % 2 === 1) this.hat(t, 0.35, 0.03);
+      if (H("clap") && (i === 4 || i === 12)) this.clap(t, 0.45);
+      const root = [0, 0, -2, -4][bar % 4];                       // Am, Am, G, F
+      if ((H("bass") && i % 4 === 2) || (H("run") && H("bass") && i % 4 === 3)) this.bass(t, 55 * 2 ** (root / 12));
+      const chord = [0, 3, 7, 12];
+      if ((H("arp") && i % 2 === 0) || H("run")) this.lead(t, 220 * 2 ** ((root + chord[((i >> 1) + (i % 2)) % 4]) / 12), lvl >= 7 ? 0.1 : 0.07);
+      if (H("run") && i === 0) this.lead(t, 440 * 2 ** (root / 12), 0.09, 0.5);
+      this.extras(i, bar, t, root);
+    },
+    env(g, t, peak, decay) { g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.001, t + decay); },
+    kick(t) {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.frequency.setValueAtTime(165, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.13);
+      this.env(g, t, 1, 0.32); o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.34);
+    },
+    hat(t, vol, decay) {
+      const s = this.ctx.createBufferSource(), g = this.ctx.createGain();
+      s.buffer = this.noise;
+      this.env(g, t, 0.22 * vol, decay); s.connect(g); g.connect(this.hatBus); s.start(t); s.stop(t + decay + 0.02);
+    },
+    clap(t, vol) {
+      const s = this.ctx.createBufferSource(), g = this.ctx.createGain();
+      s.buffer = this.noise;
+      g.gain.setValueAtTime(0.001, t); g.gain.linearRampToValueAtTime(vol, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      s.connect(g); g.connect(this.clapBus); s.start(t, Math.random() * 0.5); s.stop(t + 0.18);
+    },
+    bass(t, freq) {
+      const o = this.ctx.createOscillator(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+      o.type = "sawtooth"; o.frequency.value = freq;
+      f.type = "lowpass"; f.Q.value = 6; f.frequency.setValueAtTime(900, t); f.frequency.exponentialRampToValueAtTime(140, t + 0.18);
+      this.env(g, t, 0.42, 0.2); o.connect(f); f.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.22);
+    },
+    lead(t, freq, vol, len = 0.13) {
+      const o = this.ctx.createOscillator(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+      o.type = "square"; o.frequency.value = freq;
+      f.type = "lowpass"; f.frequency.setValueAtTime(3200, t); f.frequency.exponentialRampToValueAtTime(500, t + len);
+      this.env(g, t, vol, len); o.connect(f); f.connect(g); g.connect(this.master); if (this.delay && !OFF.has("delay")) g.connect(this.delay); o.start(t); o.stop(t + len + 0.02);
+    },
+    snare(t, vol) {
+      const s = this.ctx.createBufferSource(), g = this.ctx.createGain(), o = this.ctx.createOscillator(), og = this.ctx.createGain();
+      s.buffer = this.noise; this.env(g, t, vol, 0.14); s.connect(g); g.connect(this.snareBus); s.start(t, Math.random() * 0.5); s.stop(t + 0.16);
+      o.type = "triangle"; o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(120, t + 0.08);
+      this.env(og, t, vol * 0.7, 0.1); o.connect(og); og.connect(this.master); o.start(t); o.stop(t + 0.12);
+    },
+    tom(t, f, vol) {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 0.5, t + 0.2);
+      this.env(g, t, vol, 0.26); o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.28);
+    },
+    rim(t) {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.type = "square"; o.frequency.value = 1750; this.env(g, t, 0.16, 0.04); o.connect(g); g.connect(this.snareBus); o.start(t); o.stop(t + 0.05);
+    },
+    shaker(t) {
+      const s = this.ctx.createBufferSource(), g = this.ctx.createGain();
+      s.buffer = this.noise; g.gain.setValueAtTime(0.001, t); g.gain.linearRampToValueAtTime(0.2, t + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      s.connect(g); g.connect(this.hatBus); s.start(t, Math.random() * 0.5); s.stop(t + 0.12);
+    },
+    cow(t) {
+      const g = this.ctx.createGain(), f = this.ctx.createBiquadFilter();
+      f.type = "bandpass"; f.frequency.value = 820; f.Q.value = 2; this.env(g, t, 0.22, 0.22); f.connect(g); g.connect(this.master); if (this.delay) g.connect(this.delay);
+      for (const hz of [587, 880]) { const o = this.ctx.createOscillator(); o.type = "square"; o.frequency.value = hz; o.connect(f); o.start(t); o.stop(t + 0.24); }
+    },
+    zap(t) {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.frequency.setValueAtTime(2200, t); o.frequency.exponentialRampToValueAtTime(180, t + 0.14);
+      this.env(g, t, 0.14, 0.16); o.connect(g); g.connect(this.master); if (this.delay) g.connect(this.delay); o.start(t); o.stop(t + 0.18);
+    },
+    crash(t, vol) {
+      const s = this.ctx.createBufferSource(), g = this.ctx.createGain();
+      s.buffer = this.noise; this.env(g, t, vol, 0.9); s.connect(g); g.connect(this.hatBus); s.start(t); s.stop(t + 0.95);
+    },
+    riser(t, dur) {                                            // noise that sweeps up through the bar
+      const s = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+      s.buffer = this.noise; s.loop = true; f.type = "bandpass"; f.Q.value = 1.5;
+      f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(7000, t + dur);
+      g.gain.setValueAtTime(0.001, t); g.gain.linearRampToValueAtTime(0.28, t + dur * 0.95); g.gain.linearRampToValueAtTime(0.001, t + dur);
+      s.connect(f); f.connect(g); g.connect(this.master); s.start(t); s.stop(t + dur + 0.02);
+    },
+    sadStart(delay) {                                          // a looping violin tune: four bars, scheduled a cycle at a time on the audio clock
+      if (!this.ctx || this.sadOn) return;
+      const c = this.ctx, BEAT = 60 / 70, CYC = 16 * BEAT;
+      this.sadOn = true; this.sadAt = c.currentTime + delay;
+      this.sadBus = c.createGain(); this.sadBus.gain.value = 0.9; this.sadBus.connect(this.master); if (this.delay) this.sadBus.connect(this.delay);
+      const MEL = [[0, 2, 659.25], [2, 1, 587.33], [3, 1, 523.25], [4, 2, 440], [6, 1, 523.25], [7, 1, 440], [8, 2, 587.33], [10, 1, 698.46], [11, 1, 587.33], [12, 1.5, 415.3], [13.5, 0.5, 493.88], [14, 2, 659.25]];
+      const PAD = [[110, 164.81, 261.63], [87.31, 130.81, 220], [73.42, 110, 174.61], [82.41, 123.47, 207.65]];
+      const cycle = () => {
+        if (!this.sadOn) return;
+        const bus = this.sadBus, t0 = this.sadAt;
+        for (const [b, d, f] of MEL) {                         // the violin: two slightly detuned saws, a bow-soft attack, vibrato that arrives late
+          const t = t0 + b * BEAT, len = d * BEAT, g = c.createGain(), lp = c.createBiquadFilter(), lfo = c.createOscillator(), lg = c.createGain();
+          lp.type = "lowpass"; lp.frequency.value = 1900; lp.Q.value = 0.6;
+          g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.085, t + 0.16); g.gain.setValueAtTime(0.085, t + len * 0.7); g.gain.linearRampToValueAtTime(0.0001, t + len + 0.18);
+          lfo.frequency.value = 5.3; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(9, t + Math.min(0.7, len * 0.6)); lfo.connect(lg);
+          for (const det of [-5, 5]) { const o = c.createOscillator(); o.type = "sawtooth"; o.frequency.value = f; o.detune.value = det; lg.connect(o.detune); o.connect(lp); o.start(t); o.stop(t + len + 0.22); }
+          lp.connect(g); g.connect(bus); lfo.start(t); lfo.stop(t + len + 0.22);
+        }
+        PAD.forEach((ch, bar) => {                              // a soft bed underneath
+          const t = t0 + bar * 4 * BEAT, len = 4 * BEAT;
+          for (const f of ch) {
+            const o = c.createOscillator(), g = c.createGain(); o.type = "sine"; o.frequency.value = f;
+            g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(f < 150 ? 0.09 : 0.045, t + 0.7); g.gain.setValueAtTime(f < 150 ? 0.09 : 0.045, t + len - 0.2); g.gain.linearRampToValueAtTime(0.0001, t + len + 0.9);
+            o.connect(g); g.connect(bus); o.start(t); o.stop(t + len + 0.95);
+          }
+        });
+        this.sadAt = t0 + CYC;
+        this.sadTimer = setTimeout(cycle, Math.max(500, (this.sadAt - c.currentTime - 5) * 1000));
+      };
+      cycle();
+    },
+    sadStop() {
+      if (!this.sadOn) return;
+      this.sadOn = false; clearTimeout(this.sadTimer);
+      const bus = this.sadBus, t = this.ctx.currentTime;
+      bus.gain.cancelScheduledValues(t); bus.gain.setValueAtTime(bus.gain.value, t); bus.gain.linearRampToValueAtTime(0, t + 0.25);
+      setTimeout(() => { try { bus.disconnect(); } catch (e) { /* gone */ } }, 600);
+    },
+    dirge() {                                                  // a slow, sinking little phrase; one of three that sound alike
+      if (!this.ctx) return;
+      const c = this.ctx, t0 = c.currentTime + 0.02, lp = c.createBiquadFilter();
+      lp.type = "lowpass"; lp.frequency.value = 1400; lp.connect(this.master);
+      const V = [[392, 370, 311, 262, 196], [349, 330, 277, 233, 175], [415, 349, 311, 247, 185]], notes = V[Math.floor(Math.random() * V.length)];
+      notes.forEach((f, i) => {
+        const t = t0 + i * 0.34, last = i === notes.length - 1, dur = last ? 1.0 : 0.55;
+        for (const [mul, type, vol] of [[1, "triangle", 0.26], [0.5, "sine", 0.18]]) {
+          const o = c.createOscillator(), g = c.createGain();
+          o.type = type; o.frequency.setValueAtTime(f * mul, t); o.frequency.exponentialRampToValueAtTime(f * mul * (last ? 0.86 : 0.97), t + dur);
+          g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+          o.connect(g); g.connect(lp); o.start(t); o.stop(t + dur + 0.02);
+        }
+      });
+    },
+    plop(delay) {                                              // the gravestone landing
+      if (!this.ctx) return;
+      const c = this.ctx, t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain();
+      o.type = "sine"; o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.22);
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.5, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+      o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.35);
+      const s = c.createBufferSource(), f = c.createBiquadFilter(), g2 = c.createGain();
+      s.buffer = this.noise; f.type = "lowpass"; f.frequency.value = 500;
+      g2.gain.setValueAtTime(0.0001, t); g2.gain.linearRampToValueAtTime(0.3, t + 0.005); g2.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      s.connect(f); f.connect(g2); g2.connect(this.master); s.start(t); s.stop(t + 0.15);
+    },
+    blip(up, combo) {
+      if (!this.ctx) return;
+      const t = this.ctx.currentTime, o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.type = "triangle";
+      const base = 520 * 2 ** (Math.min(combo, 12) / 12);
+      o.frequency.setValueAtTime(up ? base : 600, t);
+      o.frequency.exponentialRampToValueAtTime(up ? base * 2 : 70, t + (up ? 0.12 : 0.5));
+      this.env(g, t, 0.35, up ? 0.18 : 0.55); o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.6);
+    },
+  };
+
+  // ---------------------------------------------------------------- game
+  // Appendages. Nine in ten creatures have some, of five kinds: 1 a long whip behind, 2 twin whips, 3 a fringe of cilia down the sides, 4 a tuft of tentacles, 5 a paddle with a bulb.
+  const pickFl = () => [0, 1, 1, 2, 2, 3, 3, 4, 5][Math.floor(Math.random() * 9)];
+  const KINDS = 5;                                        // shapes an amoeba comes in
+  const DARK = "#1d0b2e";
+  let state = "title";                                    // title, play, paused, over
+  let overAt = 0, lastStep = 0, lastFrame = 0, lastPhase = 1, frameDt = 0.016, hue = 230, bgNext = 0, avgDt = 0.0167, watched = 0, slow = 0;
+  // Calm effects: no flashing backdrop, page-wide rings, edge flashes or shake. On by default if the system asks for reduced motion.
+  let calm = (() => { try { const v = localStorage.getItem("blob-jam-calm"); if (v !== null) return v === "1"; } catch (e) { /* private mode */ } return !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches); })();
+  let playAt = 0;
+  let showPerf = false, workAvg = 0, workMax = 0;
+  let attempts = 0, runs = [];                              // finished runs, newest last; the panel shows the last three
+  let carry = { score: 0, eaten: 0, len: 3 };                      // where the next run starts: the run's state when it was at half its final score, never less than the last restart
+  try {                                                            // for testing: index.html?score=400&len=30 starts there, to reach the busy music quickly
+    const q = new URLSearchParams(location.search), sc = Number(q.get("score")) || 0;
+    if (sc > 0) carry = { score: sc, eaten: Math.round(sc / 12), len: Math.max(3, Number(q.get("len")) || 3 + Math.round(sc / 25)) };
+  } catch (e) { /* no location */ }
+  let hist = [];                                                   // this run's state after every meal: { score, eaten, len }
+  let snake, prev, dir, queue, food, score, eaten, combo, sinceEat, stepCount, shake, pal, best = 0;
+  let dead = false, diedAt = 0, deathT = 0;                       // dying: petrify head to tail, sink, a gravestone, then the card
+  const PET = [], GRAVE_AT = 1750, GRAVE_DROP = 260, CARD_AT = 2900;
+  let ripples = [], slime = [], chomp = null, headAng = 0, eq = [];
+  try { best = Number(localStorage.getItem("amoeba-beat-best") || 0); } catch (e) { /* private mode */ }
+
+  // Starts gentle and never stops climbing: quick at first, then slower, and without a ceiling.
+  const bpmFor = (n, { tempoStart = 82, tempoRise = 150, tempoEase = 22, tempoSlope = 0.9 } = {}) => tempoStart + tempoRise * (1 - Math.exp(-n / tempoEase)) + n * tempoSlope;
+  const levelFor = (eaten) => Math.floor(eaten / 6);      // a layer of music every six blobs eaten (about what 70 points used to be), whatever each one scored
+  const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+  const smooth = (f) => f * f * (3 - 2 * f);
+  const rnd = (n) => Math.floor(Math.random() * n);
+  // The numbers of the rules that a play-hook run may override (see the play hook below). K holds the ones in force: always the defaults, except in a lab run.
+  const KNOBS = {
+    tempoStart: { value: 82, min: 40, max: 200, note: "the tempo in beats per minute before anything is eaten" },
+    tempoRise: { value: 150, min: 0, max: 300, note: "how many beats per minute the quick early climb adds in all" },
+    tempoEase: { value: 22, min: 1, max: 100, note: "how many blobs the early climb takes: bigger is slower" },
+    tempoSlope: { value: 0.9, min: 0, max: 3, note: "beats per minute added by every blob eaten, for ever" },
+    fruitTop: { value: 30, min: 1, max: 100, note: "what a blob is worth the moment it appears" },
+    fruitFloor: { value: 10, min: 0, max: 100, note: "the least a blob is ever worth (never above its top value)" },
+    fruitFall: { value: 0.25, min: 0.05, max: 2, note: "seconds a blob takes to lose one point" },
+    quickWindow: { value: 10, min: 0, max: 40, note: "steps since the last blob that still count as quick, for the combo" },
+    slideEvery: { value: 6, min: 1, max: 50, note: "a blob slides one cell every this many steps" },
+    keepShare: { value: 0.5, min: 0, max: 1, note: "share of the score a restart keeps after dying" },
+  };
+  const K = {};
+  const resetKnobs = () => { for (const k in KNOBS) K[k] = KNOBS[k].value; };
+  resetKnobs();
+  let dice = rnd;                                         // the dice that affect play: where a blob appears and slides. Seeded in a lab run
+  let fast = false;                                       // a fast lab run: nothing is drawn or heard
+  let lab = null;                                         // the lab run in hand (its step clock, input script), or null for a person's game
+  let labCause = "";
+  let take = null;                                        // a person's run under ?lab=1: its seed, step clock and the turns they made. Null otherwise
+  const sitting = [];                                     // the finished takes of this sitting, as record() gives them
+  const clock = () => (lab ? lab.t : take ? take.t : A.now());            // seconds: the audio's clock for a person, steps counted for a lab run
+  const nowSec = () => (fast ? 0 : performance.now() / 1000);
+
+  // The body a run starts with. Short ones sit in a row; a long one is folded back and forth up the board, a row apart so the
+  // head has room to turn either way, and the head is always at the front, moving right.
+  function startBody(len, cx, cy) {
+    if (len <= 10) return Array.from({ length: Math.max(3, len) }, (_, k) => ({ x: cx - k, y: cy, k: k < 3 ? 0 : rnd(KINDS), fl: pickFl() }));
+    // A row apart first, so the head has room to turn either way; if the body is too long for that, packed rows (the head can then only go straight or down).
+    let cells = [];
+    for (const gap of [2, 1]) {
+      cells = [];
+      let y = N - 6, x = cx, d = -1;                              // the head's row runs left from the head
+      while (cells.length < len && y >= 0) {
+        while (cells.length < len && x >= 0 && x < N) { cells.push({ x, y }); x += d; }
+        x -= d; d = -d;                                           // back onto the last cell, heading the other way
+        if (gap === 2 && cells.length < len && y - 1 >= 0) cells.push({ x, y: y - 1 });   // the link up to the next row
+        y -= gap;
+      }
+      if (cells.length >= len) break;
+    }
+    return cells.map((c, k) => ({ x: c.x, y: c.y, k: k < 3 ? 0 : rnd(KINDS), fl: pickFl() }));
+  }
+
+  function reset() {
+    const cx = N >> 1, cy = N >> 1;
+    pal = rnd(PALETTES.length);
+    snake = startBody(carry.len, cx, cy).map((c) => ({ x: c.x, y: c.y, pal, kind: c.k, fl: c.fl }));
+    prev = snake.map((s) => ({ x: s.x, y: s.y }));
+    hist = [{ score: carry.score, eaten: carry.eaten, len: snake.length }];
+    dir = DIRS.right; queue = []; score = carry.score; eaten = carry.eaten; combo = 0; sinceEat = 0; stepCount = 0; shake = 0;
+    ripples = []; slime = []; chomp = null; headAng = 0; segAng.length = 0; dead = false;
+    if (!fast) { document.body.classList.remove("dead"); A.shuffle(); A.bpm = bpmFor(eaten, K); A.level = levelFor(eaten); A.points = score; lastStep = A.now(); }
+    food = null;
+    placeFood();
+  }
+
+  function occupied(x, y) { return snake.some((s) => s.x === x && s.y === y); }
+
+  // A blob is worth 30 points and loses one every quarter second down to 10, counted on the music's clock so a pause doesn't cost you.
+  const FRUIT_MAX = 30, FRUIT_MIN = 10, FRUIT_TICK = 0.25;
+  let fruitAt = 0;
+  const fruitValue = (secs, { fruitTop = FRUIT_MAX, fruitFloor = FRUIT_MIN, fruitFall = FRUIT_TICK } = {}) => Math.max(Math.min(fruitFloor, fruitTop), fruitTop - Math.floor(secs / fruitFall));
+  const fruitPoints = () => fruitValue(clock() - fruitAt, K);
+
+  function placeFood() {
+    fruitAt = clock();
+    const free = [];
+    for (let x = 0; x < N; x++) for (let y = 0; y < N; y++) if (!occupied(x, y)) free.push({ x, y });
+    const c = free[dice(free.length)] || { x: 0, y: 0 };
+    let p, k;
+    do { p = rnd(PALETTES.length); } while (p === pal && PALETTES.length > 1);
+    do { k = rnd(KINDS); } while (food && k === food.kind);
+    food = { x: c.x, y: c.y, from: { x: c.x, y: c.y }, moved: -9, pal: p, kind: k, fl: pickFl(), hAng: Math.random() * TAU, maw: rnd(4), born: nowSec(), seed: Math.random() * 10 };
+  }
+
+  // Now and then the amoeba slithers a cell, like something that isn't quite solid.
+  function slideFood() {
+    const open = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => ({ x: food.x + dx, y: food.y + dy }))
+      .filter((c) => c.x >= 0 && c.y >= 0 && c.x < N && c.y < N && !occupied(c.x, c.y));
+    if (!open.length) return;
+    const c = open[dice(open.length)];
+    food.from = { x: food.x, y: food.y }; food.x = c.x; food.y = c.y; food.moved = nowSec();
+  }
+
+  function begin(keepLab) {
+    if (state === "dying" || (state === "over" && performance.now() - overAt < 700)) return;
+    if (keepLab !== true) { lab = null; take = null; fast = false; dice = rnd; resetKnobs(); if (LAB_ON) startTake(); }   // a person starting a game leaves any lab run behind
+    cardEl.style.transitionDuration = ""; A.sadStop();
+    A.start(); playAt = performance.now();
+    reset(); rec("begin", { score, len: snake.length });
+    lastStep = A.now();
+    setState("play");
+  }
+
+  function turn(name) { if (state === "play" && queueTurn(name) && take) take.inputs.push([take.n, name]); }
+  function queueTurn(name) {                                // true if the turn was taken
+    const d = DIRS[name], last = queue.length ? queue[queue.length - 1] : dir;
+    if ((d.x === last.x && d.y === last.y) || (d.x === -last.x && d.y === -last.y) || queue.length >= 2) return false;
+    queue.push(d);
+    return true;
+  }
+
+  function step() {
+    prev = snake.map((s) => ({ x: s.x, y: s.y }));
+    if (queue.length) dir = queue.shift();
+    const head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y, pal, kind: snake[0].kind, fl: snake[0].fl };
+    const eating = food && head.x === food.x && head.y === food.y;
+    const body = eating ? snake : snake.slice(0, -1);
+    const wall = head.x < 0 || head.y < 0 || head.x >= N || head.y >= N;
+    if (wall || body.some((s) => s.x === head.x && s.y === head.y)) return die(wall ? "wall" : "self");
+    if (eating) eat(head);
+    else { snake.unshift(head); snake.pop(); }
+    stepCount++; sinceEat++;
+    if (!eating && stepCount % K.slideEvery === K.slideEvery - 1) slideFood();
+  }
+
+  function eat(head) {
+    pal = food.pal; head.pal = pal; head.kind = food.kind; head.fl = food.fl; eaten++;
+    combo = sinceEat <= K.quickWindow ? combo + 1 : 0;        // quick: within ten steps of the last one
+    sinceEat = 0;
+    const pts = fruitPoints();
+    score += pts;
+    if (!fast) eatEffects(head, pts);
+    hist.push({ score, eaten, len: snake.length + 1 });
+    snake.unshift(head);
+    placeFood();
+  }
+
+  function eatEffects(head, pts) {
+    const tier = PRAISE[Math.min(3, Math.ceil(combo / 2))], word = tier[rnd(tier.length)], now = performance.now();
+    const hx = head.x * CELL + CELL / 2, hy = head.y * CELL + CELL / 2, box = cv.getBoundingClientRect(), k = box.width / GRID;
+    praise(word + (combo > 1 ? " x" + combo : "") + "  +" + pts, Math.max(90, Math.min(GRID - 90, hx)), Math.max(40, head.y * CELL), PALETTES[pal].light);
+    ripple(box.left + hx * k, box.top + hy * k, pal);
+    ripples.push({ born: now, pal, px: (box.left + hx * k) / innerWidth, py: (box.top + hy * k) / innerHeight });   // the page behind flushes with it too
+    chomp = { born: now, kind: food.maw };
+    if (!calm) hue = (hue + 22) % 360;
+    A.bpm = bpmFor(eaten, K); A.level = levelFor(eaten); A.points = score;
+    A.blip(true, combo);
+    rec("eat", { score, level: A.level, len: snake.length + 1, bpm: Math.round(A.bpm) });
+  }
+
+  function die(cause) {
+    dead = true; labCause = cause;
+    // Rewind to the moment this run was at half its score: that score, and the length and tempo it had then (not the length it died at).
+    const half = Math.floor(score * K.keepShare);
+    if (half > carry.score) {
+      let at = hist[0];
+      for (const h of hist) if (h.score <= half) at = h;
+      carry = { score: half, eaten: at.eaten, len: at.len };
+    }
+    if (fast) return;
+    shake = calm ? 0 : 1; overAt = diedAt = performance.now(); deathT = diedAt / 1000; lastPhase = 1; document.body.classList.add("dead");
+    A.stop(); A.dirge(); A.sadStart(2.6); A.plop((GRAVE_AT + GRAVE_DROP) / 1000);
+    rec("die", { score, len: snake.length });
+    if (!lab) {                                                 // a lab run is not the player's: it leaves their best and their attempts alone
+      runs.push({ n: ++attempts, score }); showRuns();
+      if (score > best) { best = score; try { localStorage.setItem("amoeba-beat-best", String(best)); } catch (e) { /* private mode */ } }
+    }
+    setState("dying");
+  }
+
+  // ---------------------------------------------------------------- play hook
+  // index.html?lab=1 sets window.__lab, so a program can play the game: start a run from a seed, step it instantly, and watch it back at real speed.
+  // A run counts its own time in steps (a step lasts what the tempo says) and rolls its play dice from its seed, so the same seed, knobs, start and
+  // inputs always give the same states, fast or watched. The README has the details. Without ?lab=1 none of this is reachable.
+  const ACTIONS = ["up", "down", "left", "right"];
+  const INT_KNOBS = new Set(["quickWindow", "slideEvery"]);
+  const LAB_ON = (() => { try { return new URLSearchParams(location.search).get("lab") === "1"; } catch (e) { return false; } })();
+  const nameOf = (d) => ACTIONS.find((a) => DIRS[a].x === d.x && DIRS[a].y === d.y);
+  const mulberry32 = (a) => () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const needAction = (a) => { if (!ACTIONS.includes(a)) throw new Error("unknown action: " + a); return a; };
+
+  function labState() {
+    const s = {
+      size: N, body: snake.map((c) => [c.x, c.y]), heading: nameOf(dir), queue: queue.map(nameOf), blob: { x: food.x, y: food.y, value: fruitPoints() },
+      score, eaten, combo, tempo: bpmFor(eaten, K), next: { score: carry.score, eaten: carry.eaten, len: carry.len },
+      step: (lab || take || { n: 0 }).n, t: (lab || take || { t: 0 }).t, done: dead,
+    };
+    if (dead) s.cause = labCause;
+    return s;
+  }
+
+  // Checks everything first, so a bad call changes nothing; then makes the run: knobs, dice, where it starts, a clock at zero.
+  function prepare({ seed = 0, knobs = {}, start } = {}) {
+    if (!Number.isInteger(seed)) throw new Error("seed must be an integer");
+    const set = {};
+    for (const [k, v] of Object.entries(knobs || {})) {
+      if (!KNOBS[k]) throw new Error("unknown knob: " + k);
+      if (typeof v !== "number" || !Number.isFinite(v)) throw new Error("knob " + k + " must be a number");
+      const x = Math.min(KNOBS[k].max, Math.max(KNOBS[k].min, v));
+      set[k] = INT_KNOBS.has(k) ? Math.round(x) : x;
+    }
+    let from = { score: 0, eaten: 0, len: 3 };
+    if (start) {                                              // as ?score=&len= does: what is left out follows from the score
+      const sc = Math.max(0, Math.round(Number(start.score) || 0));
+      from = { score: sc, eaten: Math.max(0, Math.round(start.eaten ?? sc / 12)), len: Math.max(3, Math.round(start.len ?? 3 + sc / 25)) };
+    }
+    if (lab && lab.finish) lab.finish(labState());              // a watch still going is abandoned: it ends with the state it had
+    resetKnobs(); Object.assign(K, set);
+    const rng = mulberry32(seed >>> 0);
+    dice = (n) => Math.floor(rng() * n);
+    carry = from;
+    lab = { t: 0, n: 0, inputs: [], finish: null, wall: false, next: 0 };
+    take = null;
+  }
+
+  // Moves one step and counts it, the fatal one too. The time it took is the tempo's, so it is the same on every run.
+  function advance() { const r = lab || take; step(); r.n++; r.t += 30 / bpmFor(eaten, K); }
+
+  // What the frame loop calls for each beat: a person's step, or a lab run's, which first takes the inputs due before this step.
+  function tick() {
+    if (!lab) {
+      if (!take) return step();
+      advance();                                              // a person's step under the hook, counted like a lab run's
+      if (dead) finishTake();
+      return;
+    }
+    if (dead) return;
+    while (lab.inputs.length && lab.inputs[0][0] <= lab.n) queueTurn(lab.inputs.shift()[1]);
+    advance();
+    if (dead && lab.finish) { const f = lab.finish; lab.finish = null; f(labState()); }
+  }
+
+  // With the audio locked there is no beat to follow, so a watched run steps on the wall clock, silently.
+  function driveWall(now) {
+    if (now - lab.next > 1000) lab.next = now;
+    while (state === "play" && lab.next <= now) { lab.next += 30000 / bpmFor(eaten, K); lastStep = A.now(); tick(); }
+  }
+
+  function labReset(opts) {
+    prepare(opts);
+    if (state !== "title") { A.stop(); setState("title"); }
+    fast = true;
+    reset();
+    return labState();
+  }
+
+  function labStep(input = null) {
+    const list = input === null ? [] : Array.isArray(input) ? input : [input];
+    list.forEach(needAction);
+    if (!lab || !fast) throw new Error("no fast run: call reset() first");
+    if (!dead) { list.forEach(queueTurn); advance(); }
+    return labState();
+  }
+
+  function labWatch(opts = {}) {
+    return new Promise((resolve) => {
+      const inputs = (opts.inputs || []).map(([at, a]) => [Number(at), needAction(a)]).sort((a, b) => a[0] - b[0]);
+      prepare(opts);
+      fast = false; lab.inputs = inputs; lab.finish = resolve; lab.watching = true;
+      if (state !== "title") { A.stop(); setState("title"); }
+      begin(true);
+    });
+  }
+
+  // A person's run under the hook: a fresh seed, the step clock, and every turn that was taken, by the step it took effect on. What is saved
+  // is what reset({ seed, knobs, start }) and step() (or watch with inputs) need to play it again to the same end.
+  const copy = (x) => JSON.parse(JSON.stringify(x));
+  function startTake() {
+    const seed = Math.floor(Math.random() * 2 ** 31), rng = mulberry32(seed);
+    dice = (n) => Math.floor(rng() * n);
+    take = { seed, t: 0, n: 0, inputs: [], start: { score: carry.score, eaten: carry.eaten, len: carry.len }, knobs: copy(K) };
+  }
+  function finishTake() {
+    sitting.push(copy({ game: "amoeba-beat", version: 1, seed: take.seed, knobs: take.knobs, start: take.start, inputs: take.inputs, final: { score, steps: take.n, t: take.t, cause: labCause } }));
+    take = null;
+  }
+  const record = () => (sitting.length ? copy(sitting[sitting.length - 1]) : null);
+  // Saved as a data: link, so nothing is fetched and no blob: address is made: it works under a page policy that allows only the page's own files.
+  function download(name, data) {
+    const a = document.createElement("a");
+    a.href = "data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(data)); a.download = name; a.click();
+  }
+  const saveRun = () => { const r = record(); if (r) download("amoeba-beat-" + r.seed + ".json", r); };
+  const saveSitting = () => { if (sitting.length) download("amoeba-beat-sitting.json", { game: "amoeba-beat", version: 1, runs: copy(sitting) }); };
+  // R saves the last run, Shift+R the sitting. True if the key was ours.
+  function labKey(e) {
+    if (!LAB_ON || (e.key !== "r" && e.key !== "R") || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (!e.repeat) (e.shiftKey ? saveSitting : saveRun)();
+    return true;
+  }
+  function labCardButton(card) {                              // the game-over card's save button: only under ?lab=1
+    if (!LAB_ON) return null;
+    const b = document.createElement("button");
+    b.id = "save"; b.type = "button"; b.tabIndex = -1; b.hidden = true; b.textContent = "save this run (R)";
+    b.addEventListener("click", (e) => { e.stopPropagation(); saveRun(); b.blur(); });
+    card.appendChild(b);
+    return b;
+  }
+
+  if (LAB_ON) {
+    // detail (optional in the hook): how much a watched run draws, fullest first, for a watcher at high speed. A choice stays.
+    const detail = { levels: ["full", "light", "plain"], get level() { return 2 - quality; }, set(i) { const k = Math.max(0, Math.min(2, Math.round(Number(i)) || 0)); pinned = true; setQuality(2 - k); bgNext = 0; } };
+    window.__lab = { version: 1, game: "amoeba-beat", actions: ACTIONS.slice(), knobs: JSON.parse(JSON.stringify(KNOBS)), reset: labReset, step: labStep, state: labState, watch: labWatch, record, detail };
+  }
+
+  // ---------------------------------------------------------------- backdrop (the page behind the glass)
+  // Drawn small and stretched by the browser, so it is soft for free. It only moves slowly, so it is redrawn
+  // about 25 times a second rather than every frame, which also spares the glass the work of re-blurring it.
+  const bgCv = document.getElementById("bg"), bgx = bgCv.getContext("2d");
+  let bgW = 0, bgH = 0;
+  function sizeBackdrop() {
+    bgW = Math.max(24, Math.ceil(innerWidth / 8)); bgH = Math.max(24, Math.ceil(innerHeight / 8));
+    bgCv.width = bgW; bgCv.height = bgH; bgNext = 0;
+  }
+
+  function drawBackdrop(t, now, pulse) {
+    const w = bgW, h = bgH, m = Math.max(w, h), c = bgx;
+    if (calm) {                                                 // one still, soft glow: nothing moves or flashes
+      c.globalCompositeOperation = "source-over";
+      c.fillStyle = "hsl(" + hue + ", 45%, 9%)"; c.fillRect(0, 0, w, h);
+      const g = c.createRadialGradient(w * 0.5, h * 0.45, 0, w * 0.5, h * 0.45, m * 0.8);
+      g.addColorStop(0, "hsla(" + (hue + 40) + ", 60%, 35%, 0.35)"); g.addColorStop(1, "hsla(" + hue + ", 60%, 20%, 0)");
+      c.fillStyle = g; c.fillRect(0, 0, w, h);
+      return;
+    }
+    c.globalCompositeOperation = "source-over";
+    c.fillStyle = "hsl(" + hue + ", 65%, 8%)"; c.fillRect(0, 0, w, h);
+    c.globalCompositeOperation = "lighter";
+    let g;
+    if (c.createConicGradient) {                                  // a slow colour wheel
+      g = c.createConicGradient(t * 0.14, w * (0.5 + 0.2 * Math.sin(t * 0.13)), h * (0.5 + 0.2 * Math.cos(t * 0.11)));
+      for (let k = 0; k <= 6; k++) g.addColorStop(k / 6, "hsla(" + (hue + k * 60) + ", 90%, 50%, 0.3)");
+      c.fillStyle = g; c.fillRect(0, 0, w, h);
+    }
+    const cx = w * (0.5 + 0.12 * Math.sin(t * 0.21)), cy = h * (0.5 + 0.12 * Math.cos(t * 0.17)), ph = (t * 0.22) % 1;
+    g = c.createRadialGradient(cx, cy, 0, cx, cy, m * 0.95);      // bands that breathe outward, like a tunnel
+    for (let k = 0; k < 10; k++) g.addColorStop((k + ph) / 10, "hsla(" + (hue + 200 + k * 37) + ", 92%, 55%, " + (k % 2 ? 0.05 : 0.2 + pulse * 0.1) + ")");
+    g.addColorStop(1, "hsla(" + hue + ", 90%, 50%, 0)");
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+    for (let k = 0; k < 3; k++) {                                 // and a few soft lights that wander
+      const a = t * (0.16 + 0.05 * k) + k * 2.1, x = w * (0.5 + 0.45 * Math.sin(a)), y = h * (0.5 + 0.45 * Math.cos(a * 1.3 + k));
+      g = c.createRadialGradient(x, y, 0, x, y, m * 0.5);
+      g.addColorStop(0, "hsla(" + (hue + 60 + k * 110) + ", 95%, 58%, " + (0.3 + pulse * 0.1) + ")"); g.addColorStop(1, "hsla(" + (hue + 60 + k * 110) + ", 95%, 58%, 0)");
+      c.fillStyle = g; c.fillRect(0, 0, w, h);
+    }
+    for (const rp of ripples) {                                   // what was just eaten flushes the page with its colour
+      const age = (now - rp.born) / 700;
+      if (age < 1) { c.fillStyle = "rgba(" + PALETTES[rp.pal].rgb + "," + ((1 - age) * 0.3).toFixed(3) + ")"; c.fillRect(0, 0, w, h); }
+    }
+    ripples = ripples.filter((rp) => now - rp.born < 700);
+    c.globalCompositeOperation = "source-over";
+  }
+
+  // ---------------------------------------------------------------- drawing
+  // The blob's outline in unit space (the caller has scaled to its radius): a wobbling circle, optionally with
+  // lobes (pseudopods) that turn. Built through the midpoints of its points, so it is smooth with no corners.
+  const BX = new Float32Array(24), BY = new Float32Array(24);
+  function blobPath(t, seed, wob, lobes, amp, spin) {
+    const n = lobes ? 20 : 10;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU;
+      const rr = 1 + wob * Math.sin(t * 3 + a * 4.3 + seed) + wob * 0.6 * Math.sin(t * 2.1 - a * 6 + seed * 2) + (lobes ? amp * Math.sin(a * lobes + spin) : 0);
+      BX[i] = Math.cos(a) * rr; BY[i] = Math.sin(a) * rr;
+    }
+    ctx.beginPath();
+    ctx.moveTo((BX[n - 1] + BX[0]) / 2, (BY[n - 1] + BY[0]) / 2);
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; ctx.quadraticCurveTo(BX[i], BY[i], (BX[i] + BX[j]) / 2, (BY[i] + BY[j]) / 2); }
+    ctx.closePath();
+  }
+  function dot(a, d, size, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(Math.cos(a) * d, Math.sin(a) * d, size, 0, TAU); ctx.fill(); }
+  function sphere(a, d, size, grad) {                           // a ball lit from the upper left
+    ctx.save(); ctx.translate(Math.cos(a) * d, Math.sin(a) * d); ctx.scale(size, size);
+    ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); ctx.restore();
+  }
+  function orbit(spin, n, d, size, color, spark) {                     // little organelles ringing the middle, each with a spark of light
+    const at = (k) => { const a = spin + (k * TAU) / n; return [Math.cos(a) * d, Math.sin(a) * d]; };
+    ctx.fillStyle = color; ctx.globalAlpha = 0.92; ctx.beginPath();
+    for (let k = 0; k < n; k++) { const [px, py] = at(k); ctx.moveTo(px + size, py); ctx.arc(px, py, size, 0, TAU); }
+    ctx.fill();
+    if (spark) {
+      ctx.fillStyle = "#fff"; ctx.globalAlpha = 0.5; ctx.beginPath();
+      for (let k = 0; k < n; k++) { const [px, py] = at(k); ctx.moveTo(px - size * 0.3 + size * 0.34, py - size * 0.32); ctx.arc(px - size * 0.3, py - size * 0.32, size * 0.34, 0, TAU); }
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // The creature's shadow on the floor, down and to the right of it. lift (0..1) is how far it floats: higher, smaller and fainter.
+  function shadowOf(x, y, r, lift) {
+    const w = r * 2.7 * (1 - lift * 0.2), h = r * 1.75 * (1 - lift * 0.2);
+    ctx.globalAlpha = 0.8 - lift * 0.3; ctx.drawImage(SHADOW, x + r * 0.2 - w / 2, y + r * 0.46 - h / 2, w, h); ctx.globalAlpha = 1;
+  }
+
+  // Whips, cilia and tentacles, drawn in the creature's own frame (one unit is its radius, behind its body) and aimed from the heading
+  // it is given, so they turn with it. The only motion of their own is the wave travelling down each one.
+  function whip(a0, a1, len, amp, ph, t) {
+    const ca = Math.cos(a1), sa = Math.sin(a1);
+    let x = 0, y = 0;
+    for (let k = 0; k <= 8; k++) {
+      const u = k / 8, w = Math.sin(t * 7 - u * 5 + ph) * amp * u;
+      x = Math.cos(a0) * 0.78 + ca * u * len - sa * w; y = Math.sin(a0) * 0.78 + sa * u * len + ca * w;
+      if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    }
+    return [x, y];
+  }
+  function drawAppendages(fl, h, t, seed, P, stone) {
+    const B = h + Math.PI;                                      // straight behind
+    let w = 0.2, end = null;
+    ctx.beginPath();
+    if (fl === 1) { end = whip(B, B, 2.1, 0.3, seed, t); }
+    else if (fl === 2) { w = 0.17; for (const s of [-1, 1]) whip(B + s * 0.85, B + s * 0.4, 1.7, 0.26, seed + s, t); }
+    else if (fl === 3) { w = 0.09; for (let k = 0; k < 8; k++) { const s = k % 2 ? 1 : -1, a0 = h + s * (0.95 + 0.3 * (k >> 1)); whip(a0, a0 + s * 0.55, 0.8, 0.12, seed + k, t); } }
+    else if (fl === 4) { w = 0.15; for (let k = 0; k < 3; k++) whip(B + (k - 1) * 0.6, B + (k - 1) * 0.5, 1.7 - Math.abs(k - 1) * 0.35, 0.22, seed + k * 1.7, t); }
+    else { w = 0.3; end = whip(B, B, 1.25, 0.34, seed, t); }
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.strokeStyle = P.body; ctx.lineWidth = w; ctx.stroke();
+    ctx.strokeStyle = P.light; ctx.globalAlpha = 0.55; ctx.lineWidth = w * 0.3; ctx.stroke(); ctx.globalAlpha = 1;
+    if (stone > 0.01) {                                         // turning to stone: the same path again, in grey
+      ctx.globalAlpha = stone; ctx.strokeStyle = "#8d92a3"; ctx.lineWidth = w; ctx.stroke();
+      ctx.globalAlpha = stone * 0.6; ctx.strokeStyle = "#c3c7d4"; ctx.lineWidth = w * 0.3; ctx.stroke(); ctx.globalAlpha = 1;
+      if (fl === 5 && end) { ctx.globalAlpha = stone; ctx.fillStyle = "#8d92a3"; ctx.beginPath(); ctx.arc(end[0], end[1], 0.26, 0, TAU); ctx.fill(); ctx.globalAlpha = 1; }
+    }
+    if (fl === 5 && end) { ctx.fillStyle = P.body; ctx.beginPath(); ctx.arc(end[0], end[1], 0.26, 0, TAU); ctx.fill(); ctx.fillStyle = P.light; ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.arc(end[0] - 0.07, end[1] - 0.08, 0.08, 0, TAU); ctx.fill(); ctx.globalAlpha = 1; }
+  }
+
+  // One amoeba, centred on x,y with radius r. sa/sx/sy squash and stretch it along an angle, which is most of what makes
+  // something look wet. Lit from the upper left like a soft jelly: a dome of light, a rim glowing from behind, a wet highlight.
+  function amoeba(x, y, r, t, p, seed, spin, kind, sa, sx, sy, halo, heading, fl, stone) {
+    const P = PALETTES[p];
+    if (halo && quality >= 1) { ctx.globalAlpha = 0.6; ctx.drawImage(P.halo, x - r * 1.9, y - r * 1.9, r * 3.8, r * 3.8); ctx.globalAlpha = 1; }
+    ctx.save();
+    ctx.translate(x, y);
+    if (sx !== 1 || sy !== 1) { ctx.rotate(sa); ctx.scale(sx, sy); ctx.rotate(-sa); }
+    ctx.scale(r, r);
+    if (fl && quality >= 1) drawAppendages(fl, heading || 0, t, seed, P, stone || 0);
+    blobPath(t, seed, 0.08, kind === 1 ? 6 : kind === 2 ? 3 : 0, kind === 1 ? 0.1 : 0.08, spin * 0.5);
+    if (kind === 3) { ctx.moveTo(0.36, 0); ctx.arc(0, 0, 0.36, 0, TAU, true); }     // a ring: it has a hole
+    const rule = kind === 3 ? "evenodd" : "nonzero";
+    if (quality >= 1) { ctx.lineJoin = "round"; ctx.strokeStyle = P.fea1; ctx.lineWidth = 0.2; ctx.stroke(); }   // a soft edge: the body fades out over a little way
+    ctx.fillStyle = P.grad; ctx.fill(rule);
+    if (stone > 0.01) {                                         // the same outline, in grey, over the colour and its soft rim
+      ctx.globalAlpha = stone; ctx.fillStyle = ctx.strokeStyle = "#8d92a3"; ctx.lineJoin = "round"; ctx.lineWidth = 0.3; ctx.stroke(); ctx.fill(rule); ctx.globalAlpha = 1;
+    }
+    if (kind === 0) { orbit(spin, 4, 0.52, 0.12, P.org, halo); sphere(-spin * 0.7, 0.16, 0.3, P.nucG); }
+    else if (kind === 1) { orbit(spin, 3, 0.5, 0.1, P.org, halo); sphere(-spin * 0.5, 0.1, 0.34, P.nucG); }
+    else if (kind === 2) { orbit(spin, 3, 0.55, 0.1, P.org, halo); sphere(-spin * 0.8, 0.28, 0.22, P.nucG); dot(-spin * 0.8 + Math.PI, 0.28, 0.22, P.light); }
+    else if (kind === 3) { orbit(spin, 3, 0.68, 0.13, P.org, halo); sphere(spin * 0.4, 0.68, 0.1, P.nucG); }
+    else { orbit(spin, 4, 0.5, 0.1, P.org, halo); sphere(-spin * 0.7, 0.14, 0.28, P.nucG); }
+    if (quality >= 1) { ctx.globalAlpha = 0.6; ctx.drawImage(GLOSS, -0.76, -0.72, 0.86, 0.6); ctx.globalAlpha = 1; }               // the wet highlight
+    ctx.restore();
+  }
+
+  // ---- the maw. Four ways of reaching for food; each amoeba is given one at random. Drawn in the head's own frame
+  // (+x is forward, one unit is the head's radius), made of the same round soft shapes as everything else.
+  // Points along a quadratic curve, so a limb can be smooth: dense enough that its circles merge into one tapering shape.
+  function curve(p0, c, p1, n, wig, t, ph) {
+    const out = [];
+    for (let k = 0; k < n; k++) {
+      const u = k / (n - 1), a = (1 - u) * (1 - u), b = 2 * (1 - u) * u, d = u * u;
+      out.push([a * p0[0] + b * c[0] + d * p1[0], a * p0[1] + b * c[1] + d * p1[1] + Math.sin(t * 8 - u * 5 + ph) * wig * u]);
+    }
+    return out;
+  }
+  function limb(points, r0, r1, rim, fill) {                    // narrows from r0 to r1: a pseudopod, a tongue, a tentacle
+    const n = points.length;
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.fillStyle = pass ? fill : rim; ctx.beginPath();
+      for (let k = 0; k < n; k++) {
+        const rr = r0 + (r1 - r0) * (k / (n - 1)) + (pass ? 0 : 0.05);
+        ctx.moveTo(points[k][0] + rr, points[k][1]); ctx.arc(points[k][0], points[k][1], rr, 0, TAU);
+      }
+      ctx.fill();
+    }
+    ctx.fillStyle = "rgba(255,255,255,.34)"; ctx.beginPath();     // a highlight along each limb
+    for (let k = 0; k < n; k++) {
+      const rr = (r0 + (r1 - r0) * (k / (n - 1))) * 0.42, px = points[k][0] - rr * 0.7, py = points[k][1] - rr * 0.9;
+      ctx.moveTo(px + rr, py); ctx.arc(px, py, rr, 0, TAU);
+    }
+    ctx.fill();
+  }
+
+  function drawMaw(x, y, r, ang, o, kind, p, t) {
+    const P = PALETTES[p];
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.scale(r, r);
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    if (kind === 0) {                                           // jaws: two lips swing apart round a dark throat, teeth on the inside
+      const open = 0.1 + o * 0.85, B = [[0.55, -0.36], [0.55, 0.36]], T = [], C = [], N2 = [];
+      for (let i = 0; i < 2; i++) {
+        const s = i ? 1 : -1, th = s * open, cs = Math.cos(th), sn = Math.sin(th), nx = -s * sn, ny = s * cs;   // nx,ny: outward
+        T.push([B[i][0] + cs * 0.95, B[i][1] + sn * 0.95]);
+        C.push([B[i][0] + cs * 0.5 + nx * 0.2, B[i][1] + sn * 0.5 + ny * 0.2]);
+        N2.push([nx, ny]);
+      }
+      ctx.fillStyle = DARK; ctx.beginPath(); ctx.moveTo(B[0][0], B[0][1]);
+      ctx.quadraticCurveTo(C[0][0], C[0][1], T[0][0], T[0][1]); ctx.lineTo(T[1][0], T[1][1]);
+      ctx.quadraticCurveTo(C[1][0], C[1][1], B[1][0], B[1][1]); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.beginPath();
+      const tr = 0.075 * Math.min(1, o * 2.5);
+      for (let i = 0; i < 2; i++) for (const u of [0.4, 0.62, 0.84]) {
+        const a = (1 - u) * (1 - u), b = 2 * (1 - u) * u, d = u * u;
+        const px = a * B[i][0] + b * C[i][0] + d * T[i][0] - N2[i][0] * 0.2, py = a * B[i][1] + b * C[i][1] + d * T[i][1] - N2[i][1] * 0.2;
+        ctx.moveTo(px + tr, py); ctx.arc(px, py, tr, 0, TAU);
+      }
+      ctx.fill();
+      for (let i = 0; i < 2; i++) {
+        ctx.beginPath(); ctx.moveTo(B[i][0], B[i][1]); ctx.quadraticCurveTo(C[i][0], C[i][1], T[i][0], T[i][1]);
+        ctx.lineWidth = 0.56; ctx.strokeStyle = P.org; ctx.stroke(); ctx.lineWidth = 0.4; ctx.strokeStyle = P.light; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(B[i][0] - 0.02, B[i][1] - 0.08); ctx.quadraticCurveTo(C[i][0] - 0.02, C[i][1] - 0.08, T[i][0] - 0.02, T[i][1] - 0.08);
+        ctx.lineWidth = 0.11; ctx.strokeStyle = "rgba(255,255,255,.42)"; ctx.stroke();
+      }
+    } else if (kind === 1) {                                    // pseudopods: two arms reach out round the food and curl in, one probes the middle
+      ctx.fillStyle = DARK; ctx.beginPath(); ctx.ellipse(0.78, 0, 0.1 + 0.22 * o, 0.1 + 0.28 * o, 0, 0, TAU); ctx.fill();
+      const len = 0.1 + o * 1.5;
+      for (const s of [-1, 1]) {
+        const base = [0.55, s * 0.5], tip = [0.55 + len * 0.95, s * (0.5 - 0.42 * o)], ctl = [0.55 + len * 0.3, s * (0.5 + 0.6 * o)];
+        limb(curve(base, ctl, tip, 18, 0.07, t, s), 0.22, 0.08, P.org, P.light);
+      }
+      limb(curve([0.8, 0], [0.8 + len * 0.3, 0], [0.8 + len * 0.78, 0], 14, 0.1, t, 2), 0.17, 0.07, P.org, P.light);
+    } else if (kind === 2) {                                    // a round gape ringed with lips and teeth, and a tongue that lashes out
+      const mx = 0.74, rx = 0.07 + 0.36 * o, ry = 0.1 + 0.5 * o;
+      ctx.fillStyle = DARK; ctx.beginPath(); ctx.ellipse(mx, 0, rx, ry, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.beginPath();
+      const tr = 0.06 * Math.min(1, o * 2.5);
+      for (let k = 0; k < 8; k++) { const a = (k / 8) * TAU + 0.2, px = mx + Math.cos(a) * rx * 0.82, py = Math.sin(a) * ry * 0.82; ctx.moveTo(px + tr, py); ctx.arc(px, py, tr, 0, TAU); }
+      ctx.fill();
+      if (o > 0.12) limb(curve([mx - 0.05, 0], [mx + o * 0.5, Math.sin(t * 6) * 0.16 * o], [mx + o * 1.35, 0], 18, 0.16, t, 1), 0.17, 0.07, "#c4366b", "#ff6b8a");
+      ctx.lineWidth = 0.18; ctx.strokeStyle = P.light; ctx.beginPath(); ctx.ellipse(mx, 0, rx + 0.06, ry + 0.06, 0, 0, TAU); ctx.stroke();
+    } else {                                                    // an anemone: tentacles ring the mouth and peel back as it opens
+      const mx = 0.74, rx = 0.1 + 0.26 * o, ry = 0.12 + 0.32 * o;
+      ctx.fillStyle = DARK; ctx.beginPath(); ctx.ellipse(mx, 0, rx, ry, 0, 0, TAU); ctx.fill();
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * TAU + 0.2, cs = Math.cos(a), sn = Math.sin(a), base = [mx + cs * rx, sn * ry], reach = 0.14 + 0.5 * o;
+        limb(curve(base, [base[0] + cs * reach * 0.5 + 0.1 * o, base[1] + sn * reach * 0.5], [base[0] + cs * reach + 0.2 * o, base[1] + sn * reach + Math.sin(t * 5 + k) * 0.05], 8, 0.05, t, k), 0.15, 0.07, P.org, P.light);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawEyes(x, y, r, ang, open, gone) {                       // set back from the mouth, and they turn with the head
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    for (const side of [-1, 1]) {
+      const ex = x - ca * r * 0.12 - sa * side * r * 0.52, ey = y - sa * r * 0.12 + ca * side * r * 0.52, er = r * (0.22 + 0.05 * open);
+      ctx.fillStyle = gone ? "#e9ebf2" : "#fff"; ctx.beginPath(); ctx.arc(ex, ey, er, 0, TAU); ctx.fill();
+      if (gone) {                                               // cute dead eyes: little crosses
+        const k = er * 0.5; ctx.strokeStyle = "#14183f"; ctx.lineWidth = Math.max(1, r * 0.075); ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(ex - k, ey - k); ctx.lineTo(ex + k, ey + k); ctx.moveTo(ex + k, ey - k); ctx.lineTo(ex - k, ey + k); ctx.stroke();
+        continue;
+      }
+      ctx.fillStyle = "#14183f"; ctx.beginPath(); ctx.arc(ex + ca * r * 0.09, ey + sa * r * 0.09, r * 0.11, 0, TAU); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(ex + ca * r * 0.09 - r * 0.04, ey + sa * r * 0.09 - r * 0.045, r * 0.04, 0, TAU); ctx.fill();   // the glint
+      ctx.globalAlpha = 0.5; ctx.drawImage(GLOSS, ex - er * 0.75, ey - er * 0.85, er * 0.95, er * 0.62); ctx.globalAlpha = 1;
+    }
+  }
+
+  // ---- slime: it fades, and spreads a little as it does. Plain ellipses, so a lot of it costs little.
+  const specks = Array.from({ length: 10 }, () => ({ x: Math.random() * GRID, y: Math.random() * GRID, r: 7 + Math.random() * 22, a: 0.06 + Math.random() * 0.1, vx: (Math.random() - 0.5) * 9, vy: -1 - Math.random() * 5, ph: Math.random() * 6 }));
+  function drawSpecks(t, dt) {
+    if (quality < 1) return;
+    for (const k of specks) {
+      k.x += k.vx * dt; k.y += k.vy * dt;
+      if (k.y < -k.r) { k.y = GRID + k.r; k.x = Math.random() * GRID; } if (k.x < -k.r) k.x = GRID + k.r; else if (k.x > GRID + k.r) k.x = -k.r;
+      ctx.globalAlpha = k.a * (0.7 + 0.3 * Math.sin(t * 0.8 + k.ph)); ctx.drawImage(BOKEH, k.x - k.r, k.y - k.r, k.r * 2, k.r * 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawSlime(t, now) {
+    let w = 0;
+    for (let i = 0; i < slime.length; i++) if (now - slime[i].born < slime[i].life) slime[w++] = slime[i];
+    slime.length = w;
+    for (const s of slime) {
+      const age = (now - s.born) / s.life, a = Math.pow(1 - age, 1.6) * 0.42, r = s.r * (1 + 0.4 * age), P = PALETTES[s.pal];
+      ctx.globalAlpha = a; ctx.fillStyle = P.light;
+      ctx.beginPath(); ctx.ellipse(s.x, s.y, r * (1 + 0.18 * Math.sin(t * 2 + s.seed)), r * (1 - 0.14 * Math.sin(t * 2 + s.seed)), s.seed, 0, TAU); ctx.fill();
+      ctx.globalAlpha = a * 0.8; ctx.fillStyle = "#fff";
+      ctx.beginPath(); ctx.arc(s.x - r * 0.3, s.y - r * 0.3, Math.max(0.3, r * 0.2), 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function dropSlime(n, dt) {
+    if (state !== "play" || n < 2) return;
+    const tail = posBuf[n - 1], now = performance.now(), cap = quality >= 1 ? 160 : 60;
+    if (Math.random() < dt * 16) slime.push({ x: tail.x + (Math.random() - 0.5) * 8, y: tail.y + (Math.random() - 0.5) * 8, r: 3 + Math.random() * 5, born: now, life: 1200 + Math.random() * 1800, pal: tail.pal, seed: Math.random() * 9 });
+    if (Math.random() < dt * 1.6) {                             // now and then a proper puddle, from somewhere along the body
+      const s = posBuf[1 + rnd(n - 1)];
+      slime.push({ x: s.x + (Math.random() - 0.5) * 14, y: s.y + (Math.random() - 0.5) * 14, r: 8 + Math.random() * 8, born: now, life: 2500 + Math.random() * 2200, pal: s.pal, seed: Math.random() * 9 });
+    }
+    if (slime.length > cap) slime.splice(0, slime.length - cap);
+  }
+
+  // ---- the snake
+  const cr1 = (a, b, c, d, u) => { const u2 = u * u; return 0.5 * (2 * b + (-a + c) * u + (2 * a - 5 * b + 4 * c - d) * u2 + (-a + 3 * b - 3 * c + d) * u2 * u); };   // Catmull-Rom
+  const posBuf = [], CLX = new Float32Array(1300), CLY = new Float32Array(1300), CLW = new Float32Array(1300), CLP = new Uint8Array(1300);
+  const segAng = [];
+  function drawSnake(t, f) {
+    if (dead) t = deathT;                                       // everything freezes where it died
+    const n = snake.length, e = 0.65 * f + 0.35 * smooth(f);     // mostly steady, so it flows; a little ease, so it lands
+    while (posBuf.length < n) posBuf.push({ x: 0, y: 0, rx: 0, ry: 0, pal: 0, kind: 0, fl: 0 });
+    for (let i = 0; i < n; i++) {                               // each segment glides through the corner, not round a point
+      const s = snake[i], from = prev[i] || prev[prev.length - 1] || s, o = posBuf[i];
+      o.pal = s.pal; o.kind = s.kind; o.fl = s.fl;
+      if (from.x === s.x && from.y === s.y) { o.rx = s.x * CELL + CELL / 2; o.ry = s.y * CELL + CELL / 2; continue; }
+      const before = prev[i + 1] || from, ax = i === 0 ? s.x + dir.x : snake[i - 1].x, ay = i === 0 ? s.y + dir.y : snake[i - 1].y;
+      o.rx = cr1(before.x, from.x, s.x, ax, e) * CELL + CELL / 2; o.ry = cr1(before.y, from.y, s.y, ay, e) * CELL + CELL / 2;
+    }
+    for (let i = 0; i < n; i++) {                               // a ripple that travels down the body, like a slug
+      const a = posBuf[Math.max(0, i - 1)], b = posBuf[Math.min(n - 1, i + 1)], o = posBuf[i];
+      const tx = a.rx - b.rx, ty = a.ry - b.ry, len = Math.hypot(tx, ty) || 1, wob = (Math.sin(t * 6 - i * 0.75) + 0.5 * Math.sin(t * 3.1 - i * 1.4)) * 2.3 * Math.min(1, i / 3);
+      o.x = o.rx + (-ty / len) * wob; o.y = o.ry + (tx / len) * wob;
+    }
+    if (dead) {                                                 // turn to stone from the head back, and sink a little as each part goes
+      const el = performance.now() - diedAt;
+      for (let i = 0; i < n; i++) {
+        PET[i] = smooth(clamp01((el - (i / Math.max(1, n - 1)) * 1200) / 450));
+        posBuf[i].y += PET[i] * CELL * 0.2;
+      }
+    }
+    dropSlime(n, frameDt);
+    const radius = (i) => CELL * (0.5 - 0.17 * (i / Math.max(1, n - 1))) * (i === 0 ? 1.04 : 1) * (dead ? 1 - 0.1 * PET[i] : 1);
+    let m = 0, wsum = 0;                                        // the body between the cells, curved: one centreline, drawn three ways
+    for (let i = n - 1; i > 0; i--) {
+      const p0 = posBuf[Math.min(n - 1, i + 1)], p1 = posBuf[i], p2 = posBuf[i - 1], p3 = posBuf[Math.max(0, i - 2)], ri = radius(i), rj = radius(i - 1);
+      if (i === n - 1) { CLX[m] = p1.x; CLY[m] = p1.y; CLW[m] = ri * 1.9; CLP[m] = p1.pal; wsum += CLW[m]; m++; }
+      for (let k = 1; k <= 3; k++) {
+        const u = k / 3;
+        CLX[m] = cr1(p0.x, p1.x, p2.x, p3.x, u); CLY[m] = cr1(p0.y, p1.y, p2.y, p3.y, u); CLW[m] = (ri + (rj - ri) * u) * 1.9; CLP[m] = p1.pal; wsum += CLW[m]; m++;
+      }
+    }
+    const avg = wsum / m;
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    if (quality >= 1) {                                         // on the floor, down and to the right
+      ctx.strokeStyle = "rgba(4,2,18,.3)"; ctx.lineWidth = avg * 1.15;
+      ctx.beginPath(); ctx.moveTo(CLX[0] + avg * 0.12, CLY[0] + avg * 0.28);
+      for (let j = 1; j < m; j++) ctx.lineTo(CLX[j] + avg * 0.12, CLY[j] + avg * 0.28);
+      ctx.stroke();
+    }
+    let lastPal = -1;
+    for (let j = 1; j < m; j++) {                               // the tube itself
+      if (CLP[j] !== lastPal) { lastPal = CLP[j]; ctx.strokeStyle = PALETTES[lastPal].body; }
+      ctx.lineWidth = CLW[j]; ctx.beginPath(); ctx.moveTo(CLX[j - 1], CLY[j - 1]); ctx.lineTo(CLX[j], CLY[j]); ctx.stroke();
+    }
+    const now = performance.now();
+    let open = 0, mawKind = food ? food.maw : 0;
+    if (chomp && now - chomp.born < 260) { open = 1 - (now - chomp.born) / 260; mawKind = chomp.kind; }
+    else if (food && !dead) {                        // food in line, one or two cells ahead: open up
+      const dx = food.x - snake[0].x, dy = food.y - snake[0].y, ahead = dx * dir.x + dy * dir.y, side = dx * -dir.y + dy * dir.x;
+      if (side === 0 && ahead >= 1 && ahead <= 2) open = smooth(clamp01((2.6 - (ahead + 1 - f)) / 1.6));
+    }
+    for (let i = 0; i < n; i++) {                               // each segment's heading: along the body there (from the cell behind to the one ahead), eased, so appendages turn with it
+      const ahead = posBuf[Math.max(0, i - 1)], behind = posBuf[Math.min(n - 1, i + 1)];
+      const want = i === 0 ? headAng : Math.atan2(ahead.ry - behind.ry, ahead.rx - behind.rx);
+      if (segAng[i] === undefined) segAng[i] = want;
+      const d = Math.atan2(Math.sin(want - segAng[i]), Math.cos(want - segAng[i]));
+      segAng[i] += d * Math.min(1, frameDt * 10);
+    }
+    for (let i = n - 1; i >= 0; i--) {
+      const stretch = i === 0 ? 0.13 * Math.sin(Math.PI * f) : 0.07 * Math.sin(t * 7 - i * 0.9), p = posBuf[i];
+      amoeba(p.x, p.y, radius(i), t, p.pal, i * 1.3, t * 2.2 + i * 0.6, p.kind, i === 0 ? headAng : 0, 1 + stretch, 1 - stretch * 0.7, i === 0 && !dead, segAng[i], n > 50 && i > 10 && i < n - 10 ? 0 : p.fl, dead ? PET[i] : 0);
+    }
+    if (dead) {                                                 // the stone, over the colour
+      ctx.strokeStyle = "#8d92a3";
+      for (let j = 1; j < m; j++) {
+        const pj = PET[Math.min(n - 1, Math.max(0, n - 1 - Math.floor((j - 1) / 3)))];
+        if (pj < 0.01) continue;
+        ctx.globalAlpha = pj; ctx.lineWidth = CLW[j] * 1.04; ctx.beginPath(); ctx.moveTo(CLX[j - 1], CLY[j - 1]); ctx.lineTo(CLX[j], CLY[j]); ctx.stroke();
+      }
+      for (let i = n - 1; i >= 0; i--) {                        // a soft light and shade on each, smooth
+        const p = posBuf[i], r = radius(i), a = PET[i];
+        if (a < 0.01) continue;
+        ctx.globalAlpha = a * 0.45; ctx.fillStyle = "#c3c7d4"; ctx.beginPath(); ctx.arc(p.x - r * 0.22, p.y - r * 0.26, r * 0.5, 0, TAU); ctx.fill();
+        ctx.globalAlpha = a * 0.2; ctx.fillStyle = "#4a4e5e"; ctx.beginPath(); ctx.arc(p.x + r * 0.3, p.y + r * 0.35, r * 0.4, 0, TAU); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    const h = posBuf[0], r = radius(0);
+    if (open > 0.01) drawMaw(h.x, h.y, r, headAng, open, mawKind, h.pal, t);
+    drawEyes(h.x, h.y, r, headAng, open, dead);
+    if (dead) drawGrave(h.x, h.y, now);
+  }
+
+  function drawGrave(x, y, now) {
+    const el = now - diedAt - GRAVE_AT;
+    if (el < 0) return;
+    const fall = clamp01(el / GRAVE_DROP), l = el - GRAVE_DROP, w = CELL * 0.95, h = CELL * 1.25;
+    const sy = l > 0 ? 1 - 0.2 * Math.exp(-l / 110) * Math.cos(l / 38) : 1, sx = 1 / sy, drop = -(1 - fall * fall) * CELL * 3.4;
+    ctx.save();
+    if (l > 0) for (let k = 0; k < 7; k++) {                    // dust kicked up where it lands
+      const u = clamp01(l / 520), dir = k < 4 ? -1 : 1, d = (0.35 + (k % 4) * 0.28) * CELL * u * dir;
+      ctx.globalAlpha = 0.4 * (1 - u); ctx.fillStyle = "#b9bdc9"; ctx.beginPath();
+      ctx.arc(x + d, y + CELL * 0.4 - u * CELL * (0.15 + 0.1 * (k % 3)), CELL * (0.1 + 0.12 * u), 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = clamp01(el / 80);
+    ctx.fillStyle = "rgba(20,16,40,.45)"; ctx.beginPath(); ctx.ellipse(x, y + CELL * 0.42, w * 0.62, CELL * 0.14, 0, 0, TAU); ctx.fill();   // the mound
+    ctx.translate(x, y + CELL * 0.42 + drop); ctx.scale(sx, sy);
+    ctx.beginPath();                                            // a squared slab with a chipped, uneven top
+    ctx.moveTo(-w / 2, 0); ctx.lineTo(-w / 2 - 1, -h * 0.82); ctx.lineTo(-w * 0.36, -h * 0.93); ctx.lineTo(-w * 0.12, -h * 0.9); ctx.lineTo(w * 0.1, -h); ctx.lineTo(w * 0.38, -h * 0.96); ctx.lineTo(w / 2, -h * 0.84); ctx.lineTo(w / 2, 0); ctx.closePath();
+    const g = ctx.createLinearGradient(-w / 2, 0, w / 2, 0); g.addColorStop(0, "#cfd3de"); g.addColorStop(0.55, "#9a9fb0"); g.addColorStop(1, "#6f7487");
+    ctx.fillStyle = g; ctx.fill();
+    ctx.save(); ctx.clip();
+    ctx.fillStyle = "rgba(255,255,255,.28)"; ctx.fillRect(-w / 2, -h, w * 0.14, h);                      // lit left edge
+    ctx.fillStyle = "rgba(20,22,40,.28)"; ctx.fillRect(w * 0.36, -h, w * 0.14, h);                       // shaded right edge
+    ctx.fillStyle = "rgba(20,22,40,.22)"; ctx.beginPath(); ctx.moveTo(w * 0.1, -h); ctx.lineTo(w * 0.38, -h * 0.96); ctx.lineTo(w / 2, -h * 0.84); ctx.lineTo(w * 0.3, -h * 0.8); ctx.closePath(); ctx.fill();   // the chipped facet
+    ctx.strokeStyle = "rgba(40,44,62,.3)"; ctx.lineWidth = 1;
+    for (const yy of [0.3, 0.52, 0.74]) { ctx.beginPath(); ctx.moveTo(-w / 2, -h * yy); ctx.lineTo(-w * 0.1, -h * (yy + 0.03)); ctx.lineTo(w / 2, -h * (yy - 0.02)); ctx.stroke(); }   // strata
+    let q = 7; const R = () => ((q = (q * 1664525 + 1013904223) >>> 0) / 4294967296);
+    for (let k = 0; k < 26; k++) { ctx.fillStyle = k % 3 ? "rgba(40,44,62,.4)" : "rgba(235,238,248,.5)"; const sz = 0.8 + R() * 1.6; ctx.fillRect((R() - 0.5) * w, -R() * h, sz, sz); }   // grit and pits
+    ctx.strokeStyle = "rgba(30,32,48,.6)"; ctx.lineWidth = 1.2; ctx.beginPath();                          // a crack from the corner
+    ctx.moveTo(w * 0.5, -h * 0.45); ctx.lineTo(w * 0.25, -h * 0.38); ctx.lineTo(w * 0.3, -h * 0.25); ctx.lineTo(w * 0.1, -h * 0.15); ctx.stroke();
+    ctx.restore();
+    ctx.strokeStyle = "#4a4e5e"; ctx.lineWidth = 2; ctx.lineJoin = "miter";
+    ctx.beginPath(); ctx.moveTo(-w / 2, 0); ctx.lineTo(-w / 2 - 1, -h * 0.82); ctx.lineTo(-w * 0.36, -h * 0.93); ctx.lineTo(-w * 0.12, -h * 0.9); ctx.lineTo(w * 0.1, -h); ctx.lineTo(w * 0.38, -h * 0.96); ctx.lineTo(w / 2, -h * 0.84); ctx.lineTo(w / 2, 0); ctx.closePath(); ctx.stroke();
+    ctx.strokeStyle = "rgba(50,54,72,.8)"; ctx.lineWidth = Math.max(2, CELL * 0.07); ctx.lineCap = "butt";   // a cross, cut in
+    ctx.beginPath(); ctx.moveTo(0, -h * 0.8); ctx.lineTo(0, -h * 0.36); ctx.moveTo(-w * 0.2, -h * 0.64); ctx.lineTo(w * 0.2, -h * 0.64); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawFood(t, pulse) {
+    const grow = clamp01((t - food.born) * 4), r = CELL * 0.43 * (0.6 + 0.4 * grow) * (1 + pulse * 0.07);
+    const prog = clamp01((t - food.moved) / 0.45), k = prog - 1, ease = 1 + 2.4 * k * k * k + 1.4 * k * k;   // overshoots and settles, like jelly
+    const gx = food.from.x + (food.x - food.from.x) * ease, gy = food.from.y + (food.y - food.from.y) * ease, sliding = Math.sin(Math.PI * prog);
+    const sa = Math.atan2(food.y - food.from.y, food.x - food.from.x);
+    if (food.from.x !== food.x || food.from.y !== food.y) food.hAng += Math.atan2(Math.sin(sa - food.hAng), Math.cos(sa - food.hAng)) * Math.min(1, frameDt * 8);   // it faces the way it last slid
+    const br = Math.sin(t * 2 + food.seed);
+    const ox = Math.sin(t * 1.3 + food.seed) * 2.5, oy = Math.cos(t * 1.1 + food.seed * 2) * 2.5;   // it never quite sits still
+    const lift = Math.sin(t * 2.2 + food.seed) * 0.5 + 0.5, fx0 = gx * CELL + CELL / 2 + ox, fy0 = gy * CELL + CELL / 2 + oy;     // and it bobs above its shadow
+    if (quality >= 1) shadowOf(fx0, fy0 + 5, r, lift);
+    amoeba(fx0, fy0 - lift * 4, r, t, food.pal, 3.1 + food.seed, t * 3, food.kind, sa, 1 + 0.42 * sliding + 0.05 * br, 1 - 0.24 * sliding - 0.04 * br, true, food.hAng, food.fl);
+  }
+
+  // ---------------------------------------------------------------- the page around the canvas
+  // Everything that isn't the creatures is an ordinary element: the glass, the score, the card, the praise chips, the edge
+  // glow and the rings. The browser draws each once and animates it on its own, so none of it costs the game a frame.
+  const $ = (id) => document.getElementById(id);
+  const scoreEl = $("score"), bpmEl = $("bpm"), eqCv = $("eq"), eqx = eqCv.getContext("2d"), fx = $("fx"), field = $("field"), perfEl = $("perf");
+  const runsEl = $("runs");
+  const dimEl = $("dim"), cardEl = $("card"), cardLines = [cardEl.querySelector("h1"), $("l1"), $("l2"), $("l3")], saveEl = labCardButton(cardEl);
+  const edgeEls = { up: field.querySelector(".edge.up"), down: field.querySelector(".edge.down"), left: field.querySelector(".edge.left"), right: field.querySelector(".edge.right") };
+  const edgeAnim = {};
+  let hudKey = "", touchy = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
+
+  // The last three runs, top left, but only if the margin beside the glass is wide enough that it covers nothing.
+  const brandEl = $("brand");
+  function showBrand() {                                        // beside the ? button, if the margin is wide enough that it covers nothing
+    brandEl.hidden = false;
+    brandEl.hidden = (innerWidth - 672 * uPx) / 2 < brandEl.offsetWidth + 44 + 28;
+  }
+  function showRuns() {
+    runsEl.innerHTML = "<h2>Attempts</h2>" + runs.slice(-3).reverse().map((r) => "<div><span>#" + r.n + "</span><b>" + r.score + "</b></div>").join("");
+    runsEl.hidden = false;
+    const room = (innerWidth - 672 * uPx) / 2;
+    runsEl.hidden = !runs.length || room < runsEl.offsetWidth + 28;
+  }
+
+  function sizeUi() {
+    uPx = Math.max(0.3, Math.min(innerHeight * 0.94 / 724, innerWidth * (innerWidth < 700 ? 0.98 : 0.94) / 672));
+    document.documentElement.style.setProperty("--u", uPx + "px");
+    setQuality(quality);
+    showRuns(); showBrand(); fitControls();
+    eqCv.width = Math.max(8, Math.round(eqCv.clientWidth * Math.min(window.devicePixelRatio || 1, 2))); eqCv.height = Math.max(8, Math.round(eqCv.clientHeight * Math.min(window.devicePixelRatio || 1, 2)));
+    bgNext = 0;
+  }
+
+  function glowEdge(name) {                                     // the snake's colour, along the inside of the edge that was pressed
+    if (calm) return;
+    const el = edgeEls[name];
+    el.style.setProperty("--c", PALETTES[pal].rgb);
+    if (edgeAnim[name]) edgeAnim[name].cancel();
+    edgeAnim[name] = el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 520, easing: "ease-out" });
+  }
+
+  function ripple(x, y, p) {                                    // three rings of what was eaten, out to the corners of the screen
+    if (calm) return;
+    if (fx.childElementCount > 9) return;
+    const scale = Math.hypot(innerWidth, innerHeight) / 62;
+    PALETTES[p].rings.forEach((rgb, k) => {
+      const el = document.createElement("div");
+      el.className = "ring"; el.style.setProperty("--c", rgb); el.style.left = x + "px"; el.style.top = y + "px";
+      fx.appendChild(el);
+      const a = el.animate([{ transform: "scale(.12)", opacity: 0 }, { opacity: 0.95, offset: 0.1 }, { transform: "scale(" + scale + ")", opacity: 0 }],
+                           { duration: 2600 + k * 200, delay: k * 170, easing: "cubic-bezier(.3,.2,.5,1)", fill: "backwards" });
+      a.onfinish = () => el.remove();
+    });
+  }
+
+  function praise(text, x, y, color) {                          // a little glass chip that floats up from the mouth
+    const el = document.createElement("div");
+    el.className = "pop pane"; el.textContent = text; el.style.color = color;
+    el.style.left = "calc(" + x + " * var(--u))"; el.style.top = "calc(" + y + " * var(--u))";
+    field.appendChild(el);
+    const a = el.animate([{ opacity: 0, transform: "translate(-50%, -100%) translateY(0)" }, { opacity: 1, offset: 0.12 },
+                          { opacity: 0, transform: "translate(-50%, -100%) translateY(" + (-30 * uPx) + "px)" }], { duration: 950, easing: "ease-out" });
+    a.onfinish = () => el.remove();
+  }
+
+  const CARDS = {
+    title:  () => [["AMOEBA BEAT", "#ffffff"], ["eat the blobs. keep up with the beat.", "#d6dbff"], [touchy ? "swipe to start  (sound on)" : "arrow keys to start  (sound on)", "#ffe066"], [calm ? "calm effects are on" : "flashing lights: " + (calmBtn.hidden ? (touchy ? "calm them under ? (top right)" : "press E to calm them") : (touchy ? "tap ✦ to calm them" : "press E or ✦ to calm them")), "#b8bfff"]],
+    paused: () => [["PAUSED", "#ffffff"], [touchy ? "tap to carry on" : "space to carry on", "#ffe066"], [touchy ? "swipe to steer" : "", "#b8bfff"], ["", ""]],
+    over:   () => [["SQUISHED", "#ff6b8a"], ["score " + score + "   best " + best, "#ffffff"], [touchy ? "tap to go again" : "space / tap to go again", "#ffe066"], ["next run: " + carry.score + " points, " + carry.len + " long", "#6fe38a"]],
+  };
+  function setState(next) {
+    state = next;
+    const lines = CARDS[next] && CARDS[next]();
+    if (lines) lines.forEach(([text, color], k) => { cardLines[k].textContent = text; cardLines[k].style.color = color; });
+    cardEl.style.opacity = dimEl.style.opacity = lines ? "1" : "0";
+    if (saveEl) saveEl.hidden = !(next === "over" && record());
+  }
+
+  function updateHud() {                                        // text only changes when the numbers do
+    const key = score + "|" + Math.round(A.bpm) + "|" + best;
+    if (key === hudKey) return;
+    hudKey = key; scoreEl.textContent = score; bpmEl.textContent = "BPM " + Math.round(A.bpm) + "     best " + best;
+  }
+
+  function drawEq() {                                           // the bars are the track itself, so each layer you earn visibly joins in
+    const w = eqCv.width, h = eqCv.height, n = eq.length, pitch = w / n;
+    eqx.clearRect(0, 0, w, h); eqx.lineCap = "round"; eqx.lineWidth = Math.max(2, pitch * 0.55);
+    for (let k = 0; k < n; k++) {
+      eqx.strokeStyle = "hsla(" + Math.round((hue + 160 + k * 5) % 360) + ", 85%, " + Math.round(62 + eq[k] * 14) + "%, " + (0.5 + eq[k] * 0.5).toFixed(2) + ")";
+      eqx.beginPath(); eqx.moveTo(k * pitch + pitch / 2, h - 3); eqx.lineTo(k * pitch + pitch / 2, h - 3 - 2 - eq[k] * (h - 8)); eqx.stroke();
+    }
+  }
+
+  let perfTick = 0;
+  function saveLog() {
+    const meta = { when: new Date().toISOString(), ua: navigator.userAgent, cores: navigator.hardwareConcurrency, memGB: navigator.deviceMemory, dpr: devicePixelRatio, viewport: [innerWidth, innerHeight], quality,
+                   baked: A.bank.size, audio: A.ctx ? { sampleRate: A.ctx.sampleRate, baseLatency: A.ctx.baseLatency, outputLatency: A.ctx.outputLatency, state: A.ctx.state } : null, muted: A.muted, off: [...OFF] };
+    const blob = new Blob([JSON.stringify({ game: "amoeba-beat", columns: ["t", "dtMs", "workMs", "audioNodes", "heapMB", "quality", "state(1=play,2=paused,0=title/over)"], meta, frames: REC.frames, events: REC.events, longtasks: REC.longtasks })], { type: "application/json" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "amoeba-beat-perf-" + Date.now() + ".json"; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  function perfNote(work) {                                     // press F: frames a second, the game's own drawing time, the quality it settled on
+    workAvg += (work - workAvg) * 0.05; workMax = Math.max(work, workMax * 0.985);
+    if (++perfTick % 15) return;
+    perfEl.textContent = Math.round(1 / Math.max(avgDt, 0.001)) + " fps   draw " + workAvg.toFixed(1) + " ms (max " + workMax.toFixed(0) + ")   quality " + quality + "   x" + dpr + "   u " + uPx.toFixed(2) + "   [L] save log";
+  }
+
+  // If frames are slow on this machine, give up resolution first, then the extras, and never go back up.
+  function watchSpeed(dt) {
+    avgDt += (dt - avgDt) * 0.04;
+    slow += ((dt > 0.026 ? 1 : 0) - slow) * 0.04;                  // how much of the recent past was slow
+    if (!pinned && ++watched > 90 && slow > 0.45 && quality > 0 && state !== "title") { setQuality(quality - 1); watched = 0; slow = 0; avgDt = 0.0167; }
+  }
+
+  function frame() {
+    const now = performance.now(), t = now / 1000, ct = A.now(), dt = Math.min(0.1, t - lastFrame || 0.016);
+    lastFrame = t; frameDt = dt;
+    watchSpeed(dt);
+    if (!calm) hue = (hue + dt * (5 + Math.max(0, A.bpm - 82) * 0.05)) % 360;
+    const diff = ((Math.atan2(dir.y, dir.x) - headAng + 3 * Math.PI) % TAU) - Math.PI;   // the head swings round to its new heading
+    headAng += diff * Math.min(1, dt * 11);
+    if (state === "dying" && now - diedAt > CARD_AT) { overAt = now; cardEl.style.transitionDuration = ".5s"; setState("over"); }
+    const watching = lab && lab.watching;                       // a lab run being watched: it never waits for a tap
+    if (watching && state === "play" && !lab.wall && now - playAt > 1500 && !(A.ctx && A.ctx.state === "running")) { lab.wall = true; lab.next = now; A.stop(); }
+    if (state === "play" && !watching && A.ctx && A.ctx.state !== "running" && now - playAt > 1500) pause();   // the browser kept the audio suspended: the game clock is the audio clock, so wait for a tap
+    if (state === "play") {
+      if (watching && lab.wall) driveWall(now);
+      else while (A.stepTimes.length && A.stepTimes[0] <= ct && state === "play") { lastStep = A.stepTimes.shift(); tick(); }
+    }
+    const span = (A.stepTimes[0] || lastStep + 60 / A.bpm / 2) - lastStep;
+    if (state === "play") lastPhase = clamp01((ct - lastStep) / span);
+    const live = state === "play" || state === "paused" || dead, phase = live ? lastPhase : (t * 1.8) % 1;
+    const pulse = calm ? 0 : state === "play" ? Math.max(0, 1 - phase * 2.2) * (stepCount % 2 === 0 ? 1 : 0.45) : 0.2;
+    const bars = A.spectrum(28);                                // the bars rise fast and fall slowly
+    for (let k = 0; k < bars.length; k++) eq[k] = Math.max(bars[k], (eq[k] || 0) - dt * 1.6);
+    if (now >= bgNext && !OFF.has("bg")) { drawBackdrop(t, now, pulse); bgNext = now + (calm ? 500 : quality >= 2 ? 40 : 80); }
+
+    const sc = cv.width / GRID;                                 // the canvas draws only the creatures
+    ctx.setTransform(sc, 0, 0, sc, 0, 0); ctx.clearRect(0, 0, GRID, GRID);
+    ctx.save();
+    if (shake > 0) { ctx.translate((Math.random() - 0.5) * 10 * shake, (Math.random() - 0.5) * 10 * shake); shake = Math.max(0, shake - 0.04); }
+    drawSpecks(t, dt);
+    drawSlime(t, now);
+    if (state !== "title") { drawFood(t, pulse); drawSnake(t, live ? phase : 1); }
+    ctx.restore();
+    updateHud(); drawEq();
+    const work = performance.now() - now;
+    if (REC.frames.length < 20000) REC.frames.push([Math.round(now - REC.t0), +(dt * 1000).toFixed(1), +work.toFixed(1), A.nodes - REC.lastNodes, performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : 0, quality, state === "play" ? 1 : state === "paused" ? 2 : 0]);
+    REC.lastNodes = A.nodes;
+    if (showPerf) perfNote(work);
+    requestAnimationFrame(frame);
+  }
+
+  // ---------------------------------------------------------------- input
+  function pause() { if (state !== "play") return; rec("pause"); setState("paused"); A.suspend(); }
+  function resume() { if (state !== "paused") return; rec("resume"); A.resume(); setState("play"); playAt = performance.now(); }
+  function press(name) {
+    if (state === "paused" || state === "dying") return;
+    glowEdge(name);
+    if (state === "title" || state === "over") { begin(); if (state === "play") turn(name === "left" ? "up" : name); return; }
+    turn(name);
+  }
+  addEventListener("keydown", (e) => {
+    if (labKey(e)) return;
+    if (e.key === "m" || e.key === "M") { toggleMute(); return; }
+    if (e.key === "e" || e.key === "E") { toggleCalm(); return; }
+    if (e.key === "l" || e.key === "L") { saveLog(); return; }
+    if (e.key === "f" || e.key === "F") { showPerf = !showPerf; perfEl.hidden = !showPerf; return; }
+    if (e.key === " " || e.key === "Enter" || e.key === "p" || e.key === "P") {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (state === "play") pause(); else if (state === "paused") resume(); else if (e.key === " " || e.key === "Enter") begin();
+      return;
+    }
+    const name = KEYS[e.key];
+    if (name) { e.preventDefault(); press(name); }
+  });
+  // Touch and mouse, anywhere on the page: a swipe steers (the moment it is long enough, and again from where it turned),
+  // a quick tap pauses, resumes or starts. After dying, the first moment is ignored so a swipe still in flight can't restart the game.
+  let g = null;
+  addEventListener("pointerdown", (e) => {
+    if (e.target.closest && e.target.closest("#ctl, #info, #about, #save")) return;
+    if (e.pointerType === "touch" && !touchy) { touchy = true; setState(state); }
+    g = { x: e.clientX, y: e.clientY, t: performance.now(), swiped: false };
+  });
+  addEventListener("pointermove", (e) => {
+    if (!g) return;
+    const dx = e.clientX - g.x, dy = e.clientY - g.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 18) return;
+    g.swiped = true;
+    if (state === "over" && performance.now() - overAt < 700) { g.x = e.clientX; g.y = e.clientY; return; }
+    press(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up"));
+    g.x = e.clientX; g.y = e.clientY;
+  });
+  addEventListener("pointerup", (e) => {
+    const tap = g && !g.swiped && performance.now() - g.t < 400 && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 18;
+    g = null;
+    if (!tap) return;
+    if (state === "play") pause();
+    else if (state === "paused") resume();
+    else if (!(state === "over" && performance.now() - overAt < 700)) begin();
+  });
+  addEventListener("pointercancel", () => { g = null; });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
+  addEventListener("blur", pause);     // alt-tab or cmd-tab leaves the page visible, so visibilitychange never fires
+  addEventListener("contextmenu", (e) => e.preventDefault());
+  // The ? button: credits, and how to play for whatever the player is on.
+  const infoBtn = $("info"), aboutEl = $("about");
+  function renderAbout() {
+    aboutEl.innerHTML = '<b>Amoeba Beat</b><div class="by">made by <a href="https://github.com/madhuravius" target="_blank" rel="noopener">madhuravius</a> + Claude, on vibes</div><h2>How to play</h2><ul>' +
+      (touchy ? "<li><kbd>swipe</kbd> up, down, left or right to steer</li><li><kbd>tap</kbd> to pause, and again to carry on</li>"
+              : "<li><kbd>arrow keys</kbd> steer</li><li><kbd>space</kbd> or <kbd>P</kbd> pauses and resumes</li><li><kbd>M</kbd> mutes, <kbd>F</kbd> shows the frame rate</li>") +
+      "<li>eat the blobs; don't hit a wall or yourself</li><li>a blob is worth 30 points, dropping by 1 every quarter second to a minimum of 10, so be quick</li><li>every bite speeds up the beat, and new layers of music join in as you eat</li></ul>" +
+      '<h2 style="margin-top:10px">Flashing lights</h2><button id="calm2" type="button"></button>';
+    syncCalm2();
+  }
+  function syncCalm2() {
+    const b = document.getElementById("calm2");
+    if (b) { b.textContent = calm ? "Calm effects: on" : "Calm effects: off (full flashing)"; b.setAttribute("aria-pressed", String(calm)); }
+  }
+  function toggleAbout(open) {
+    open = open === undefined ? aboutEl.hidden : open;
+    if (open) { renderAbout(); pause(); }
+    aboutEl.hidden = !open; infoBtn.setAttribute("aria-expanded", String(open));
+  }
+  infoBtn.addEventListener("click", (e) => { e.stopPropagation(); infoBtn.blur(); toggleAbout(); });
+  addEventListener("pointerdown", (e) => { if (!aboutEl.hidden && !(e.target.closest && e.target.closest("#info, #about"))) toggleAbout(false); }, true);
+  addEventListener("keydown", (e) => { if (e.key === "Escape") toggleAbout(false); });
+  const muteBtn = $("mute"), calmBtn = $("calm"), volEl = $("vol");
+  // If the controls would land on top of the game (a phone on its side, a narrow window) drop the volume slider, and if that is not enough the
+  // effects button. The volume stays where it was set, M still mutes, and E and the About panel (?) can still calm the effects.
+  function fitControls() {
+    const g = $("glass").getBoundingClientRect(), pad = 8, was = calmBtn.hidden;
+    const clash = () => { const c = $("ctl").getBoundingClientRect(); return c.left < g.right + pad && c.right > g.left - pad && c.top < g.bottom + pad && c.bottom > g.top - pad; };
+    volEl.hidden = calmBtn.hidden = false;
+    if (clash()) { volEl.hidden = true; if (clash()) calmBtn.hidden = true; }
+    if (calmBtn.hidden !== was && state === "title") setState("title");     // the title screen says where to find it
+  }
+  function toggleMute() { A.setMuted(!A.muted); muteBtn.textContent = A.muted ? "♪ off" : "♪ on"; fitControls(); }
+  muteBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleMute(); muteBtn.blur(); });
+  function applyCalm() {
+    document.documentElement.classList.toggle("calm", calm);
+    calmBtn.textContent = calm ? "✦ calm" : "✦ full"; calmBtn.setAttribute("aria-pressed", String(calm));
+    bgNext = 0; if (state === "title") setState("title");
+    syncCalm2(); fitControls();
+  }
+  function toggleCalm() { calm = !calm; try { localStorage.setItem("blob-jam-calm", calm ? "1" : "0"); } catch (e) { /* private mode */ } applyCalm(); }
+  calmBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleCalm(); calmBtn.blur(); });
+  aboutEl.addEventListener("click", (e) => { if (e.target.id === "calm2") toggleCalm(); });
+  let vol0 = 80; try { const v = localStorage.getItem("blob-jam-volume"); if (v !== null) vol0 = Math.max(0, Math.min(100, Number(v) || 0)); } catch (e) { /* private mode */ }
+  volEl.value = vol0; A.setVolume(vol0 / 100);
+  volEl.addEventListener("input", () => { A.setVolume(volEl.value / 100); try { localStorage.setItem("blob-jam-volume", volEl.value); } catch (e) { /* private mode */ } });
+  volEl.addEventListener("change", () => volEl.blur());     // so the arrow keys steer the snake, not the slider
+  // Browsers keep audio locked until the first tap or key. Make the context on the very first gesture (the sounds start baking on the title screen),
+  // and resume it on every gesture after, since a phone call or another tab can suspend it again.
+  function unlock() { if (!A.ctx) A.init(); if (A.ctx && state !== "paused" && A.ctx.state !== "running" && A.ctx.state !== "closed") A.ctx.resume(); }   // never wake the audio under a pause: only resume() does that
+  for (const ev of ["pointerdown", "pointerup", "keydown", "touchend", "click"]) addEventListener(ev, unlock, { capture: true, passive: true });
+  applyCalm();
+  addEventListener("resize", () => { sizeUi(); sizeBackdrop(); });
+
+  perfEl.hidden = true;
+  sizeUi(); sizeBackdrop();
+  reset();
+  setState("title");
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

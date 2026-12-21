@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Amoeba Beat: watch its best AI play</title>
+<meta name="description" content="The best Amoeba Beat AI so far follows rules a person wrote: on 50 games it had never seen it averaged 388.1 cells of a possible 400. No AI that learned the game has caught it yet: the closest averages 349.52.">
+<link rel="stylesheet" href="../ai.css">
+<link rel="icon" type="image/svg+xml" href="../../favicon.svg">
+</head><body><main>
+<a class="up" href="../../">← All games</a>
+<p class="kicker">An AI that follows rules a person wrote</p>
+<h1>Amoeba Beat, played by its best AI</h1>
+<p class="lead">The best Amoeba Beat AI so far follows rules a person wrote: on 50 games it had never seen it averaged 388.1 cells of a possible 400. No AI that learned the game has caught it yet: the closest averages 349.52.</p>
+<img class="pic" src="../../amoeba-beat/thumb.svg" alt="">
+<section class="go" id="new-game">
+<h2>Watch the AI play a new game</h2>
+<p>A game nobody has seen: a new one is dealt each time you ask. The AI runs here, in your browser: its rules came with this page, and nothing is sent anywhere.</p>
+<p>It plays the game through first, which can take up to half a minute for games as long as its own, and then shows you what it did in the real game. Averaging 388.1 cells, it may do better or worse than that this time.</p>
+<a class="btn" href="play/index.html?lab=1&amp;pilot=1">Watch the AI play</a>
+</section>
+<section class="go" id="play">
+<h2>Play it yourself</h2>
+<p>A snake-style game: a worm steers around a 20 by 20 board eating blobs, and grows with each one. A run ends when it hits a wall or itself. The AI averages 388.1 cells: see how you do.</p>
+<a class="btn quiet" href="../../amoeba-beat/">Play Amoeba Beat</a>
+</section>
+<section>
+<h2>About this AI</h2>
+<p><b>planner.</b> A person wrote this AI's rules; nothing in it was learned. It plans the shortest path to the blob, and takes it only if it could still reach its own tail after eating. Otherwise it stalls, staying far from its tail until its body opens a way. It plays the same way every time it is in the same position.</p>
+</section>
+<section>
+<h2>How well it plays</h2>
+<ul>
+<li>On 50 games it had never seen, it averaged 388.1 cells of a possible 400 (length: how long the worm got; it starts at 3, and 400 fills the board). Its worst game was 154 and its best 400.</li>
+<li>The best AI that learned the game (ppo taught by hand-written planner) averaged 349.52; this AI is 11% better.</li>
+<li>Playing at random averaged 3.14; this AI scores 123.6 times as much.</li>
+<li>How its games ended: ran out of ways to reach the next blob, and circled until stopped (39 games); ran into itself (6 games); ran into a wall (5 games).</li>
+<li>A game lasted 31,484 moves on average.</li>
+</ul>
+</section>
+<p class="small">Scored on 50 games it had never seen, on 2026-12-20.</p>
+</main></body></html>

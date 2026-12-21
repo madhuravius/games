@@ -133,7 +133,7 @@
   const cv = document.getElementById("c");
   const ctx = cv.getContext("2d");
   // quality 2 is full resolution; 1 is 1x; 0 drops the extras. It only ever goes down, if frames are slow (see watchSpeed).
-  let dpr = 1, quality = 2, uPx = 1;
+  let dpr = 1, quality = 2, uPx = 1, pinned = false;            // pinned: a watcher chose the quality (__lab.detail), so it stays
   // The canvas only draws the field, at the size it is shown (uPx: how many screen pixels one game pixel is), so a small window costs less.
   function setQuality(q) {
     quality = q; dpr = q >= 2 ? Math.min(window.devicePixelRatio || 1, 2) : 1;
@@ -888,7 +888,9 @@
   }
 
   if (LAB_ON) {
-    window.__lab = { version: 1, game: "amoeba-beat", actions: ACTIONS.slice(), knobs: JSON.parse(JSON.stringify(KNOBS)), reset: labReset, step: labStep, state: labState, watch: labWatch, record };
+    // detail (optional in the hook): how much a watched run draws, fullest first, for a watcher at high speed. A choice stays.
+    const detail = { levels: ["full", "light", "plain"], get level() { return 2 - quality; }, set(i) { const k = Math.max(0, Math.min(2, Math.round(Number(i)) || 0)); pinned = true; setQuality(2 - k); bgNext = 0; } };
+    window.__lab = { version: 1, game: "amoeba-beat", actions: ACTIONS.slice(), knobs: JSON.parse(JSON.stringify(KNOBS)), reset: labReset, step: labStep, state: labState, watch: labWatch, record, detail };
   }
 
   // ---------------------------------------------------------------- backdrop (the page behind the glass)
@@ -1427,7 +1429,7 @@
   function watchSpeed(dt) {
     avgDt += (dt - avgDt) * 0.04;
     slow += ((dt > 0.026 ? 1 : 0) - slow) * 0.04;                  // how much of the recent past was slow
-    if (++watched > 90 && slow > 0.45 && quality > 0 && state !== "title") { setQuality(quality - 1); watched = 0; slow = 0; avgDt = 0.0167; }
+    if (!pinned && ++watched > 90 && slow > 0.45 && quality > 0 && state !== "title") { setQuality(quality - 1); watched = 0; slow = 0; avgDt = 0.0167; }
   }
 
   function frame() {
