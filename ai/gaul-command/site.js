@@ -1,1 +1,1 @@
-window.__watchSite = {"back":{"href":"../index.html","label":"← About this AI"},"play":{"href":"../../../gaul-command/","label":"Play it yourself"},"run":"../replay.js","player":"../player.js","name":"AI: cmaes taught by es","scoreName":"waves"}
+window.__watchSite = {"back":{"href":"../index.html","label":"← About this AI"},"play":{"href":"../../../gaul-command/","label":"Play it yourself"},"run":"../replay.js","player":"../player.js","name":"AI: reinforce taught by es","scoreName":"waves"}

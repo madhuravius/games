@@ -56,7 +56,7 @@
   let bar = null
   const set = (x) => { if (sound && x !== 1) setSound(false); tick(); k = x; draw() }
   const draw = () => { if (!bar) return; bar.querySelectorAll('button').forEach((b) => { b.style.background = Number(b.dataset.k) === k ? '#ffd166' : '#333'; b.style.color = Number(b.dataset.k) === k ? '#000' : '#eee' }) }
-  window.__warp = { get speed() { return k }, set, actual, get sound() { return sound }, setSound, get audio() { return contexts.length > 0 }, real: { setTimeout: st, setInterval: si } }
+  window.__warp = { get speed() { return k }, set, actual, get sound() { return sound }, setSound, get audio() { return contexts.length > 0 }, real: { setTimeout: st, setInterval: si, requestAnimationFrame: raf } }
   window.addEventListener('keydown', (e) => { const i = '123456'.indexOf(e.key); if (i >= 0 && e.key.length === 1) { e.stopImmediatePropagation(); e.preventDefault(); set(SPEEDS[i]) } }, true)
   for (const ev of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'dblclick']) {
     window.addEventListener(ev, (e) => { if (bar && bar.contains(e.target)) { e.stopImmediatePropagation(); if (ev === 'click' && e.target.dataset.k) set(Number(e.target.dataset.k)) } }, true)

@@ -890,7 +890,9 @@
   if (LAB_ON) {
     // detail (optional in the hook): how much a watched run draws, fullest first, for a watcher at high speed. A choice stays.
     const detail = { levels: ["full", "light", "plain"], get level() { return 2 - quality; }, set(i) { const k = Math.max(0, Math.min(2, Math.round(Number(i)) || 0)); pinned = true; setQuality(2 - k); bgNext = 0; } };
-    window.__lab = { version: 1, game: "amoeba-beat", actions: ACTIONS.slice(), knobs: JSON.parse(JSON.stringify(KNOBS)), reset: labReset, step: labStep, state: labState, watch: labWatch, record, detail };
+    // screen (optional in the hook): where the middle of cell (x, y) is on the page, in CSS pixels, so a watcher can draw over the board (a route, a target).
+    const screen = (x, y) => { const r = cv.getBoundingClientRect(), k = r.width / N; return [r.left + (Number(x) + 0.5) * k, r.top + (Number(y) + 0.5) * k]; };
+    window.__lab = { version: 1, game: "amoeba-beat", actions: ACTIONS.slice(), knobs: JSON.parse(JSON.stringify(KNOBS)), reset: labReset, step: labStep, state: labState, watch: labWatch, record, detail, screen };
   }
 
   // ---------------------------------------------------------------- backdrop (the page behind the glass)

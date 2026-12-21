@@ -2,44 +2,44 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Gaul Command: watch its best AI play</title>
-<meta name="description" content="The best Gaul Command AI so far learned the game by itself: on 50 games it had never seen it averaged 65.04 waves. That beats the best AI whose rules a person wrote, which averages 47.9.">
+<meta name="description" content="The best Gaul Command AI so far learned the game by itself: on 50 games it had never seen it averaged 66.78 waves. That beats the best AI whose rules a person wrote, which averages 47.9.">
 <link rel="stylesheet" href="../ai.css">
 <link rel="icon" type="image/svg+xml" href="../../favicon.svg">
 </head><body><main>
 <a class="up" href="../../">← All games</a>
 <p class="kicker">An AI that learned the game</p>
 <h1>Gaul Command, played by its best AI</h1>
-<p class="lead">The best Gaul Command AI so far learned the game by itself: on 50 games it had never seen it averaged 65.04 waves. That beats the best AI whose rules a person wrote, which averages 47.9.</p>
+<p class="lead">The best Gaul Command AI so far learned the game by itself: on 50 games it had never seen it averaged 66.78 waves. That beats the best AI whose rules a person wrote, which averages 47.9.</p>
 <img class="pic" src="../../gaul-command/thumb.svg" alt="">
 <section class="go" id="best-game">
 <h2>Replay the AI's best game</h2>
-<p>A recording of the best of the 50 games the AI was scored on: waves 85, in 6,968 moves. It is played back in the real game, move for move.</p>
+<p>A recording of the best of the 50 games the AI was scored on: waves 81, in 7,183 moves. It is played back in the real game, move for move.</p>
 <p>It starts sped up, so the whole game takes about a minute. The strip at the bottom of the game changes the speed, turns the sound on, and takes you to the game to play it yourself.</p>
 <a class="btn" href="play/index.html?lab=1&amp;replay=best">Watch the replay</a>
 </section>
 <section class="go" id="new-game">
 <h2>Watch the AI play a new game</h2>
 <p>A game nobody has seen: a new one is dealt each time you ask. The AI runs here, in your browser: what it learned (a small model, a few kilobytes of numbers) came with this page, and nothing is sent anywhere.</p>
-<p>It plays the game through first, which takes a moment, and then shows you what it did in the real game. Averaging 65.04 waves, it may do better or worse than that this time.</p>
+<p>It plays the game through first, which takes a moment, and then shows you what it did in the real game. Averaging 66.78 waves, it may do better or worse than that this time.</p>
 <a class="btn quiet" href="play/index.html?lab=1&amp;pilot=1">Watch the AI play</a>
 </section>
 <section class="go" id="play">
 <h2>Play it yourself</h2>
-<p>A Roman fort holds a supply line against Gaulish warbands. You send the squad out to meet each band before it reaches the supplies, and choose a perk at each level-up. A run ends when the last supply pile is carried off. The AI averages 65.04 waves: see how you do.</p>
+<p>A Roman fort holds a supply line against Gaulish warbands. You send the squad out to meet each band before it reaches the supplies, and choose a perk at each level-up. A run ends when the last supply pile is carried off. The AI averages 66.78 waves: see how you do.</p>
 <a class="btn quiet" href="../../gaul-command/">Play Gaul Command</a>
 </section>
 <section>
 <h2>About this AI</h2>
-<p><b>cmaes taught by es.</b> Evolution that learns how to search. It tries many variations of a small neural network, keeps what worked, and also learns which of the network's numbers are worth changing and by how much. It only ever sees the final score of each attempt, never which individual move was good. It was first taught by another AI that had learned the game (es), then improved by itself. It trained for 6 rounds, and stopped when it was no longer improving.</p>
+<p><b>reinforce taught by es.</b> Learning from every move. A small neural network chooses moves with some randomness. After each attempt, the moves that came before good results are made more likely and those before bad results less. Once trained, it always takes its most likely move. It was first taught by another AI that had learned the game (es), then improved by itself. It trained for 15 rounds, and used all the rounds it was given.</p>
 </section>
 <section>
 <h2>How well it plays</h2>
 <ul>
-<li>On 50 games it had never seen, it averaged 65.04 waves (waves: how many raids the fort outlasted before the supplies were gone). Its worst game was 52 and its best 85.</li>
-<li>The best AI whose rules a person wrote (ahead) averaged 47.9; this AI is 36% better.</li>
-<li>Playing at random averaged 4; this AI scores 16.3 times as much.</li>
+<li>On 50 games it had never seen, it averaged 66.78 waves (waves: how many raids the fort outlasted before the supplies were gone). Its worst game was 19 and its best 81.</li>
+<li>The best AI whose rules a person wrote (ahead) averaged 47.9; this AI is 39% better.</li>
+<li>Playing at random averaged 4; this AI scores 16.7 times as much.</li>
 <li>How its games ended: the last supply pile was carried off, as in every game (50 games).</li>
-<li>A game lasted 6,173 moves on average.</li>
+<li>A game lasted 6,290 moves on average.</li>
 </ul>
 </section>
 <p class="small">Scored on 50 games it had never seen, on 2026-12-21.</p>
