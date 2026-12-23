@@ -33,6 +33,14 @@
 <p><b>planner.</b> A person wrote this AI's rules; nothing in it was learned. It plans the shortest path to the blob, and takes it only if it could still reach its own tail after eating. Otherwise it stalls, staying far from its tail until its body opens a way. It plays the same way every time it is in the same position.</p>
 </section>
 <section>
+<h2>How the score works</h2>
+<ul>
+<li>One cell for the worm to begin with, two more it starts with, and one for every blob eaten.</li>
+<li>The score is its length when the run ends, so higher means more blobs eaten without hitting a wall or itself. 400 means it filled the whole 20 by 20 board.</li>
+<li>How fast it got there does not count.</li>
+</ul>
+</section>
+<section>
 <h2>How well it plays</h2>
 <ul>
 <li>On 50 games it had never seen, it averaged 388.1 cells of a possible 400 (length: how long the worm got; it starts at 3, and 400 fills the board). Its worst game was 154 and its best 400.</li>
@@ -42,5 +50,5 @@
 <li>A game lasted 31,484 moves on average.</li>
 </ul>
 </section>
-<p class="small">Scored on 50 games it had never seen, on 2026-12-21.</p>
+<p class="small">Scored on 50 games it had never seen, on 2026-12-22.</p>
 </main></body></html>

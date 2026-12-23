@@ -72,6 +72,8 @@
   // 500x are a press away.
   const CALM = 50
   const speedFor = (steps, perSecond = 10) => {
+    // A game may ask to be watched at its own pace (lab.speed): a town flashing by in a minute cannot be followed.
+    if (SPEEDS.includes(lab?.speed)) return lab.speed
     const want = Math.max(1, steps / 60 / perSecond)
     return SPEEDS.filter((k) => k <= CALM).reduce((a, b) => (Math.abs(Math.log(b / want)) < Math.abs(Math.log(a / want)) ? b : a))
   }

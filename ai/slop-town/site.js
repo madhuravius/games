@@ -1,0 +1,1 @@
+window.__watchSite = {"back":{"href":"../index.html","label":"← About this AI"},"play":{"href":"../../../slop-town/","label":"Play it yourself"},"run":"../replay.js","player":"../player.js","name":"AI: mayor","scoreName":"happy residents"}

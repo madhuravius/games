@@ -2385,10 +2385,11 @@ export function createDetails($, get, on) {
     "calm_weeks": 40
   },
   "demands": {
-    "$note": "What residents expect once the town is big enough. From from_residents on, a home with none of that service in reach (cover below services.cover_min) is under stress, so it may be abandoned, and the share of residents going without takes demand_per_share off residential demand. Both grow from nothing at from_residents to full force at from_residents * full_at. The advisor speaks up at from_residents * warn_at, when more than warn_share of residents are out of reach, before it starts to hurt.",
+    "$note": "What residents expect once the town is big enough. From from_residents on, a home with none of that in reach (no water from a wet pipe or a tower, or cover of a service below services.cover_min) is under stress, so it may be abandoned, and the share of residents going without takes demand_per_share off residential demand. Both grow from nothing at from_residents to full force at from_residents * full_at. The advisor speaks up at from_residents * warn_at, when more than warn_share of residents are out of reach, before it starts to hurt.",
     "full_at": 2,
     "warn_at": 0.6,
     "warn_share": 0.08,
+    "water": {"from_residents": 200, "stress": 0.12, "demand_per_share": -0.14},
     "school": {"from_residents": 400, "stress": 0.12, "demand_per_share": -0.14},
     "fire": {"from_residents": 700, "stress": 0.08, "demand_per_share": -0.08},
     "police": {"from_residents": 1000, "stress": 0.08, "demand_per_share": -0.08},
@@ -3468,6 +3469,8 @@ export function createHud($, typing) {
       return n;
     },
     paint, setSpeed,
+    // a town moved on from outside (a watched run): its money and numbers, the time of day left as it is
+    follow() { if (!city) return; shown = city.coins; showCoins(); paint(); },
     phase: () => (DAWN + (weeks + offset) / WEEKS_PER_DAY) % 1, // 0 midnight, .25 sunrise, .5 noon, .75 sunset
     clock() { const p = DAWN + (weeks + offset) / WEEKS_PER_DAY; return { hour: (p % 1) * 24, day: Math.floor(p) }; }, // the hour of the day in town (0 to 24), and which day it is
     rate: () => SPEEDS[speed], // 0 paused, 1 / 2 / 3 times normal
@@ -4316,6 +4319,190 @@ export function kit(fu, fv, turn = false, zMax = 80, zMin = 24) { // zMax / zMin
   return { ctx, fu, fv, hu: fu / 2, hv: fv / 2, xy: (p) => xy(T(p)), poly, face, box, panel, win, wins, ribbon, awning, roof, flatRoof, cyl, pile, rect, park, pad, steps, ramp, tree, cypress, car, smoke, turbine, done };
 }
 //# sourceURL=slop-town/src/kit.js
+// The flat view of a watched run (the play hook's detail "plain"): the map from above on one 2D canvas, redrawn at
+// most once a frame. Cheap enough to keep up with a fast-forward.
+import { XY } from 'slop/sim-base.js';
+
+const GROUND = '#6f9b5a', WATER = '#2f6da8', ROAD = '#4a4a55';
+const ZONE = { r: '#46d39a', c: '#3fb6ff', i: '#ff8a3d' }, BUILT = { r: '#1f8f63', c: '#1c6f9f', i: '#b8581d' };
+const CIVIC = { powerstation: ['#f2d13c', 'P'], solar: ['#f2d13c', 'S'], pump: ['#8fd3ff', 'W'], watertower: ['#8fd3ff', 'W'], school: ['#e9e4ff', 'E'], police: ['#e9e4ff', 'L'], fire: ['#ff6a6a', 'F'], hospital: ['#ffffff', 'H'], bigpark: ['#2e7d32', ''] };
+
+export function flatView() {
+  let city = null, pending = false;
+  const canvas = document.getElementById('flat') ?? document.body.appendChild(Object.assign(document.createElement('canvas'), { id: 'flat' }));
+  const draw = () => {
+    pending = false;
+    if (!city || canvas.hidden) return;
+    const d = Math.min(devicePixelRatio || 1, 2), W = Math.round(innerWidth * d), H = Math.round(innerHeight * d), n = city.n;
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    const g = canvas.getContext('2d'), bar = 40 * d;
+    // the town and some land round it, never closer than 48 tiles across; the whole map before there is a town
+    let x0 = n, y0 = n, x1 = 0, y1 = 0;
+    for (const key of city.roads) { const [x, y] = XY(key); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const side = city.roads.size ? Math.min(n, Math.max(48, x1 - x0 + 16, y1 - y0 + 16)) : n, k = Math.min(W / side, (H - bar) / side);
+    const from = (lo, hi) => (side === n ? 0 : Math.max(0, Math.min(n - side, (lo + hi) / 2 - side / 2)));
+    const ox = (W - side * k) / 2 - from(x0, x1) * k, top = bar - from(y0, y1) * k;
+    const rect = (x, y, a, b, c) => { g.fillStyle = c; g.fillRect(ox + x * k, top + y * k, a * k + 0.5, b * k + 0.5); };
+    g.fillStyle = '#151837'; g.fillRect(0, 0, W, H);
+    rect(0, 0, n, n, GROUND);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (city.water(x, y)) rect(x, y, 1, 1, WATER);
+    for (const [key, z] of city.zones) { const [x, y] = XY(key); rect(x, y, 1, 1, ZONE[z]); }
+    for (const key of city.roads) { const [x, y] = XY(key); rect(x, y, 1, 1, ROAD); }
+    for (const L of city.lots.values()) {
+      if (L.state === 'empty') continue;
+      rect(L.x + 0.1, L.y + 0.1, L.a - 0.2, L.b - 0.2, L.fire ? '#ff2a2a' : L.state === 'built' ? BUILT[L.zone] : L.state === 'building' ? '#d9c38a' : '#57504a');
+    }
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `${Math.max(9, 1.6 * k)}px system-ui, sans-serif`;
+    for (const v of city.civics.values()) {
+      const [c, letter] = CIVIC[v.kind] ?? ['#cccccc', ''];
+      rect(v.x, v.y, v.a, v.b, c);
+      g.fillStyle = '#151837'; g.fillText(letter, ox + (v.x + v.a / 2) * k, top + (v.y + v.b / 2) * k);
+    }
+    const w = Math.floor(city.week), E = city.E;
+    g.fillStyle = '#151837'; g.fillRect(0, 0, W, bar);
+    g.fillStyle = '#f4f1ff'; g.font = `${14 * d}px system-ui, sans-serif`;
+    g.fillText(`Year ${Math.floor(w / E.time.weeks_per_year) + 1}  ·  ${Math.round(city.stats.residents)} residents  ·  ◎ ${Math.round(city.coins)}  ·  ${Math.round(city.budget.net)} a year${city.lost ? '  ·  bankrupt' : ''}`, W / 2, bar / 2);
+  };
+  const ask = () => { if (!pending) { pending = true; queueMicrotask(draw); } };
+  return {
+    show(c) { city = c; canvas.hidden = false; ask(); },
+    changed: ask,
+    ticked: ask,
+    hide() { canvas.hidden = true; },
+  };
+}
+//# sourceURL=slop-town/src/lab-view.js
+// The play hook (the optimizer's contract, version 1). With ?lab=1 the page sets window.__lab to what createLab makes:
+// the town's own rules run step by step with nothing drawn, and the decisions of src/planner.js as the controls.
+// watch() is the exception: it plays a run on the page, in the game's own view or a flat one (see lab-view.js).
+//
+// A step is a month (4 weeks, 16 ticks): the decision given is taken, then the town runs. The seed is the map's, as in
+// ?seed=, and the town's dice come from it, so the same seed, knobs and inputs always give the same run. Nothing here
+// reads the clock except watch(), for its pace. This file touches no DOM until watch(), so tests run it under node.
+import { City } from 'slop/sim.js';
+import { makeTerrain } from 'slop/iso.js';
+import { Planner, DECISIONS } from 'slop/planner.js';
+
+export const KNOBS = {
+  years: { value: 40, min: 1, max: 100, note: 'how many years a run lasts' },
+  money: { value: 1, min: 0, max: 2, note: 'starting money: 0 tight, 1 normal, 2 plenty' },
+};
+const MODES = ['hard', 'normal', 'easy'];
+const LEVELS = ['full', 'plain'], DETAIL = 'slop-town:watch-detail';
+const r2 = (x) => Math.round((x ?? 0) * 100) / 100;
+
+// E: economy.json. views: { full, plain }, each () => (a promise of) { show(city), changed(), ticked(), hide() }.
+export function createLab(E, views = {}) {
+  let run = null; // { city, planner, step, limit }
+  let watching = 0, view = null;
+  let level = (() => { try { return Math.max(0, LEVELS.indexOf(localStorage.getItem(DETAIL))); } catch { return 0; } })();
+  const W = E.time.weeks_per_year, M = E.time.weeks_per_month, TPM = M * E.time.ticks_per_week;
+  const BEAT = M * E.time.week_seconds_at_play; // seconds a watched month takes: what it takes a player at Play
+
+  function build({ seed = 1, knobs = {}, start } = {}) {
+    if (!Number.isInteger(seed)) throw new Error('seed is an integer');
+    if (start !== undefined && start !== null) throw new Error('this game has no start: every run begins on bare land');
+    const K = Object.fromEntries(Object.entries(KNOBS).map(([n, k]) => [n, k.value]));
+    for (const [n, v] of Object.entries(knobs ?? {})) {
+      const k = KNOBS[n];
+      if (!k) throw new Error(`unknown knob ${n}: the knobs are ${Object.keys(KNOBS).join(', ')}`);
+      if (typeof v !== 'number' || v < k.min || v > k.max) throw new Error(`knob ${n} is a number from ${k.min} to ${k.max}`);
+      K[n] = v;
+    }
+    const city = new City(E, makeTerrain(seed), { seed, mode: MODES[Math.round(K.money)] });
+    return { city, planner: new Planner(city), step: 0, limit: Math.round(K.years * W / M) };
+  }
+  const over = () => run.city.lost || run.step >= run.limit;
+  const decisions = (input) => (input === null || input === undefined ? [] : Array.isArray(input) ? input : [input]);
+
+  // Plain JSON: what the HUD, the budget, the graphs and the advisor show, in numbers.
+  function state() {
+    if (!run) throw new Error('reset first');
+    const { city: c, planner } = run, s = c.stats, done = over();
+    const open = { r: 0, c: 0, i: 0 };
+    for (const L of c.lots.values()) if (L.state === 'empty' || L.state === 'building') open[L.zone] += L.a * L.b;
+    const civics = {};
+    for (const v of c.civics.values()) civics[v.kind] = (civics[v.kind] ?? 0) + 1;
+    const out = {
+      step: run.step, t: run.step, score: c.lost ? 0 : Math.round(s.residents * (s.mood ?? 1)), done, // happy residents: the people living here, times how happy the town is
+      week: r2(c.week), years: run.limit * M / W,
+      coins: Math.round(c.coins), yearly: Math.round(c.budget.net), residents: Math.round(s.residents), jobs: { c: Math.round(s.jobs.c), i: Math.round(s.jobs.i) },
+      dem: { r: r2(c.dem.r), c: r2(c.dem.c), i: r2(c.dem.i) }, tax: c.tax.r,
+      mood: r2(s.mood ?? 1), abandoned: r2(s.abandoned), unemployment: r2(s.unemployment), vacancy: r2(s.vacancy),
+      power: { need: Math.round(s.need.power), supply: c.supply.power }, water: { need: Math.round(s.need.water), supply: c.supply.water },
+      tiles: { ...s.tiles }, open, lots: { ...s.lots },
+      homes: Object.fromEntries(Object.entries(s.homes).map(([k, v]) => [k, r2(v)])),
+      unserved: Object.fromEntries(Object.entries(s.unserved).map(([k, v]) => [k, r2(v)])),
+      civics, blocks: { used: planner.used().length, free: planner.blocks.size - planner.used().length },
+      can: Object.fromEntries(DECISIONS.map((d) => [d, !done && planner.can(d) ? 1 : 0])),
+    };
+    if (done) out.cause = c.lost ? 'bankrupt' : 'time';
+    return out;
+  }
+
+  function reset(o) { watching = 0; run = build(o); return state(); }
+  function take(list) { for (const d of list) run.planner.do(d); }
+  function step(input = null) {
+    if (!run) throw new Error('reset first');
+    if (over()) return state();
+    take(decisions(input));
+    run.city.advance(M);
+    run.step++;
+    return state();
+  }
+
+  // The same reset and decisions as fast play, a tick at a time on the page's clock (so a fast-forward speeds it up),
+  // so it ends where fast play does. A watch started while one plays ends that one.
+  async function watch({ seed, knobs, start, inputs = [], maxSteps = Infinity } = {}) {
+    const mine = ++watching;
+    run = build({ seed, knobs, start });
+    const queue = new Map();
+    for (const [n, a] of inputs) queue.set(Number(n), [...(queue.get(Number(n)) ?? []), a]);
+    let shown = -1;
+    const look = async () => {
+      if (shown === level) return;
+      const want = level, make = views[LEVELS[want]];
+      const next = make ? await make() : null;
+      if (mine !== watching || want !== level) return;
+      view?.hide(); view = next; view?.show(run.city); shown = want;
+    };
+    await look();
+    if (mine !== watching) return state();
+    let acc = 0, ticks = 0, last = null;
+    return new Promise((resolve, reject) => {
+      const frame = (now) => {
+        if (mine !== watching) return resolve(state());
+        acc += last === null ? 0 : Math.max(0, Math.min(4 * BEAT / TPM, (now - last) / 1000)); last = now;
+        try {
+          while (acc >= BEAT / TPM && !over() && run.step < maxSteps) {
+            acc -= BEAT / TPM;
+            if (ticks === 0) { const due = queue.get(run.step); if (due) { take(due); view?.changed(); } }
+            run.city.tick(); view?.ticked();
+            if (++ticks === TPM) { ticks = 0; run.step++; }
+          }
+        } catch (err) { return reject(err); }
+        if (over() || run.step >= maxSteps) { watching = 0; return resolve(state()); }
+        look().catch((err) => console.warn('the view could not be changed', err));
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+  }
+
+  const detail = {
+    levels: LEVELS,
+    get level() { return level; },
+    set(i) {
+      level = Math.max(0, Math.min(LEVELS.length - 1, Math.round(Number(i)) || 0));
+      try { localStorage.setItem(DETAIL, LEVELS[level]); } catch { /* no room */ }
+    },
+  };
+
+  const knobs = Object.fromEntries(Object.entries(KNOBS).map(([n, k]) => [n, { ...k }]));
+  // speed: how fast a watched run is shown unless the watcher says otherwise, a player's own pace
+  return { version: 1, game: 'slop-town', speed: 1, actions: [...DECISIONS], knobs, reset, step, state, watch, detail };
+}
+//# sourceURL=slop-town/src/lab.js
 // Things that move or grow on the island: grass tufts, trees, bushes, water ripples, lapping surf and birds.
 // All art is drawn on canvases at startup. Decor is placed from the seed; everything is culled to the camera.
 import { TW, TH, MAP } from 'slop/config.js';
@@ -4649,13 +4836,18 @@ import { poly, drawGrid, drawZones, drawOverlay, drawPipes, pipesShown, drawPin,
 import { cellAt, selection } from 'slop/scene-input.js';
 import { buildDemo } from 'slop/scene-demo.js';
 import { selfTest } from 'slop/scene-selftest.js';
+import { createLab } from 'slop/lab.js';
+import { flatView } from 'slop/lab-view.js';
 
 // The music is made here, not fetched, so it can start the moment the game's code is in: before anything is drawn.
 // Most browsers hold sound back until the page is first clicked or a key is pressed; the first one wakes it.
-const music = createMusic(); music.start();
+// ?lab=1: the play hook (see lab.js). No game is started, no sound made and nothing saved until a run is watched.
+const LAB = new URLSearchParams(location.search).get('lab') === '1';
+if (LAB) document.body.classList.add('lab');
+const music = createMusic(); if (!LAB) music.start();
 const WAKES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
 const wake = () => { music.start(); if (music.playing) for (const e of WAKES) removeEventListener(e, wake, true); }; // until one lets it out
-for (const e of WAKES) addEventListener(e, wake, true);
+if (!LAB) for (const e of WAKES) addEventListener(e, wake, true);
 
 const E = await loadJSON('economy.json'); // every price and rule of the town (see sim.js)
 const PICKS = ZONES; // 1 to 3; keys 4 to 9 are the GROUPS; 0 is demolish
@@ -4693,7 +4885,7 @@ const ui = createUi($, { pops: (p) => bus.dispatchEvent(new CustomEvent('pops', 
 const coin = (n) => `<b>◎ ${fmt(n)}</b>`;
 // the player's town, kept in the browser a piece at a time (see save.js); the game's own test keeps nothing
 const kept = (() => { try { return saver(localStorage); } catch { return null; } })();
-const store = { get: () => (TEST ? null : kept?.load() ?? null), set: (seed, town) => (TEST ? 0 : kept?.save(seed, town) ?? -1), clear: () => kept?.clear() };
+const store = { get: () => (TEST || LAB ? null : kept?.load() ?? null), set: (seed, town) => (TEST || LAB ? 0 : kept?.save(seed, town) ?? -1), clear: () => { if (!LAB) kept?.clear(); } };
 const SAVE_EVERY = 20000; // ms: a town is kept this often while it is played, as well as whenever the page is put away
 
 
@@ -4734,12 +4926,12 @@ class Town extends Phaser.Scene {
     if (Q.has('debug')) window.town = this;
     this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT', false); // false: don't swallow keys from the seed box
 
-    this.nav = new NavLights(this); this.net = new Net(this); this.demo = !Q.has('nodemo') && !TEST; if (!this.demo) $('gobo').classList.add('off');
+    this.nav = new NavLights(this); this.net = new Net(this); this.demo = !Q.has('nodemo') && !TEST && !LAB; if (!this.demo) $('gobo').classList.add('off');
     this.demoT = 0; this.fit(); this.scale.on('resize', () => this.fit()); // the maps are made by load(), a slice at a time
     bus.addEventListener('seed', (e) => { store.clear(); this.newWorld(e.detail); });
     bus.addEventListener('again', () => { store.clear(); this.newWorld(this.seedText); });
     bus.addEventListener('view', (e) => this.setView(e.detail));
-    bus.addEventListener('pops', (e) => { if (!this.demo) this.pops.show(e.detail, (x, y) => { const p = toScreen(x, y); return { x: p.x, y: p.y - level(this.terrain, Math.floor(x), Math.floor(y)) * LH - 34 }; }); });
+    bus.addEventListener('pops', (e) => { if (!this.demo && !LAB) this.pops.show(e.detail, (x, y) => { const p = toScreen(x, y); return { x: p.x, y: p.y - level(this.terrain, Math.floor(x), Math.floor(y)) * LH - 34 }; }); }); // (not in a watched run: its months go by far faster than a label fades)
     bus.addEventListener('change', () => { hud.paint(); if (this.view !== 'town') this.drawOverlay(); });
     bus.addEventListener('spot', () => this.drawPin());
     bus.addEventListener('links', (e) => { this.links = e.detail; this.drawPin(); });
@@ -4794,7 +4986,7 @@ class Town extends Phaser.Scene {
     };
     $('tools').addEventListener('click', onTool); $('flyout').addEventListener('click', onTool);
     input.keyboard.on('keydown', (e) => {
-      if (typing() || this.demo) return;
+      if (typing() || this.demo || LAB) return;
       const n = Number(e.key), z = PICKS[n - 1];
       if (z) this.pick(z); else if (n >= 4 && n <= 3 + GROUPS.length) this.pickGroup(GROUPS[n - 4].g, true);
       else if (e.key === '0' || e.key === 'b' || e.key === 'B') this.pick(this.tool === 'demolish' ? null : 'demolish');
@@ -4827,10 +5019,10 @@ class Town extends Phaser.Scene {
   // texture cache, the surf, and the ground still to paint. enter() shows a map, dressed or not; fill() puts up what
   // has been made since: the town as soon as it is drawn, then the surf, then the ground. The splash town is not
   // dressed but put up on screen as it is drawn (see rise).
-  *prepare(seedText, saved = null, demo = false, paint = paintHere) {
+  *prepare(seedText, saved = null, demo = false, paint = paintHere, founded = null) { // founded: a town already made (a watched run's)
     const seed = String(seedText), num = parseSeed(seed), tag = `-${++maps}`;
     const terrain = makeTerrain(num); yield 0.05;
-    let city = null;
+    let city = founded;
     if (saved) try { city = City.from(E, terrain, saved); } catch (err) { console.warn('the saved town could not be read', err); }
     city ??= new City(E, terrain, { seed: num, mode: $('ng-mode').value });
     const plan = demo ? buildDemo(city, terrain) : null; yield 0.15;
@@ -4979,8 +5171,15 @@ class Town extends Phaser.Scene {
   update(time, delta) {
     if (!this.city) return; // the splash's map is still being made (see load)
     const cam = this.cameras.main, dt = delta / 1000, t0 = performance.now();
-    if (debug.part('town tick', () => hud.tick())) { debug.part('redraw after a tick', () => this.afterTick()); debug.tick(performance.now() - t0); }
-    const rate = this.held ? 0 : hud.rate(); // held: the splash town is still being put up (see load)
+    if (!LAB && debug.part('town tick', () => hud.tick())) { debug.part('redraw after a tick', () => this.afterTick()); debug.tick(performance.now() - t0); }
+    const rate = this.held ? 0 : LAB ? 1 : hud.rate(); // held: the splash town is still being put up (see load)
+    const to = this.framing; // a watched run's camera (see stage), let go of once there so a watcher can look about
+    if (to) {
+      // a share of what is left each frame
+      const k = 0.15, mid = cam.midPoint, z = cam.zoom + (to.z - cam.zoom) * k, x = mid.x + (to.x - mid.x) * k, y = mid.y + (to.y - mid.y) * k;
+      cam.setZoom(z); cam.centerOn(x, y);
+      if (Math.abs(z - to.z) < 0.005 && Math.hypot(x - to.x, y - to.y) < 4) this.framing = null;
+    }
     this.sim = (this.sim || 0) + dt * rate; // the world's own clock: everything that moves runs on it, so Pause stops it and 3x speeds it up
     const sdt = dt * rate;
     { const phase = this.demo ? (DEMO_DUSK + (this.demoT += this.held ? 0 : dt) / DEMO_DAY) % 1 : hud.phase(), tint = skyTint(phase); debug.part('cars and walkers', () => this.net.update(sdt)); debug.part('shadows', () => { const lv = shadowLevel(dt); this.shade.setLevel(lv); showShadows(this.shade.level); this.shade.update(phase); }); this.nav.update(this.sim, this.air, this.sea); debug.part('lights', () => this.night.update(tint, dt)); this.air.craft?.s.setTint(tint); debug.part('windows', () => this.lightWindows(this.sim)); const a = 1 - 0.6 * this.night.dark; for (const g of this.dim) g.setAlpha(a); this.sky?.(tint); }
@@ -5319,6 +5518,7 @@ async function load(boot) {
   await pace(boot.art(), step('art'));
   boot.scene.start('town');
   const town = await townReady;
+  if (LAB) return void stageReady(town);
   if (!town.demo) { town.begin(); ready(boot.game); await warmGuide(); return; } // no splash (?nodemo, tests): the town is founded only now, so its clock starts with Play ready
   town.held = true;
   // both maps' ground at once; the painters take the splash's first, and let it go if Play is pressed
@@ -5476,12 +5676,42 @@ function wireUi() {
 }
 wireUi(); wireShadows();
 
-new Phaser.Game({
+const startGame = () => new Phaser.Game({
   type: Phaser.AUTO, parent: 'game', transparent: false, backgroundColor: COLORS.bg,
   scale: { mode: Phaser.Scale.RESIZE, width: '100%', height: '100%' },
   render: { antialias: true, roundPixels: false, mipmapFilter: 'LINEAR_MIPMAP_LINEAR', maxLights: MAX_LIGHTS },
   scene: [Boot, Town],
 });
+
+// A watched run in the game's own view: the game is started for the first one, and shows the run's town. The run moves
+// the town on; the scene only draws it (see lab.js).
+let stageReady, staged = null;
+function stage() {
+  staged ??= new Promise((done) => { stageReady = done; startGame(); });
+  return staged.then((town) => {
+    let framed = '';
+    // the camera takes in the streets, and moves out as the town grows
+    const frameTown = () => {
+      const c = town.city, key = `${c.roads.size}`; if (key === framed || !c.roads.size) return; framed = key;
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      for (const k of c.roads) { const [x, y] = k.split(',').map(Number), p = toScreen(x, y); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+      const cam = town.cameras.main, z = Phaser.Math.Clamp(Math.min(town.scale.width / (x1 - x0 + 500), town.scale.height / (y1 - y0 + 300)), 0.25, 1.1);
+      town.framing = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z }; // eased to in update(), so a street laid on the way only moves the mark
+    };
+    return {
+      show(city) {
+        town.game.loop.wake(); document.body.classList.add('staged'); $('hud').hidden = false;
+        const w = drain(town.prepare(city.seed, null, false, paintHere, city)); drain(town.dress(w)); town.enter(w, false);
+        frameTown();
+      },
+      changed() { town.afterEdit(); hud.follow(); frameTown(); },
+      ticked() { town.afterTick(); hud.follow(); },
+      hide() { document.body.classList.remove('staged'); $('hud').hidden = true; town.game.loop.sleep(); }, // nothing drawn while the flat map is up
+    };
+  });
+}
+if (LAB) window.__lab = createLab(E, { full: stage, plain: flatView });
+else startGame();
 //# sourceURL=slop-town/src/main.js
 // Chill generative lounge, synthesized with WebAudio at runtime (no audio files, nothing fetched).
 // Slow jazzy 8-bar loop (maj9 / m9 / 13 chords), electric piano, warm pad, soft bass, brushes,
@@ -6557,7 +6787,7 @@ export class People {
     if (crime > 25) down(Math.min(0.2, crime / 300), 'Does not feel safe on the street after dark'); else if (cov('police')) up(0.03, 'The police keep an eye on the street');
     if (jam > 25) down(Math.min(0.22, (jam - 25) / 330) * (hates('sitting in traffic') ? 1.8 : 1), `Traffic outside the door, ${jam >= E.traffic.jammed ? 'jammed solid' : jam >= 50 ? 'heavy' : 'busy'} most of the day`);
     else if (c.roads.size && jam < 5 && loves('a quiet street after dark')) up(0.04, 'Loves how quiet the street is');
-    if (L.dark > 0) down(hates('power cuts') ? 0.2 : 0.12, 'The power keeps cutting out'); if (L.dry > 0) down(hates('a dry tap') ? 0.18 : 0.1, 'The taps run dry');
+    if (L.dark > 0) down(hates('power cuts') ? 0.2 : 0.12, 'The power keeps cutting out'); if (L.dry > 0) down(hates('a dry tap') ? 0.18 : 0.1, 'The taps run dry'); else if (c.expects('water') > 0 && !c.watered(L)) down(hates('a dry tap') ? 0.18 : 0.1, 'No water on tap');
     if (N.parks.length) up(loves('the park on a clear day') || loves('the fountain') ? 0.1 : 0.05, loves('the park on a clear day') ? 'A park near by, which they love' : 'A park within a short walk');
     if (N.shops.length) up(0.03, 'Shops near by'); else if (adult) down(0.04, hates('empty shops') ? 'No shops near, which they hate' : 'Nowhere near to shop');
     if (cov('health')) up(0.03, 'A hospital in reach'); else if (p.age >= 60 || p.age < 5) down(0.06, 'No hospital in reach');
@@ -6890,6 +7120,190 @@ export class People {
   load(d) { this.staff = new Map((d?.staff ?? []).map(([p, l]) => [p, [...l]])); this.cur = d?.cur ?? 0; this.job = new Map(); for (const [p, l] of this.staff) for (const pid of l) this.job.set(pid, p); }
 }
 //# sourceURL=slop-town/src/people.js
+// The mayor's hand: turns one decision ("zone more homes", "a school") into the tools a player would use, on whatever
+// land the seed gave. It only ever calls city.plan() and city.apply() (and setTax), as the game's own toolbar does.
+// The map is cut into blocks: a street round 6 x 6 tiles, a pipe under it and a power line along it. The town grows from the middle of the
+// largest stretch of ground, one block beside another, so power and water carry across. No drawing, no DOM.
+import { K } from 'slop/sim-base.js';
+
+export const DECISIONS = ['wait', 'zone-r', 'zone-c', 'zone-i', 'power', 'solar', 'water', 'school', 'police', 'fire', 'hospital', 'park', 'clear', 'tax-down', 'tax-up'];
+const PITCH = 7, IN = 6, MIN_LAND = 28; // a block: IN x IN inside a street; MIN_LAND of its tiles must be ground
+const CIVIC = { school: 'school', police: 'police', fire: 'fire', hospital: 'hospital', park: 'bigpark', power: 'powerstation', solar: 'solar' };
+
+export class Planner {
+  constructor(city) {
+    this.city = city;
+    const blocks = new Map(), count = Math.floor((city.n - 1) / PITCH);
+    for (let by = 0; by < count; by++) for (let bx = 0; bx < count; bx++) {
+      const x = bx * PITCH + 1, y = by * PITCH + 1;
+      let land = 0;
+      for (let j = 0; j < IN; j++) for (let i = 0; i < IN; i++) if (!city.water(x + i, y + j)) land++;
+      if (land >= MIN_LAND) blocks.set(`${bx},${by}`, { bx, by, x, y, use: null });
+    }
+    // keep the largest stretch of blocks that touch: a town cannot grow across what it cannot reach
+    let best = [];
+    const seen = new Set();
+    for (const [k, b] of blocks) {
+      if (seen.has(k)) continue;
+      const group = [b]; seen.add(k);
+      for (let h = 0; h < group.length; h++) for (const [key, o] of this.around(blocks, group[h])) if (!seen.has(key)) { seen.add(key); group.push(o); }
+      if (group.length > best.length) best = group;
+    }
+    this.blocks = new Map(best.map((b) => [`${b.bx},${b.by}`, b]));
+    const mx = best.reduce((a, b) => a + b.bx, 0) / best.length, my = best.reduce((a, b) => a + b.by, 0) / best.length;
+    this.middle = best.reduce((a, b) => (Math.hypot(b.bx - mx, b.by - my) < Math.hypot(a.bx - mx, a.by - my) ? b : a), best[0]);
+  }
+  *around(blocks, b) {
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const k = `${b.bx + dx},${b.by + dy}`, o = blocks.get(k); if (o && this.joined(b, dx, dy)) yield [k, o]; }
+  }
+  // whether the street between block b and its neighbour that way is mostly on ground: power does not cross wide water
+  joined(b, dx, dy) {
+    let ground = 0;
+    for (let i = 0; i < IN; i++) if (!this.city.water(dx ? b.x + (dx > 0 ? IN : -1) : b.x + i, dy ? b.y + (dy > 0 ? IN : -1) : b.y + i)) ground++;
+    return ground >= IN - 2;
+  }
+  used(use) { return [...this.blocks.values()].filter((b) => (use ? b.use === use : b.use)); }
+  // the blocks a new one could be: those beside the town (or the middle, to begin)
+  frontier() {
+    const used = this.used();
+    if (!used.length) return this.middle ? [this.middle] : [];
+    const out = new Set();
+    for (const b of used) for (const [, o] of this.around(this.blocks, b)) if (!o.use) out.add(o);
+    return [...out];
+  }
+  // where the next block for `use` goes: near its own kind and the middle of town; homes well away from smoke
+  pick(use) {
+    const far = (a, list) => (list.length ? Math.min(...list.map((b) => Math.hypot(a.bx - b.bx, a.by - b.by))) : 0);
+    const own = this.used(use), dirty = [...this.used('i'), ...this.used('plant')], homes = this.used('r'), m = this.middle;
+    const score = (b) => {
+      const mid = Math.hypot(b.bx - m.bx, b.by - m.by);
+      if (use === 'r') return far(b, own) + 0.4 * mid - 1.5 * Math.min(3, dirty.length ? far(b, dirty) : 3);
+      if (use === 'i' || use === 'plant') return far(b, dirty) + 0.3 * mid - 1.5 * Math.min(3, homes.length ? far(b, homes) : 3);
+      return far(b, own) + 0.5 * mid;
+    };
+    let best = null, bs = Infinity;
+    for (const b of this.frontier()) { const s = score(b); if (s < bs) { bs = s; best = b; } }
+    return best;
+  }
+
+  // the street round a block and its pipe: the tiles on ground (a street over water is a bridge, not laid for this)
+  street(b) {
+    const t = [], c = this.city;
+    for (let i = -1; i <= IN; i++) t.push([b.x + i, b.y - 1], [b.x + i, b.y + IN]);
+    for (let i = 0; i < IN; i++) t.push([b.x - 1, b.y + i], [b.x + IN, b.y + i]);
+    return t.filter(([x, y]) => c.inb(x, y) && !c.water(x, y));
+  }
+  inside(b) { const t = []; for (let j = 0; j < IN; j++) for (let i = 0; i < IN; i++) t.push([b.x + i, b.y + j]); return t; }
+  // what opening a block would take: [tool, tiles] in order, and the whole price
+  opening(b, zone) {
+    const c = this.city, street = this.street(b), steps = [['road', street], ['pipe', street], ['power', street]]; // the line carries power across a block with nothing on it yet
+    if (zone) steps.push([zone, this.inside(b)]);
+    let cost = 0;
+    for (const [tool, tiles] of steps) cost += c.plan(tool, tiles).cost;
+    return { steps, cost };
+  }
+
+  // somewhere in block b for a building of this kind: { at (the tile to click), lit }, or null. A service does nothing
+  // without power, and a plant's power goes nowhere unless zoned land or a building is within a hop of it: `lit` says
+  // whether that holds, and a spot where it does wins.
+  spot(b, kind) {
+    const c = this.city, u = c.spec(kind), [a, d] = u.size, plant = u.makes === 'power';
+    let found = null;
+    for (let j = 0; j + d <= IN; j++) for (let i = 0; i + a <= IN; i++) {
+      const at = [b.x + i + a - 1, b.y + j + d - 1], p = c.planCivic(kind, at);
+      if (!p.ok.length) continue;
+      if (plant ? this.inReach(p.footprint) : c.max(c.f.power, p.footprint) > 0) return { at, lit: true };
+      found ??= { at, lit: false };
+    }
+    return found;
+  }
+  inReach(fp) {
+    const c = this.city, r = c.E.networks.power.reach_tiles;
+    for (let y = fp.y - r; y < fp.y + fp.b + r; y++) for (let x = fp.x - r; x < fp.x + fp.a + r; x++) {
+      const k = K(x, y);
+      if (c.inb(x, y) && (c.zones.has(k) || c.civicAt.has(k))) return true;
+    }
+    return false;
+  }
+  // a building of `kind` in the blocks kept for `use`, near the tile `near` if given; a new block if none has room.
+  // A powered spot is taken over an unpowered one.
+  placing(kind, use, near) {
+    const c = this.city, d = (b) => (near ? Math.hypot(b.x + 3 - near[0], b.y + 3 - near[1]) : 0), R = c.spec(kind).radius, price = c.spec(kind).build;
+    let dark = null;
+    for (const b of this.used(use).sort((p, q) => d(p) - d(q))) {
+      if (near && R && d(b) > R * 0.7) continue;
+      const s = this.spot(b, kind);
+      if (!s) continue;
+      const out = { block: b, use, steps: [[kind, [s.at]]], cost: price };
+      if (s.lit) return out;
+      dark ??= out;
+    }
+    const first = near ? null : this.pick(use);
+    for (const b of [...(first ? [first] : []), ...this.frontier().sort((p, q) => d(p) - d(q))]) {
+      const s = this.spot(b, kind);
+      if (!s) continue;
+      const open = this.opening(b), out = { block: b, use, steps: [...open.steps, [kind, [s.at]]], cost: open.cost + price };
+      if (s.lit) return out;
+      dark ??= out;
+    }
+    return dark;
+  }
+
+  // What a decision would do now: { block?, use?, steps, cost } or null if there is nowhere for it (or nothing to do).
+  plan(decision) {
+    const c = this.city;
+    if (c.lost) return null;
+    if (decision === 'wait') return { steps: [], cost: 0 };
+    if (decision === 'tax-up' || decision === 'tax-down') {
+      const to = c.tax.r + (decision === 'tax-up' ? 1 : -1), R = c.E.tax.rate;
+      return to < R.min || to > R.max ? null : { steps: [], cost: 0, tax: to };
+    }
+    if (decision === 'clear') {
+      const tiles = [], zones = [];
+      for (const L of c.lots.values()) if (L.state === 'abandoned' || L.state === 'rubble') c.tiles(L, (_, x, y) => { tiles.push([x, y]); zones.push([L.zone, x, y]); });
+      return tiles.length ? { steps: [['demolish', tiles]], cost: c.plan('demolish', tiles).cost, rezone: zones } : null;
+    }
+    if (c.coins < 0) return null; // in debt nothing can be built
+    if (decision.startsWith('zone-')) {
+      const z = decision.slice(5), b = this.pick(z);
+      if (!b) return null;
+      return { block: b, use: z, ...this.opening(b, z) };
+    }
+    if (decision === 'water') {
+      // a pump if a tile of the town's blocks touches the water, else a tower
+      // (a block whose pipes are dry first: more water where it already runs reaches nobody new)
+      const dry = (b) => !this.street(b).some(([x, y]) => c.wet?.[y * c.n + x]), used = this.used();
+      for (const b of [...used.filter(dry), ...used.filter((u) => !dry(u))]) {
+        const at = this.inside(b).find((t) => c.planCivic('pump', t).ok.length);
+        if (!at) continue;
+        // a pump stands beside water, often on the side with no street: pipes across the block join it to the rest
+        const pipes = [...this.street(b), ...this.inside(b).filter(([x, y]) => (x === at[0] || y === at[1]) && !c.water(x, y))];
+        return { steps: [['pipe', pipes], ['pump', [at]]], cost: c.plan('pipe', pipes).cost + c.spec('pump').build };
+      }
+      return this.placing('watertower', 'civic');
+    }
+    const kind = CIVIC[decision];
+    if (!kind) throw new Error(`unknown decision ${JSON.stringify(decision)}: the decisions are ${DECISIONS.join(', ')}`);
+    if (kind === 'powerstation' || kind === 'solar') return this.placing(kind, 'plant');
+    // a service goes where the people without it live
+    const near = c.stats.unservedAt[decision === 'park' ? 'school' : decision] ?? undefined;
+    return this.placing(kind, 'civic', near);
+  }
+  // whether a decision can be taken now. What costs nothing can be done even in debt.
+  affords(p) { return !!p && (p.cost === 0 || p.cost <= this.city.coins); }
+  can(decision) { return this.affords(this.plan(decision)); }
+  // take it. All of it or none: false if there is nowhere for it or not the coins.
+  do(decision) {
+    const c = this.city, p = this.plan(decision);
+    if (!this.affords(p)) return false;
+    if (p.tax !== undefined) for (const z of 'rci') c.setTax(z, p.tax);
+    for (const [tool, tiles] of p.steps) c.apply(tool, tiles);
+    if (p.rezone) for (const z of 'rci') { const tiles = p.rezone.filter((t) => t[0] === z).map(([, x, y]) => [x, y]); if (tiles.length) c.apply(z, tiles); }
+    if (p.block) p.block.use ??= p.use;
+    return true;
+  }
+}
+//# sourceURL=slop-town/src/planner.js
 // Words that float up from the spot where something happened and fade: "Abandoned" in red over a building that has just
 // emptied, "+◎ 8" in gold over one that went up on power lines. Phaser text in the world, kept the same size on screen.
 import Phaser from 'phaser';
@@ -8391,7 +8805,7 @@ export function demand(city, dw) {
     r: Math.max(D.r.floor, D.r.base * Math.max(0, 1 - s.residents / D.r.base_fades_by_residents)) + D.r.jobs_weight * (s.jobsAll - s.workers) / Math.max(s.workers, 40) + tax('r')
       + D.services.per_covered_share * s.homes.cover + Math.min(D.parks.max, parks * D.parks.per_park_per_100_residents * 100 / Math.max(100, s.residents))
       + D.r.pollution_per_point * s.homes.pollution + D.r.crime_per_point * s.homes.crime + D.r.traffic_per_point * s.homes.traffic
-      + Object.keys(SERVICES).reduce((a, k) => a + E.demands[k].demand_per_share * city.expects(k) * s.unserved[k], 0), // word gets round that there is no school
+      + ['water', ...Object.keys(SERVICES)].reduce((a, k) => a + E.demands[k].demand_per_share * city.expects(k) * s.unserved[k], 0), // word gets round that there is no water, or no school
     c: (cWant - s.jobs.c) / Math.max(cWant, 10) + tax('c') + D.c.crime_per_point * s.homes.crime,
     i: (iWant - s.jobs.i) / Math.max(iWant, 20) + tax('i'),
   };
@@ -8584,10 +8998,11 @@ export function survey(city) {
 }
 
 // --- head counts ---
+const without = (o, L, p) => { o.p += p; o.x += (L.x + L.a / 2) * p; o.y += (L.y + L.b / 2) * p; };
 export function census(city) {
   const s = { residents: 0, jobs: { c: 0, i: 0 }, lots: { empty: 0, building: 0, built: 0, abandoned: 0, rubble: 0 }, need: { power: 0, water: 0 }, tiles: { r: 0, c: 0, i: 0 } };
   const sum = { value: 0, pollution: 0, crime: 0, traffic: 0, cover: 0, edu: 0, health: 0, police: 0, fire: 0 }; let homes = 0, calm = 0, standing = 0;
-  const min = city.E.services.cover_min, lack = Object.fromEntries(Object.keys(SERVICES).map((k) => [k, { p: 0, x: 0, y: 0 }])); // the residents out of each service's reach, and where they live
+  const min = city.E.services.cover_min, lack = Object.fromEntries(['water', ...Object.keys(SERVICES)].map((k) => [k, { p: 0, x: 0, y: 0 }])); // the residents out of each service's reach, and where they live
   for (const z of city.zones.values()) s.tiles[z]++;
   for (const L of city.lots.values()) {
     s.lots[L.state]++;
@@ -8595,7 +9010,7 @@ export function census(city) {
     if (L.state !== 'built') continue;
     standing++; calm += Math.min(1, L.stress / 0.9);
     const b = city.kinds[L.kind], p = city.cap(L) * L.occ;
-    if (L.zone === 'r') { s.residents += p; homes += p; sum.value += city.avg(city.f.value, L) * p; sum.pollution += city.avg(city.f.pollution, L) * p; sum.crime += city.avg(city.f.crime, L) * p; sum.traffic += city.max(city.f.jam, L) * p; for (const [kind, k] of Object.entries(SERVICES)) { const v = Math.min(1, city.max(city.f[k], L)); sum[k] += v * p; sum.cover += v / 4 * p; if (v < min) { const o = lack[kind]; o.p += p; o.x += (L.x + L.a / 2) * p; o.y += (L.y + L.b / 2) * p; } } }
+    if (L.zone === 'r') { s.residents += p; homes += p; sum.value += city.avg(city.f.value, L) * p; sum.pollution += city.avg(city.f.pollution, L) * p; sum.crime += city.avg(city.f.crime, L) * p; sum.traffic += city.max(city.f.jam, L) * p; if (!city.watered(L)) without(lack.water, L, p); for (const [kind, k] of Object.entries(SERVICES)) { const v = Math.min(1, city.max(city.f[k], L)); sum[k] += v * p; sum.cover += v / 4 * p; if (v < min) without(lack[kind], L, p); } }
     else s.jobs[L.zone] += p;
     if (city.max(city.f.power, L) > 0) s.need.power += b.power;
     if (city.max(city.f.water, L) > 0) s.need.water += b.water;
@@ -8653,6 +9068,7 @@ export const RULES = [
   { id: 'expected-service', of: (c, L, so) => {
     if (L.zone !== 'r') return none;
     const out = [];
+    if (!so.includes('water') && !c.watered(L) && c.expects('water') > 0) out.push(['water', c.E.demands.water.stress * c.expects('water')]);
     for (const k of Object.keys(SERVICES)) { const e = c.expects(k); if (e > 0 && !so.includes(k) && !(c.max(c.f[SERVICES[k]], L) >= c.E.services.cover_min)) out.push([k, c.E.demands[k].stress * e]); }
     return out;
   } },
@@ -8849,6 +9265,7 @@ export class City {
 
   // How strongly the town now expects a service: 0 below the size at which people start to ask for it, rising to 1
   expects(kind) { const D = this.E.demands, from = D[kind].from_residents; return clamp((this.stats.residents - from) / (from * (D.full_at - 1)), 0, 1); }
+  watered(o) { return this.max(this.f.water, o) >= 1; }
   // what this lot is short of to hold a building of this kind
   missing(kind, L) {
     const { f, E } = this, out = [];
@@ -9087,7 +9504,7 @@ export class City {
     add('water', s.served.water < 1 && s.need.water > 0, Math.round((1 - s.served.water) * 100));
     add('nowater', lots.some((L) => L.state === 'built' && L.why?.includes('water')));
     // what a town this size expects: said a little before it begins to hurt (soon), and from then on as trouble
-    for (const k of ['school', 'fire', 'police', 'hospital']) if (s.residents >= D[k].from_residents * D.warn_at && s.unserved[k] > D.warn_share) out.push({ code: 'need-' + k, n: Math.round(s.unserved[k] * 100), at: s.unservedAt[k], soon: !(this.expects(k) > 0) });
+    for (const k of ['water', 'school', 'fire', 'police', 'hospital']) if ((k !== 'water' || this.supply.water) && s.residents >= D[k].from_residents * D.warn_at && s.unserved[k] > D.warn_share) out.push({ code: 'need-' + k, n: Math.round(s.unserved[k] * 100), at: s.unservedAt[k], soon: !(this.expects(k) > 0) });
     add('abandoned', s.abandoned > 0.05, Math.round(s.abandoned * 100));
     add('tax', ZONES.some((z) => this.tax[z] > this.E.decay.stress.tax_above.rate));
     add('jobs', s.unemployment > this.E.decay.stress.no_jobs.unemployment_above, Math.round(s.unemployment * 100));
@@ -9521,9 +9938,10 @@ const ALERT = {
   noroad: (n) => [`${n} lot${n > 1 ? 's are' : ' is'} too far from a road to be built on`, null],
   'start-grow': ['Roads, land and power are in place. Give people a few weeks to arrive: the ▶▶ button hurries time along', null, 'nudge'],
   'start-jobs': ['People need work near home: zone some shops and industry as well', null, 'nudge'],
-  'start-water': ['Without water only small buildings come: put up a water tower and run a pipe under the street', 'water', 'nudge'],
+  'start-water': ['A growing town expects water, and bigger buildings need it: put up a water tower and run a pipe under the street', 'water', 'nudge'],
   water: (n) => [`Water is ${n}% short: add a pump or a tower`, 'water', 'bad'],
   nowater: ['Buildings are going without water', 'water', 'bad'],
+  'need-water': (n) => [`${n}% of residents have no water on tap: run pipes to them`, 'water', 'nudge'],
   'need-school': want('a school', 'edu'), 'need-fire': want('a fire station', 'fire'), 'need-police': want('a police station', 'police'), 'need-hospital': want('a hospital', 'health'),
   abandoned: (n) => [`${n}% of our buildings stand abandoned`, 'mood', 'bad'],
   tax: ['Taxes above 14% are driving people out', 'mood', 'bad'],
