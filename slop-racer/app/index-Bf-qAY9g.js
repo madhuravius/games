@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./lab-DPtLVq0W.js","./events-XBST6b5V.js","./laps-C5S0We2t.js","./preload-helper-DVGy2Y_0.js","./game-ZYmfOjgo.js","./loader-Dqncw1kp.js"])))=>i.map(i=>d[i]);
+import"./modulepreload-polyfill-BnyTyFZV.js";import{t as e}from"./preload-helper-DVGy2Y_0.js";new URLSearchParams(location.search).get(`lab`)===`1`?(document.body.replaceChildren(),e(()=>import(`./lab-DPtLVq0W.js`),__vite__mapDeps([0,1,2,3]),import.meta.url)):e(()=>import(`./game-ZYmfOjgo.js`),__vite__mapDeps([4,5,2,1]),import.meta.url);

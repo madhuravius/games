@@ -439,6 +439,7 @@ export function paintGround(terrain, res, { ox, oy, cw }) {
 function texture(scene, key, pic) {
   if (scene.textures.exists(key)) scene.textures.remove(key);
   const tex = scene.textures.createCanvas(key, pic.width, pic.height); tex.getContext().drawImage(pic, 0, 0); pic.close?.(); tex.refresh(); // (a painter's picture is let go once copied)
+  scene.textures.shed?.(tex.canvas); // (nothing reads the ground or the surf back: see mipTextures)
   return key;
 }
 // The jobs one after another, in order: each painted (or its promise yielded until it is) and handed to use(picture,
@@ -491,13 +492,14 @@ export function makeClouds(scene) {
 
 // Lapping water: three frames of one wave at growing reach up the beach, baked half size. Each is a thin sheet of
 // water with a bright foam edge leading it. Life fades them in sequence so the wave runs up the sand and sinks away.
-// A generator like bakeTerrainSteps: it yields after each frame of each quarter, and returns out, [{ key, c, f, x, y }],
+// A generator like bakeTerrainSteps: it yields after each frame of each quarter, and returns out, [{ key, c, f, x, y, k }] (k: the scale it is shown at),
 // which has each frame added as soon as it is drawn.
-export function* bakeLapSteps(scene, terrain, tag = '', out = [], paint = paintHere) {
+// res: how sharp, as a share of the map's own size (the surf is soft: half is plenty, a quarter where memory is short).
+export function* bakeLapSteps(scene, terrain, tag = '', out = [], paint = paintHere, res = 0.5) {
   const quarters = []; for (let c = 0; c < 4; c++) for (let f = 0; f < 3; f++) quarters.push([c, f]);
-  yield* inTurn(paint, quarters.map(([c, f]) => ['lap', terrain, c, f]), (pic, i) => {
+  yield* inTurn(paint, quarters.map(([c, f]) => ['lap', terrain, c, f, res]), (pic, i) => {
     const [c, f] = quarters[i], { x, y } = lapQuarter(c);
-    out.push({ key: texture(scene, `lap${tag}:${c}_${f}`, pic), c, f, x, y });
+    out.push({ key: texture(scene, `lap${tag}:${c}_${f}`, pic), c, f, x, y, k: 1 / res });
     return [out.length / 12, [out.length, 12]];
   });
   return out;
@@ -507,10 +509,10 @@ function lapQuarter(c) {
   const { n } = MAP, X0 = -n * (TW / 2), W = n * TW, H = n * TH + TH, cw = W / 2, ch = H / 2;
   return { x: X0 + (c % 2) * cw, y: Math.floor(c / 2) * ch, cw, ch };
 }
-// frame f of the surf on quarter c of the map, at half size
-export function paintLap(terrain, c, f) {
-  const { x, y, cw, ch } = lapQuarter(c), pic = mk(cw / 2, ch / 2), ctx = pic.getContext('2d');
-  ctx.scale(0.5, 0.5); ctx.translate(-x, -y); drawLap(ctx, coastOf(terrain), f);
+// frame f of the surf on quarter c of the map, at res of its size
+export function paintLap(terrain, c, f, res = 0.5) {
+  const { x, y, cw, ch } = lapQuarter(c), pic = mk(cw * res, ch * res), ctx = pic.getContext('2d');
+  ctx.scale(res, res); ctx.translate(-x, -y); drawLap(ctx, coastOf(terrain), f);
   return pic;
 }
 function drawLap(ctx, path, f) {
@@ -682,7 +684,7 @@ const ruins = new Map();
 export const addTexture = (scene, key, b) => {
   for (const k of [key, key + '|h']) if (scene.textures.exists(k)) scene.textures.remove(k);
   const t = scene.textures.addCanvas(key, b.canvas); if (b.normal) t?.setDataSource?.(b.normal);
-  if (b.height) scene.textures.addCanvas(key + '|h', b.height);
+  if (b.height && !scene.textures.shed) scene.textures.addCanvas(key + '|h', b.height); // (only the finest shadows read it, and they are not drawn where memory is short)
 };
 // The textures below are made once per look, from pictures painted here or handed in already painted (art: what the
 // matching *Art function returns, made by a painter beside the page: see painters.js).
@@ -729,7 +731,8 @@ export function buildingTexture(scene, spec, art) {
   if (!scene.textures.exists(key) || !feet.has(key)) {
     const b = art ?? buildingArt(spec), lights = [];
     addTexture(scene, key, b);
-    for (const [v, c] of (b.lights ?? []).entries()) { const lk = `${key}:lit${v}`; if (scene.textures.exists(lk)) scene.textures.remove(lk); scene.textures.addCanvas(lk, c); lights.push(lk); }
+    // (half size where memory is short: see mipTextures)
+    for (const [v, c] of (b.lights ?? []).entries()) { const lk = `${key}:lit${v}`; if (scene.textures.exists(lk)) scene.textures.remove(lk); const T = scene.textures, w = c.width, h = c.height, t = T.addCanvas(lk, T.half?.(c) ?? c); if (T.half) t?.get().setSize(w / 2, h / 2, 0, 0); T.shed?.(t?.getSourceImage()); lights.push(lk); }
     feet.set(key, { foot: b.foot, lights: lights.length ? lights : null, cast: b.cast ?? [], bays: b.bays ?? [] });
   }
   return { key, ...feet.get(key) };
@@ -4503,6 +4506,16 @@ export function createLab(E, views = {}) {
   return { version: 1, game: 'slop-town', speed: 1, actions: [...DECISIONS], knobs, reset, step, state, watch, detail };
 }
 //# sourceURL=slop-town/src/lab.js
+// Is this a device to go easy on memory with? A phone or a tablet closes a page that takes too much (Safari on an
+// iPhone or iPad reloads it, over and over, somewhere past 1 GB), so there the game draws the ground and surf smaller,
+// keeps one copy of a picture instead of two, and loads the guide only when it is opened (see docs/dev/rendering.md).
+// nav: the browser's navigator; small: whether the screen is a phone's. Safari never says how much memory there is
+// (deviceMemory), and an iPad says it is a Mac: one with a touch screen, which no Mac has.
+export function isLean(nav, small = false) {
+  const ios = /iPhone|iPad|iPod/.test(`${nav.userAgent} ${nav.platform}`) || (/^Mac/.test(nav.platform ?? '') && nav.maxTouchPoints > 1);
+  return small || ios || (nav.deviceMemory ?? 8) <= 4;
+}
+//# sourceURL=slop-town/src/lean.js
 // Things that move or grow on the island: grass tufts, trees, bushes, water ripples, lapping surf and birds.
 // All art is drawn on canvases at startup. Decor is placed from the seed; everything is culled to the camera.
 import { TW, TH, MAP } from 'slop/config.js';
@@ -4644,7 +4657,7 @@ export class Life {
   // the surf's frames (see bakeLapSteps), put along the coast
   surf(laps) {
     const sc = this.scene;
-    for (const l of laps) { this.lapKeys.push(l.key); this.laps.push(Object.assign(sc.add.image(l.x, l.y, l.key).setOrigin(0).setScale(2).setDepth(1).setAlpha(0), { f: l.f, c: l.c })); }
+    for (const l of laps) { this.lapKeys.push(l.key); this.laps.push(Object.assign(sc.add.image(l.x, l.y, l.key).setOrigin(0).setScale(l.k).setDepth(1).setAlpha(0), { f: l.f, c: l.c })); }
   }
 
   // A handful of birds, high up, each kind where it belongs: swifts or crows loop the island's edge, a hawk soars over
@@ -4813,6 +4826,7 @@ import { prune } from 'slop/artcache.js';
 import { saver } from 'slop/save.js';
 import { paintHere } from 'slop/paint.js';
 import { pace, drain, part } from 'slop/pace.js';
+import { isLean } from 'slop/lean.js';
 import { Life, makeLifeArt } from 'slop/life.js';
 import { Air, makeAirArt } from 'slop/air.js';
 import { Sea, makeSeaArt } from 'slop/sea.js';
@@ -4858,25 +4872,27 @@ const Q = new URLSearchParams(location.search), TEST = Q.has('test');
 // by the time there is something to paint. What they paint is kept between visits (see artcache.js): this visit's
 // number tells the store which pictures are still being asked for.
 const VISIT = (() => { try { const n = (Number(localStorage.getItem('slop-town:visit')) || 0) + 1; localStorage.setItem('slop-town:visit', String(n)); return n; } catch { return 0; } })();
-const paint = painters(Q.has('painters') ? Number(Q.get('painters')) || 0 : 6, { visit: VISIT });
+const LEAN = isLean(navigator, matchMedia('(max-width: 720px), (max-height: 520px)').matches); // short of memory: see lean.js
+const paint = painters(Q.has('painters') ? Number(Q.get('painters')) || 0 : LEAN ? 2 : 6, { visit: VISIT });
 const bus = new EventTarget(); // the settings panel tells the scene about new seeds
 const randomSeed = () => String(Math.floor(Math.random() * 1e6));
 const startSeed = Q.get('seed') || randomSeed();
 // The splash screen has a map of its own, always an island; a whole day and night there passes in DEMO_DAY seconds, starting late in the afternoon.
 const islandSeed = () => { for (let s = Math.floor(Math.random() * 1e6); ; s++) if (makeTerrain(s).kind === 'island') return String(s); };
 const DEMO_DAY = 100, DEMO_DUSK = 0.68;
-// how sharp the ground is drawn: full on a big screen, half (a quarter of the memory) on a phone or a device short of memory
-const GROUND_RES = matchMedia('(max-width: 720px), (max-height: 520px)').matches || (navigator.deviceMemory ?? 8) <= 4 ? 0.5 : 1;
+// how sharp the ground and the surf are drawn: half as sharp (a quarter of the memory) where memory is short
+const GROUND_RES = LEAN ? 0.5 : 1, LAP_RES = LEAN ? 0.25 : 0.5;
 const typing = () => document.activeElement?.tagName === 'INPUT' && document.activeElement.type !== 'range' && document.activeElement.type !== 'checkbox';
 const hud = createHud($, typing);
 const debug = createDebug($); // Settings: show debug info
 // Settings: how fine the shadows are, one of LEVELS or auto (the finest the device keeps up with: see Auto in shade.js)
 const SHADOWS = 'slop-town-shadows';
-const shadows = { pref: (() => { try { const v = localStorage.getItem(SHADOWS); return v === 'auto' || LEVELS.includes(v) ? v : 'auto'; } catch { return 'auto'; } })(), auto: new Auto('medium'), shown: '' };
-const shadowLevel = (dt) => (shadows.pref === 'auto' ? shadows.auto.tick(dt) : shadows.pref);
+const shadows = { pref: (() => { try { const v = localStorage.getItem(SHADOWS); return v === 'auto' || LEVELS.includes(v) ? v : 'auto'; } catch { return 'auto'; } })(), auto: new Auto('medium', LEAN ? 'medium' : 'high'), shown: '' };
+const shadowLevel = (dt) => (shadows.pref === 'auto' ? shadows.auto.tick(dt) : LEAN && shadows.pref === 'high' ? 'medium' : shadows.pref); // (the finest take too much memory)
 const NAMES = { off: 'Off', low: 'Low', medium: 'Medium', high: 'High' };
 function wireShadows() {
-  const box = $('opt-shadows'); box.value = shadows.pref;
+  const box = $('opt-shadows'); if (LEAN) { box.querySelector('option[value=high]')?.remove(); if (shadows.pref === 'high') shadows.pref = 'medium'; }
+  box.value = shadows.pref;
   box.addEventListener('change', () => { shadows.pref = box.value; try { localStorage.setItem(SHADOWS, box.value); } catch { /* no room */ } });
 }
 // the auto choice says which level it has settled on
@@ -4894,7 +4910,7 @@ class Boot extends Phaser.Scene {
   constructor() { super('boot'); }
   preload() { this.load.svg('logo', 'assets/logo.svg', { width: 176, height: 176 }); }
   create() {
-    mipTextures(this.textures);
+    mipTextures(this.textures, LEAN);
     load(this).catch((err) => { console.error(err); ready(this.game); }); // whatever went wrong, the game can still be played
   }
   // the sprites every map shares, one kind at a time
@@ -5000,6 +5016,13 @@ class Town extends Phaser.Scene {
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.save(); });
     setInterval(() => { if (!document.hidden) this.save(); }, SAVE_EVERY);
     if (TEST) window.__slop = { E, scene: this, hud, ui, get city() { return this.scene.city; }, selfTest: () => selfTest(this, { E, hud, ui, debug }) };
+    // The browser dropped the graphics context and gave a new one. Where memory is short the pictures are not kept to
+    // be put back (see mipTextures), so the page is loaded again, the town saved first; but not twice in a minute.
+    if (LEAN) this.game.canvas.addEventListener('webglcontextrestored', () => {
+      this.save(); const k = 'slop-town:restored', now = Date.now(); let last = 0;
+      try { last = Number(sessionStorage.getItem(k)) || 0; sessionStorage.setItem(k, String(now)); } catch { last = now; }
+      if (now - last > 60000) location.reload(); else this.hint('The picture was lost. Reload the page to carry on.', false, 60000);
+    });
     townMade(this);
   }
 
@@ -5035,14 +5058,16 @@ class Town extends Phaser.Scene {
   *dressTown(w, paint = paintHere) { if (!w.warmed) yield* this.warm(w.city, w.terrain, paint); w.warmed = true; this.fill(w); }
   // then the surf and the ground still to paint, each put up as it is made if the map is on screen by then
   *dressRest(w, paint = paintHere) {
-    if (!w.surfed) yield* part(bakeLapSteps(this, w.terrain, w.tag, w.laps, paint), 0, 0.6); w.surfed = true; this.fill(w);
+    if (!w.surfed) yield* part(bakeLapSteps(this, w.terrain, w.tag, w.laps, paint, LAP_RES), 0, 0.6); w.surfed = true; this.fill(w);
     const have = new Set(w.ground.map(([k]) => k));
     yield* part(bakeTerrainSteps(this, w.terrain, GROUND_RES, w.tag, (q) => !have.has(`terrain${w.tag}:${q.i}`), w.ground, paint), 0.6, 1);
     w.dressed = true; this.fill(w);
   }
+  // the look of every building a town shows (see scene-looks.js)
+  looks(city, terrain) { return [...[...city.lots.values()].filter((L) => L.state !== 'empty').map(lotLook), ...[...city.civics.values()].map((c) => civicLookJob(civicLook(terrain, c).spec))]; }
   // draws what a town shows into the texture cache, a piece at a time: yields how much is done
   *warm(city, terrain, paint = paintHere) {
-    const looks = [...[...city.lots.values()].filter((L) => L.state !== 'empty').map(lotLook), ...[...city.civics.values()].map((c) => civicLookJob(civicLook(terrain, c).spec))];
+    const looks = this.looks(city, terrain);
     const all = looks.length + city.roads.size + city.lines.size || 1; let done = looks.length;
     yield* lookUp(this, looks, paint, (i) => (i + 1) / all);
     for (const _ of this.net.warm(terrain, city.roads, city.lines)) yield ++done / all;
@@ -5055,6 +5080,7 @@ class Town extends Phaser.Scene {
     this.chunks = [];
     const keep = new Set(w.ground.map(([k]) => k)); // the old map's pictures go with it, all it had made
     for (const k of [...(this.w?.ground ?? []).map(([k]) => k), ...(this.w?.laps ?? []).map((l) => l.key)]) if (!keep.has(k) && this.textures.exists(k)) this.textures.remove(k);
+    this.dropLooks(w);
     this.w = w; this.bare = true; this.surfed = false; this.grown = false;
     this.sea.build(this.terrain); this.drawGrid(); this.net.clear(); this.netSig = '';
     this.city = w.city;
@@ -5064,6 +5090,11 @@ class Town extends Phaser.Scene {
     bus.seed = w.seed; bus.built = () => !this.demo && this.city.roads.size + this.city.zones.size + this.city.civics.size > 0;
     if (!record) return;
     const u = new URL(location.href); u.searchParams.set('seed', w.seed); history.replaceState(null, '', u);
+  }
+  // lets go of the pictures of buildings the map w has none of: the splash town's, or the last game's
+  dropLooks(w) {
+    const keep = new Set(this.looks(w.city, w.terrain).map((k) => k.key)), of = (k) => k.replace(/^dots:/, '').replace(/(\|h|:lit\d)$/, '');
+    for (const k of this.textures.getTextureKeys()) { const o = of(k); if (/^(b|ruin|rubble|civ):/.test(o) && !keep.has(o)) this.textures.remove(k); }
   }
   // puts up what has been made of the map on screen: ground squares it has not shown yet, the town once its
   // pictures are all drawn, and the surf and trees once the surf is
@@ -5093,7 +5124,7 @@ class Town extends Phaser.Scene {
     const all = [...lots, ...civics].sort((a, b) => b.d - a.d);
     yield* lookUp(this, all.map((o) => o.look), paint, (i) => { show(all[i].put()); return 0.15 + 0.5 * (i + 1) / all.length; });
     w.warmed = true; this.fill(w); // the rest of it (the signs, the building sites), all of it drawn by now
-    yield* part(bakeLapSteps(this, terrain, w.tag, w.laps, paint), 0.65, 1); w.surfed = true; this.fill(w);
+    yield* part(bakeLapSteps(this, terrain, w.tag, w.laps, paint, LAP_RES), 0.65, 1); w.surfed = true; this.fill(w);
   }
   // the rest of a map's ground, the squares out of sight (see prepare)
   *groundLeft(w, paint = paintHere) {
@@ -5461,7 +5492,7 @@ class Town extends Phaser.Scene {
   // then. Each building has its own bedtime, so a town doesn't light up in one go. It also throws a little real light.
   windows(img, lights, depth, L) {
     const r = rng(L.x * 977 + L.y * 131 + this.seedNum), thr = 0.1 + r() * 0.5, h = img.displayHeight;
-    const glow = this.add.image(img.x, img.y, lights[0]).setOrigin(img.originX, img.originY).setScale(0.5).setDepth(depth + 1e-6).setBlendMode(Phaser.BlendModes.ADD).setLighting(false).setAlpha(0);
+    const glow = this.add.image(img.x, img.y, lights[0]).setOrigin(img.originX, img.originY); glow.setScale(0.5 * img.frame.width / glow.frame.width).setDepth(depth + 1e-6).setBlendMode(Phaser.BlendModes.ADD).setLighting(false).setAlpha(0);
     const src = this.night.add({ x: img.x, y: img.y - h * 0.35, r: 80 + Math.min(L.a, L.b) * 25, color: 0xffc46a, i: 0.3, on: 0, night: false });
     const w = { glow, lights, thr, src, swap: r() * 300, at: 0, L, img };
     this.wins.add(w);
@@ -5558,8 +5589,10 @@ function ready(game) {
 // The guide (the catalog page, in a frame over the game) loads once Play is ready and the player's map is made:
 // laid out but out of sight, so it opens at once later (opened before then, it loads there and then). The page says how far it has got and when it is drawn; it is waited for no longer than
 // GUIDE_WAIT ms, and if it is late it carries on drawing in the background.
+// Where memory is short it is loaded only when it is opened, and let go when it is closed.
 const GUIDE_WAIT = 30000;
 function warmGuide(onProgress = () => {}) {
+  if (LEAN) return Promise.resolve();
   const box = $('catalog'), f = $('catalog-frame');
   if (f.getAttribute('src')) return Promise.resolve(); // opened already
   return new Promise((done) => {
@@ -5637,7 +5670,7 @@ function wireUi() {
   // the graphs: a window over the map (the button or G), closed by Esc, the cross or a click outside it
   $('gra').addEventListener('click', (e) => { e.stopPropagation(); close(); ui.graphs.toggle(); });
   // the catalog: the whole catalog page in a modal (loaded the first time it opens); Esc or the page behind closes it
-  const shut = () => { $('catalog').hidden = true; game_focus(); };
+  const shut = () => { $('catalog').hidden = true; if (LEAN) { const f = $('catalog-frame'), blank = f.cloneNode(); blank.removeAttribute('src'); f.replaceWith(blank); } game_focus(); }; // (a new frame: the old page goes, all it drew with it)
   const game_focus = () => document.querySelector('#game canvas')?.focus();
   // the guide opens at its top, or at a section (the how-to-play button goes to the first town and the controls)
   const openGuide = (at = '') => {
@@ -7810,8 +7843,16 @@ import { drawFace, badgeKey } from 'slop/face.js';
 // Sprites are drawn at twice their shown size, so zoomed out several texels land on one screen pixel and plain
 // bilinear sampling skips most of them (jagged edges, shimmer). Mipmaps fix that, but WebGL 1 only makes them for
 // power-of-two textures: so every canvas texture is padded up to one, and its frame kept at the real size.
-export function mipTextures(textures) {
+// lean (see lean.js): Phaser keeps the canvas a texture came from as well as the graphics card's copy. shed(canvas)
+// lets the canvas go once it has been handed over, for pictures nothing reads back: the ground, the surf, normal maps,
+// lit windows. (A building's own picture is read, for its glow and its dotted outline, so it stays.) A shed picture
+// cannot be put back if the browser drops the graphics context: main.js loads the page again then.
+export function mipTextures(textures, lean = false) {
   const add = textures.addCanvas.bind(textures), pot = (n) => 2 ** Math.ceil(Math.log2(Math.max(1, n)));
+  const shed = (c) => { if (c && c.width) c.width = c.height = 0; };
+  // half(picture): a copy half the size, padded to a power of two, for the soft pictures where memory is short
+  const half = (d) => { const o = document.createElement('canvas'); o.width = Math.max(1, pot(d.width) / 2); o.height = Math.max(1, pot(d.height) / 2); o.getContext('2d').drawImage(d, 0, 0, d.width / 2, d.height / 2); d.close?.(); return o; };
+  if (lean) Object.assign(textures, { shed, half });
   const pad = (c, W, H) => { const o = document.createElement('canvas'); o.width = W; o.height = H; o.getContext('2d').drawImage(c, 0, 0); return o; };
   // Phaser makes power-of-two textures repeat, which with mipmaps bleeds one edge into the opposite one (a line
   // where two terrain pieces meet), so they are all set to clamp
@@ -7825,7 +7866,7 @@ export function mipTextures(textures) {
     const tex = add(key, fit(c), skip); if (!tex) return tex;
     if (!fits) tex.get().setSize(w, h, 0, 0);
     tex.setWrap(CLAMP);
-    const data = tex.setDataSource.bind(tex); tex.setDataSource = (d) => { data(fit(d)); tex.setWrap(CLAMP); }; // the normal map must match
+    const data = tex.setDataSource.bind(tex); tex.setDataSource = (d) => { const c = lean ? half(d) : fit(d); data(c); tex.setWrap(CLAMP); if (lean) shed(c); }; // the normal map must match
     return tex;
   };
 }
@@ -8742,7 +8783,8 @@ export class Shade {
 // down from is not tried again for a while, longer each time, so it does not see-saw.
 export class Auto {
   static SLOW = 40; static FAST = 55;
-  constructor(level = 'high') { this.level = level; this.fps = 60; this.low = 0; this.high = 0; this.wait = 0; this.ban = {}; this.tries = {}; this.t = 0; }
+  constructor(level = 'high', top = 'high') { this.level = level; this.top = LEVELS.indexOf(top); // top: never finer than this
+    this.fps = 60; this.low = 0; this.high = 0; this.wait = 0; this.ban = {}; this.tries = {}; this.t = 0; }
   // dt: seconds since the last frame. Returns the level to draw at.
   tick(dt) {
     if (!(dt > 0) || dt > 0.25) return this.level; // a hitch (a level changing, a hidden tab) says nothing about the drawing
@@ -8751,7 +8793,7 @@ export class Auto {
     const i = LEVELS.indexOf(this.level);
     this.low = this.fps < Auto.SLOW ? this.low + dt : 0; this.high = this.fps > Auto.FAST ? this.high + dt : 0;
     if (this.low > 2 && i > 1) { const n = (this.tries[this.level] = (this.tries[this.level] ?? 0) + 1); this.ban[this.level] = this.t + 30 * 2 ** (n - 1); this.go(LEVELS[i - 1]); }
-    else if (this.high > 8 && i < LEVELS.length - 1 && !(this.ban[LEVELS[i + 1]] > this.t)) this.go(LEVELS[i + 1]);
+    else if (this.high > 8 && i < this.top && !(this.ban[LEVELS[i + 1]] > this.t)) this.go(LEVELS[i + 1]);
     return this.level;
   }
   go(level) { this.level = level; this.low = this.high = 0; this.wait = 1.5; this.fps = Math.max(this.fps, Auto.SLOW + 1); }

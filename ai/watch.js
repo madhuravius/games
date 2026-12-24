@@ -13,19 +13,19 @@
 // Calm: a watched run is told its visitor asked for less motion, is kept away from the browser's saved settings, and
 //   starts no faster than 50x (see below); 100x and 500x are a button away.
 // Without ?replay= it does nothing, so the copy is still the game. Clicks on the strip never reach the game.
-// Another site than the report (the games' own, src/publish/bake.js) says where things are in window.__watchSite, set by a
+// Another site than the report (the games' own, src/bake.js) says where things are in window.__watchSite, set by a
 // script before this one: { back: { href, label }, play: { href, label } (the game itself, to play: always offered,
 // and larger once the run is over), run (the script that loads the recording), player (the script that loads a
 // player, for ?pilot=1), name, scoreName }.
 // With ?pilot=1 and a player there is no recording: the player plays a game nobody has seen (a seed drawn here, or
-// ?seed=N) through the hook's reset and step, exactly as the optimizer has it play (src/play/play.js), and the moves it
+// ?seed=N) through the hook's reset and step, exactly as the optimizer has it play (src/play.js), and the moves it
 // made are then handed to the hook's watch like any recording. The player is real script, not text: the lab's
 // content policy allows no eval. __watch.player({ observe, policy, params, actions, legal, score, hide, stepLimit, stallLimit,
 // explain, marks, screen, say }).
 // What the AI is thinking (🧠 on the strip, key T; on at first), like a self-driving car's debug view: a panel beside
 // the strip and marks drawn over the board, every real frame. A replay loads the player too, when the site has one.
 //   now: the move the player makes in the state on the page, and for a player that scores its moves, its chance and the
-//     next best two (its explain(), src/publish/explain.js); why: the player's own line for it, or how sure a network is;
+//     next best two (its explain(), src/explain.js); why: the player's own line for it, or how sure a network is;
 //   next: the moves the recording has it make next (what it did, not a guess); log: the last times its plan changed.
 //   On the board: its marks() in the game's coordinates (a route, where it is heading, what it ruled out, the threat it
 //   is answering), put on the page by the hook's screen(a, b), or the player's for a build whose hook has none.
@@ -184,7 +184,7 @@
     } catch (e) { if (mine !== gen) return; phase = 'error'; note = `The game could not replay this run: ${e.message ?? e}` }
     draw()
   }
-  // ?pilot=1: the player plays a game nobody has seen, as src/play/play.js has it play, and the moves become the run.
+  // ?pilot=1: the player plays a game nobody has seen, as src/play.js has it play, and the moves become the run.
   async function think() {
     phase = 'thinking'; at = 0; draw()
     const asked = Number(q.get('seed'))
