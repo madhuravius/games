@@ -577,10 +577,11 @@
   let playAt = 0;
   let showPerf = false, workAvg = 0, workMax = 0;
   let attempts = 0, runs = [];                              // finished runs, newest last; the panel shows the last three
+  const MAX_LEN = (N >> 1) + 1 + (N - 6) * N;                  // the longest starting body the board holds: the head's row, then 14 packed rows (see startBody)
   let carry = { score: 0, eaten: 0, len: 3 };                      // where the next run starts: the run's state when it was at half its final score, never less than the last restart
   try {                                                            // for testing: index.html?score=400&len=30 starts there, to reach the busy music quickly
     const q = new URLSearchParams(location.search), sc = Number(q.get("score")) || 0;
-    if (sc > 0) carry = { score: sc, eaten: Math.round(sc / 12), len: Math.max(3, Number(q.get("len")) || 3 + Math.round(sc / 25)) };
+    if (sc > 0) carry = { score: sc, eaten: Math.round(sc / 12), len: Math.min(MAX_LEN, Math.max(3, Number(q.get("len")) || 3 + Math.round(sc / 25))) };
   } catch (e) { /* no location */ }
   let hist = [];                                                   // this run's state after every meal: { score, eaten, len }
   let snake, prev, dir, queue, food, score, eaten, combo, sinceEat, stepCount, shake, pal, best = 0;
@@ -792,7 +793,7 @@
     let from = { score: 0, eaten: 0, len: 3 };
     if (start) {                                              // as ?score=&len= does: what is left out follows from the score
       const sc = Math.max(0, Math.round(Number(start.score) || 0));
-      from = { score: sc, eaten: Math.max(0, Math.round(start.eaten ?? sc / 12)), len: Math.max(3, Math.round(start.len ?? 3 + sc / 25)) };
+      from = { score: sc, eaten: Math.max(0, Math.round(start.eaten ?? sc / 12)), len: Math.min(MAX_LEN, Math.max(3, Math.round(start.len ?? 3 + sc / 25))) };
     }
     if (lab && lab.finish) lab.finish(labState());              // a watch still going is abandoned: it ends with the state it had
     resetKnobs(); Object.assign(K, set);
