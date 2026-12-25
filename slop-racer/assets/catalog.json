@@ -1,13 +1,13 @@
 {
  "version": 1,
- "totalBytes": 63485296,
+ "totalBytes": 50733488,
  "models": [
   {
    "id": "brawler",
    "kind": "car",
    "file": "models/cars/brawler.glb",
-   "bytes": 574640,
-   "triangles": 44590,
+   "bytes": 310172,
+   "triangles": 44486,
    "size": [
     2.18,
     1.37,
@@ -163,8 +163,8 @@
    "id": "gremlin",
    "kind": "car",
    "file": "models/cars/gremlin.glb",
-   "bytes": 587624,
-   "triangles": 45006,
+   "bytes": 318876,
+   "triangles": 44902,
    "size": [
     1.98,
     1.49,
@@ -320,8 +320,8 @@
    "id": "ronin",
    "kind": "car",
    "file": "models/cars/ronin.glb",
-   "bytes": 565024,
-   "triangles": 43314,
+   "bytes": 304627,
+   "triangles": 43210,
    "size": [
     2.07,
     1.48,
@@ -477,7 +477,7 @@
    "id": "wheels",
    "kind": "wheels",
    "file": "models/cars/wheels.glb",
-   "bytes": 256544,
+   "bytes": 92651,
    "triangles": 12924,
    "size": [
     0.25,
@@ -504,8 +504,8 @@
    "id": "wisp",
    "kind": "car",
    "file": "models/cars/wisp.glb",
-   "bytes": 584084,
-   "triangles": 45298,
+   "bytes": 316843,
+   "triangles": 45194,
    "size": [
     2.01,
     1.32,
@@ -661,7 +661,7 @@
    "id": "brawler_lod1",
    "kind": "lod",
    "file": "models/lods/brawler_lod1.glb",
-   "bytes": 194852,
+   "bytes": 111705,
    "triangles": 10232,
    "size": [
     2.18,
@@ -678,7 +678,7 @@
    "id": "brawler_lod2",
    "kind": "lod",
    "file": "models/lods/brawler_lod2.glb",
-   "bytes": 128564,
+   "bytes": 60112,
    "triangles": 3563,
    "size": [
     2.18,
@@ -695,7 +695,7 @@
    "id": "gremlin_lod1",
    "kind": "lod",
    "file": "models/lods/gremlin_lod1.glb",
-   "bytes": 201628,
+   "bytes": 117371,
    "triangles": 10240,
    "size": [
     1.98,
@@ -712,7 +712,7 @@
    "id": "gremlin_lod2",
    "kind": "lod",
    "file": "models/lods/gremlin_lod2.glb",
-   "bytes": 136404,
+   "bytes": 66602,
    "triangles": 3887,
    "size": [
     1.98,
@@ -729,7 +729,7 @@
    "id": "ronin_lod1",
    "kind": "lod",
    "file": "models/lods/ronin_lod1.glb",
-   "bytes": 193380,
+   "bytes": 112015,
    "triangles": 9900,
    "size": [
     2.07,
@@ -746,7 +746,7 @@
    "id": "ronin_lod2",
    "kind": "lod",
    "file": "models/lods/ronin_lod2.glb",
-   "bytes": 128256,
+   "bytes": 60228,
    "triangles": 3442,
    "size": [
     2.07,
@@ -763,7 +763,7 @@
    "id": "traffic_ambulance_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_ambulance_lod1.glb",
-   "bytes": 133596,
+   "bytes": 51980,
    "triangles": 9002,
    "size": [
     2.21,
@@ -780,12 +780,12 @@
    "id": "traffic_ambulance_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_ambulance_lod2.glb",
-   "bytes": 63888,
-   "triangles": 2010,
+   "bytes": 19509,
+   "triangles": 2058,
    "size": [
     2.21,
     2.57,
-    5.59
+    5.64
    ],
    "tags": [
     "lods"
@@ -797,12 +797,12 @@
    "id": "traffic_ambulance_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_ambulance_lod3.glb",
-   "bytes": 43832,
-   "triangles": 1088,
+   "bytes": 11983,
+   "triangles": 1120,
    "size": [
     2.21,
     2.4,
-    5.68
+    5.71
    ],
    "tags": [
     "lods"
@@ -814,7 +814,7 @@
    "id": "traffic_bus_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_bus_lod1.glb",
-   "bytes": 131824,
+   "bytes": 47690,
    "triangles": 10824,
    "size": [
     2.65,
@@ -831,12 +831,12 @@
    "id": "traffic_bus_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_bus_lod2.glb",
-   "bytes": 62648,
-   "triangles": 2564,
+   "bytes": 18357,
+   "triangles": 2612,
    "size": [
     2.65,
     2.88,
-    9.75
+    9.79
    ],
    "tags": [
     "lods"
@@ -848,12 +848,12 @@
    "id": "traffic_bus_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_bus_lod3.glb",
-   "bytes": 43528,
-   "triangles": 996,
+   "bytes": 10863,
+   "triangles": 1028,
    "size": [
     2.65,
     2.88,
-    9.8
+    9.85
    ],
    "tags": [
     "lods"
@@ -865,7 +865,7 @@
    "id": "traffic_city_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_city_lod1.glb",
-   "bytes": 95624,
+   "bytes": 35001,
    "triangles": 5450,
    "size": [
     1.79,
@@ -882,12 +882,12 @@
    "id": "traffic_city_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_city_lod2.glb",
-   "bytes": 51864,
-   "triangles": 1428,
+   "bytes": 15336,
+   "triangles": 1476,
    "size": [
     1.79,
     1.41,
-    3.52
+    3.56
    ],
    "tags": [
     "lods"
@@ -899,12 +899,12 @@
    "id": "traffic_city_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_city_lod3.glb",
-   "bytes": 32820,
-   "triangles": 620,
+   "bytes": 9015,
+   "triangles": 652,
    "size": [
     1.79,
     1.39,
-    3.58
+    3.64
    ],
    "tags": [
     "lods"
@@ -916,7 +916,7 @@
    "id": "traffic_coupe_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_coupe_lod1.glb",
-   "bytes": 91848,
+   "bytes": 33609,
    "triangles": 5698,
    "size": [
     1.95,
@@ -933,12 +933,12 @@
    "id": "traffic_coupe_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_coupe_lod2.glb",
-   "bytes": 53556,
-   "triangles": 1576,
+   "bytes": 15202,
+   "triangles": 1624,
    "size": [
     1.95,
     1.13,
-    4.35
+    4.4
    ],
    "tags": [
     "lods"
@@ -950,12 +950,12 @@
    "id": "traffic_coupe_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_coupe_lod3.glb",
-   "bytes": 30092,
-   "triangles": 588,
+   "bytes": 8252,
+   "triangles": 612,
    "size": [
     1.95,
     1.12,
-    4.42
+    4.45
    ],
    "tags": [
     "lods"
@@ -967,7 +967,7 @@
    "id": "traffic_estate_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_estate_lod1.glb",
-   "bytes": 100156,
+   "bytes": 37132,
    "triangles": 5676,
    "size": [
     2.04,
@@ -984,12 +984,12 @@
    "id": "traffic_estate_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_estate_lod2.glb",
-   "bytes": 56228,
-   "triangles": 1508,
+   "bytes": 16679,
+   "triangles": 1556,
    "size": [
     2.04,
     1.61,
-    4.86
+    4.91
    ],
    "tags": [
     "lods"
@@ -1001,12 +1001,12 @@
    "id": "traffic_estate_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_estate_lod3.glb",
-   "bytes": 33864,
-   "triangles": 604,
+   "bytes": 8921,
+   "triangles": 636,
    "size": [
     2.04,
     1.61,
-    4.92
+    4.99
    ],
    "tags": [
     "lods"
@@ -1018,7 +1018,7 @@
    "id": "traffic_hatch_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_hatch_lod1.glb",
-   "bytes": 94560,
+   "bytes": 35161,
    "triangles": 5454,
    "size": [
     1.98,
@@ -1035,12 +1035,12 @@
    "id": "traffic_hatch_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_hatch_lod2.glb",
-   "bytes": 51136,
-   "triangles": 1508,
+   "bytes": 15495,
+   "triangles": 1556,
    "size": [
     1.98,
     1.29,
-    4.02
+    4.07
    ],
    "tags": [
     "lods"
@@ -1052,12 +1052,12 @@
    "id": "traffic_hatch_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_hatch_lod3.glb",
-   "bytes": 32912,
-   "triangles": 620,
+   "bytes": 9065,
+   "triangles": 652,
    "size": [
     1.98,
     1.29,
-    4.08
+    4.14
    ],
    "tags": [
     "lods"
@@ -1069,7 +1069,7 @@
    "id": "traffic_parcel_b_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_parcel_b_lod1.glb",
-   "bytes": 111868,
+   "bytes": 42449,
    "triangles": 7590,
    "size": [
     2.21,
@@ -1086,12 +1086,12 @@
    "id": "traffic_parcel_b_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_parcel_b_lod2.glb",
-   "bytes": 56448,
-   "triangles": 1908,
+   "bytes": 17674,
+   "triangles": 1956,
    "size": [
     2.21,
     2.77,
-    5.59
+    5.64
    ],
    "tags": [
     "lods"
@@ -1103,12 +1103,12 @@
    "id": "traffic_parcel_b_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_parcel_b_lod3.glb",
-   "bytes": 37520,
-   "triangles": 988,
+   "bytes": 10621,
+   "triangles": 1020,
    "size": [
     2.21,
     2.59,
-    5.68
+    5.71
    ],
    "tags": [
     "lods"
@@ -1120,7 +1120,7 @@
    "id": "traffic_parcel_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_parcel_lod1.glb",
-   "bytes": 107108,
+   "bytes": 41936,
    "triangles": 7259,
    "size": [
     2.21,
@@ -1137,12 +1137,12 @@
    "id": "traffic_parcel_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_parcel_lod2.glb",
-   "bytes": 51400,
-   "triangles": 1773,
+   "bytes": 16882,
+   "triangles": 1821,
    "size": [
     2.21,
     2.45,
-    5.59
+    5.64
    ],
    "tags": [
     "lods"
@@ -1154,12 +1154,12 @@
    "id": "traffic_parcel_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_parcel_lod3.glb",
-   "bytes": 32492,
-   "triangles": 865,
+   "bytes": 9876,
+   "triangles": 897,
    "size": [
     2.21,
     2.27,
-    5.68
+    5.71
    ],
    "tags": [
     "lods"
@@ -1171,7 +1171,7 @@
    "id": "traffic_pickup_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_pickup_lod1.glb",
-   "bytes": 110836,
+   "bytes": 42122,
    "triangles": 6708,
    "size": [
     2.07,
@@ -1188,12 +1188,12 @@
    "id": "traffic_pickup_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_pickup_lod2.glb",
-   "bytes": 56024,
-   "triangles": 1668,
+   "bytes": 17312,
+   "triangles": 1716,
    "size": [
     2.07,
     1.71,
-    5.19
+    5.24
    ],
    "tags": [
     "lods"
@@ -1205,12 +1205,12 @@
    "id": "traffic_pickup_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_pickup_lod3.glb",
-   "bytes": 32152,
-   "triangles": 684,
+   "bytes": 9076,
+   "triangles": 716,
    "size": [
     2.07,
     1.49,
-    5.27
+    5.31
    ],
    "tags": [
     "lods"
@@ -1222,7 +1222,7 @@
    "id": "traffic_police_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_police_lod1.glb",
-   "bytes": 107504,
+   "bytes": 40161,
    "triangles": 6046,
    "size": [
     2.04,
@@ -1239,12 +1239,12 @@
    "id": "traffic_police_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_police_lod2.glb",
-   "bytes": 63212,
-   "triangles": 1562,
+   "bytes": 17722,
+   "triangles": 1610,
    "size": [
     2.04,
     1.4,
-    4.92
+    4.95
    ],
    "tags": [
     "lods"
@@ -1256,12 +1256,12 @@
    "id": "traffic_police_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_police_lod3.glb",
-   "bytes": 37964,
-   "triangles": 678,
+   "bytes": 10138,
+   "triangles": 710,
    "size": [
     2.04,
     1.4,
-    4.94
+    4.98
    ],
    "tags": [
     "lods"
@@ -1273,7 +1273,7 @@
    "id": "traffic_saloon_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_saloon_lod1.glb",
-   "bytes": 91760,
+   "bytes": 33703,
    "triangles": 5246,
    "size": [
     2.04,
@@ -1290,12 +1290,12 @@
    "id": "traffic_saloon_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_saloon_lod2.glb",
-   "bytes": 53328,
-   "triangles": 1360,
+   "bytes": 14941,
+   "triangles": 1408,
    "size": [
     2.04,
     1.27,
-    4.8
+    4.85
    ],
    "tags": [
     "lods"
@@ -1307,12 +1307,12 @@
    "id": "traffic_saloon_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_saloon_lod3.glb",
-   "bytes": 32468,
-   "triangles": 588,
+   "bytes": 8668,
+   "triangles": 620,
    "size": [
     2.04,
     1.26,
-    4.86
+    4.93
    ],
    "tags": [
     "lods"
@@ -1324,7 +1324,7 @@
    "id": "traffic_suv_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_suv_lod1.glb",
-   "bytes": 107956,
+   "bytes": 40689,
    "triangles": 6080,
    "size": [
     2.11,
@@ -1341,12 +1341,12 @@
    "id": "traffic_suv_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_suv_lod2.glb",
-   "bytes": 62244,
-   "triangles": 1752,
+   "bytes": 18831,
+   "triangles": 1800,
    "size": [
     2.11,
     1.77,
-    4.58
+    4.63
    ],
    "tags": [
     "lods"
@@ -1358,12 +1358,12 @@
    "id": "traffic_suv_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_suv_lod3.glb",
-   "bytes": 37132,
-   "triangles": 816,
+   "bytes": 10414,
+   "triangles": 848,
    "size": [
     2.11,
     1.77,
-    4.64
+    4.7
    ],
    "tags": [
     "lods"
@@ -1375,7 +1375,7 @@
    "id": "traffic_taxi_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_taxi_lod1.glb",
-   "bytes": 97440,
+   "bytes": 37352,
    "triangles": 5890,
    "size": [
     2,
@@ -1392,12 +1392,12 @@
    "id": "traffic_taxi_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_taxi_lod2.glb",
-   "bytes": 55652,
-   "triangles": 1458,
+   "bytes": 15528,
+   "triangles": 1506,
    "size": [
     2,
     1.5,
-    4.64
+    4.69
    ],
    "tags": [
     "lods"
@@ -1409,12 +1409,12 @@
    "id": "traffic_taxi_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_taxi_lod3.glb",
-   "bytes": 32868,
-   "triangles": 590,
+   "bytes": 8515,
+   "triangles": 614,
    "size": [
     2,
     1.5,
-    4.71
+    4.72
    ],
    "tags": [
     "lods"
@@ -1426,7 +1426,7 @@
    "id": "traffic_truck_b_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_truck_b_lod1.glb",
-   "bytes": 149764,
+   "bytes": 53879,
    "triangles": 10493,
    "size": [
     2.41,
@@ -1443,12 +1443,12 @@
    "id": "traffic_truck_b_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_truck_b_lod2.glb",
-   "bytes": 70336,
-   "triangles": 2614,
+   "bytes": 20485,
+   "triangles": 2638,
    "size": [
     2.41,
     3.08,
-    6.61
+    6.63
    ],
    "tags": [
     "lods"
@@ -1460,12 +1460,12 @@
    "id": "traffic_truck_b_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_truck_b_lod3.glb",
-   "bytes": 42292,
-   "triangles": 1118,
+   "bytes": 11658,
+   "triangles": 1134,
    "size": [
     2.41,
     3.08,
-    6.65
+    6.68
    ],
    "tags": [
     "lods"
@@ -1477,7 +1477,7 @@
    "id": "traffic_truck_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_truck_lod1.glb",
-   "bytes": 143216,
+   "bytes": 52740,
    "triangles": 9959,
    "size": [
     2.41,
@@ -1494,12 +1494,12 @@
    "id": "traffic_truck_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_truck_lod2.glb",
-   "bytes": 68148,
-   "triangles": 2404,
+   "bytes": 19913,
+   "triangles": 2428,
    "size": [
     2.41,
     3.08,
-    6.61
+    6.63
    ],
    "tags": [
     "lods"
@@ -1511,12 +1511,12 @@
    "id": "traffic_truck_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_truck_lod3.glb",
-   "bytes": 44300,
-   "triangles": 1324,
+   "bytes": 12353,
+   "triangles": 1340,
    "size": [
     2.41,
     3.08,
-    6.65
+    6.68
    ],
    "tags": [
     "lods"
@@ -1528,7 +1528,7 @@
    "id": "traffic_van_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_van_lod1.glb",
-   "bytes": 105384,
+   "bytes": 37089,
    "triangles": 6228,
    "size": [
     1.68,
@@ -1545,12 +1545,12 @@
    "id": "traffic_van_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_van_lod2.glb",
-   "bytes": 57340,
-   "triangles": 1698,
+   "bytes": 16585,
+   "triangles": 1746,
    "size": [
     1.68,
     1.9,
-    3.49
+    3.54
    ],
    "tags": [
     "lods"
@@ -1562,12 +1562,12 @@
    "id": "traffic_van_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_van_lod3.glb",
-   "bytes": 36000,
-   "triangles": 706,
+   "bytes": 9308,
+   "triangles": 738,
    "size": [
     1.68,
     1.9,
-    3.58
+    3.61
    ],
    "tags": [
     "lods"
@@ -1579,7 +1579,7 @@
    "id": "traffic_wheels_lod1",
    "kind": "lod",
    "file": "models/lods/traffic_wheels_lod1.glb",
-   "bytes": 16736,
+   "bytes": 5887,
    "triangles": 872,
    "size": [
     1,
@@ -1596,8 +1596,8 @@
    "id": "traffic_wheels_lod2",
    "kind": "lod",
    "file": "models/lods/traffic_wheels_lod2.glb",
-   "bytes": 11176,
-   "triangles": 299,
+   "bytes": 3639,
+   "triangles": 335,
    "size": [
     1,
     1.94,
@@ -1613,8 +1613,8 @@
    "id": "traffic_wheels_lod3",
    "kind": "lod",
    "file": "models/lods/traffic_wheels_lod3.glb",
-   "bytes": 7440,
-   "triangles": 119,
+   "bytes": 2315,
+   "triangles": 175,
    "size": [
     0.9,
     1.9,
@@ -1630,7 +1630,7 @@
    "id": "wheels_lod1",
    "kind": "lod",
    "file": "models/lods/wheels_lod1.glb",
-   "bytes": 183808,
+   "bytes": 65851,
    "triangles": 8939,
    "size": [
     0.25,
@@ -1647,7 +1647,7 @@
    "id": "wheels_lod2",
    "kind": "lod",
    "file": "models/lods/wheels_lod2.glb",
-   "bytes": 142484,
+   "bytes": 54802,
    "triangles": 5280,
    "size": [
     0.25,
@@ -1664,7 +1664,7 @@
    "id": "wisp_lod1",
    "kind": "lod",
    "file": "models/lods/wisp_lod1.glb",
-   "bytes": 201552,
+   "bytes": 118096,
    "triangles": 10385,
    "size": [
     2.01,
@@ -1681,7 +1681,7 @@
    "id": "wisp_lod2",
    "kind": "lod",
    "file": "models/lods/wisp_lod2.glb",
-   "bytes": 136012,
+   "bytes": 66487,
    "triangles": 3885,
    "size": [
     2.01,
@@ -1695,10 +1695,61 @@
    "source": "generated"
   },
   {
+   "id": "acq_bay",
+   "kind": "city",
+   "file": "models/city/acq_bay.glb",
+   "bytes": 10532,
+   "triangles": 886,
+   "size": [
+    11.16,
+    17.47,
+    2.94
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "acq_fine",
+   "kind": "city",
+   "file": "models/city/acq_fine.glb",
+   "bytes": 8213,
+   "triangles": 455,
+   "size": [
+    10.76,
+    17.87,
+    4.06
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "acq_over",
+   "kind": "city",
+   "file": "models/city/acq_over.glb",
+   "bytes": 11068,
+   "triangles": 818,
+   "size": [
+    27.24,
+    17.47,
+    3.04
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "alley",
    "kind": "city",
    "file": "models/city/alley.glb",
-   "bytes": 21208,
+   "bytes": 6469,
    "triangles": 378,
    "size": [
     4.4,
@@ -1712,15 +1763,134 @@
    "source": "generated"
   },
   {
+   "id": "anello",
+   "kind": "city",
+   "file": "models/city/anello.glb",
+   "bytes": 8863,
+   "triangles": 490,
+   "size": [
+    6.2,
+    6.85,
+    4.2
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "arco",
+   "kind": "city",
+   "file": "models/city/arco.glb",
+   "bytes": 87678,
+   "triangles": 12546,
+   "size": [
+    35.2,
+    23.15,
+    8.77
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "arena_a",
+   "kind": "city",
+   "file": "models/city/arena_a.glb",
+   "bytes": 20034,
+   "triangles": 1722,
+   "size": [
+    9.13,
+    25.8,
+    5.9
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "arena_b",
+   "kind": "city",
+   "file": "models/city/arena_b.glb",
+   "bytes": 18141,
+   "triangles": 1566,
+   "size": [
+    9.13,
+    18.02,
+    11.1
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "arena_c",
+   "kind": "city",
+   "file": "models/city/arena_c.glb",
+   "bytes": 9343,
+   "triangles": 800,
+   "size": [
+    9.14,
+    15.72,
+    11.1
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "arena_fine",
+   "kind": "city",
+   "file": "models/city/arena_fine.glb",
+   "bytes": 3332,
+   "triangles": 228,
+   "size": [
+    11.9,
+    25.49,
+    1.62
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "arrivo",
+   "kind": "city",
+   "file": "models/city/arrivo.glb",
+   "bytes": 14369,
+   "triangles": 2364,
+   "size": [
+    23.9,
+    11.9,
+    1.75
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "arrow_board",
    "kind": "city",
    "file": "models/city/arrow_board.glb",
-   "bytes": 23720,
-   "triangles": 1016,
+   "bytes": 9867,
+   "triangles": 1160,
    "size": [
     2.4,
     2.87,
-    2.45
+    2.48
    ],
    "tags": [
     "city"
@@ -1732,12 +1902,12 @@
    "id": "arrow_board_left",
    "kind": "city",
    "file": "models/city/arrow_board_left.glb",
-   "bytes": 23728,
-   "triangles": 1016,
+   "bytes": 9867,
+   "triangles": 1160,
    "size": [
     2.4,
     2.87,
-    2.45
+    2.48
    ],
    "tags": [
     "city"
@@ -1749,7 +1919,7 @@
    "id": "atm_kiosk",
    "kind": "city",
    "file": "models/city/atm_kiosk.glb",
-   "bytes": 31796,
+   "bytes": 8021,
    "triangles": 622,
    "size": [
     1,
@@ -1766,7 +1936,7 @@
    "id": "atm_wall",
    "kind": "city",
    "file": "models/city/atm_wall.glb",
-   "bytes": 27900,
+   "bytes": 6741,
    "triangles": 490,
    "size": [
     1.16,
@@ -1783,7 +1953,7 @@
    "id": "bandstand",
    "kind": "city",
    "file": "models/city/bandstand.glb",
-   "bytes": 53036,
+   "bytes": 19778,
    "triangles": 1880,
    "size": [
     9.5,
@@ -1800,7 +1970,7 @@
    "id": "barricade_bare",
    "kind": "city",
    "file": "models/city/barricade_bare.glb",
-   "bytes": 12048,
+   "bytes": 4453,
    "triangles": 182,
    "size": [
     1.9,
@@ -1817,7 +1987,7 @@
    "id": "barricade_lamp",
    "kind": "city",
    "file": "models/city/barricade_lamp.glb",
-   "bytes": 22508,
+   "bytes": 7738,
    "triangles": 576,
    "size": [
     1.9,
@@ -1834,8 +2004,8 @@
    "id": "barrier_crowd",
    "kind": "city",
    "file": "models/city/barrier_crowd.glb",
-   "bytes": 21020,
-   "triangles": 788,
+   "bytes": 6498,
+   "triangles": 680,
    "size": [
     4.68,
     1.06,
@@ -1851,7 +2021,7 @@
    "id": "barrier_gate",
    "kind": "city",
    "file": "models/city/barrier_gate.glb",
-   "bytes": 28560,
+   "bytes": 8567,
    "triangles": 932,
    "size": [
     3.6,
@@ -1868,7 +2038,7 @@
    "id": "barrier_jersey",
    "kind": "city",
    "file": "models/city/barrier_jersey.glb",
-   "bytes": 8756,
+   "bytes": 2476,
    "triangles": 122,
    "size": [
     2.97,
@@ -1885,7 +2055,7 @@
    "id": "barrier_jersey_run",
    "kind": "city",
    "file": "models/city/barrier_jersey_run.glb",
-   "bytes": 22348,
+   "bytes": 6080,
    "triangles": 776,
    "size": [
     11.97,
@@ -1902,7 +2072,7 @@
    "id": "barrier_jersey_short",
    "kind": "city",
    "file": "models/city/barrier_jersey_short.glb",
-   "bytes": 8844,
+   "bytes": 2503,
    "triangles": 122,
    "size": [
     2.17,
@@ -1919,7 +2089,7 @@
    "id": "barrier_water",
    "kind": "city",
    "file": "models/city/barrier_water.glb",
-   "bytes": 20040,
+   "bytes": 7269,
    "triangles": 696,
    "size": [
     6,
@@ -1936,7 +2106,7 @@
    "id": "bench_broken",
    "kind": "city",
    "file": "models/city/bench_broken.glb",
-   "bytes": 11320,
+   "bytes": 5792,
    "triangles": 264,
    "size": [
     1.61,
@@ -1953,7 +2123,7 @@
    "id": "billboard_large",
    "kind": "city",
    "file": "models/city/billboard_large.glb",
-   "bytes": 9740,
+   "bytes": 3048,
    "triangles": 146,
    "size": [
     10.4,
@@ -1970,7 +2140,7 @@
    "id": "board_half",
    "kind": "city",
    "file": "models/city/board_half.glb",
-   "bytes": 6192,
+   "bytes": 1956,
    "triangles": 62,
    "size": [
     0.99,
@@ -1987,7 +2157,7 @@
    "id": "boat_ferry",
    "kind": "city",
    "file": "models/city/boat_ferry.glb",
-   "bytes": 34944,
+   "bytes": 9531,
    "triangles": 813,
    "size": [
     9.2,
@@ -2004,7 +2174,7 @@
    "id": "boat_fishing",
    "kind": "city",
    "file": "models/city/boat_fishing.glb",
-   "bytes": 36916,
+   "bytes": 12574,
    "triangles": 965,
    "size": [
     4.52,
@@ -2021,7 +2191,7 @@
    "id": "boat_yacht",
    "kind": "city",
    "file": "models/city/boat_yacht.glb",
-   "bytes": 29096,
+   "bytes": 9522,
    "triangles": 657,
    "size": [
     4.4,
@@ -2038,7 +2208,7 @@
    "id": "bollards",
    "kind": "city",
    "file": "models/city/bollards.glb",
-   "bytes": 19940,
+   "bytes": 8008,
    "triangles": 980,
    "size": [
     5.85,
@@ -2055,7 +2225,7 @@
    "id": "brick_store",
    "kind": "city",
    "file": "models/city/brick_store.glb",
-   "bytes": 94168,
+   "bytes": 19525,
    "triangles": 3472,
    "size": [
     25.9,
@@ -2072,7 +2242,7 @@
    "id": "bridge_span",
    "kind": "city",
    "file": "models/city/bridge_span.glb",
-   "bytes": 76156,
+   "bytes": 22201,
    "triangles": 3920,
    "size": [
     27.47,
@@ -2089,7 +2259,7 @@
    "id": "bridge_tower",
    "kind": "city",
    "file": "models/city/bridge_tower.glb",
-   "bytes": 98388,
+   "bytes": 30914,
    "triangles": 4832,
    "size": [
     31.54,
@@ -2103,10 +2273,27 @@
    "source": "generated"
   },
   {
+   "id": "bucato",
+   "kind": "city",
+   "file": "models/city/bucato.glb",
+   "bytes": 4084,
+   "triangles": 168,
+   "size": [
+    25.8,
+    2.28,
+    0.72
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "building_arcade",
    "kind": "city",
    "file": "models/city/building_arcade.glb",
-   "bytes": 123544,
+   "bytes": 35077,
    "triangles": 4672,
    "size": [
     17.3,
@@ -2123,7 +2310,7 @@
    "id": "building_club",
    "kind": "city",
    "file": "models/city/building_club.glb",
-   "bytes": 168696,
+   "bytes": 47553,
    "triangles": 6760,
    "size": [
     21.3,
@@ -2140,7 +2327,7 @@
    "id": "building_flats",
    "kind": "city",
    "file": "models/city/building_flats.glb",
-   "bytes": 394312,
+   "bytes": 92242,
    "triangles": 16436,
    "size": [
     19.3,
@@ -2157,7 +2344,7 @@
    "id": "building_hotel",
    "kind": "city",
    "file": "models/city/building_hotel.glb",
-   "bytes": 501616,
+   "bytes": 94016,
    "triangles": 21516,
    "size": [
     19.3,
@@ -2174,7 +2361,7 @@
    "id": "building_office",
    "kind": "city",
    "file": "models/city/building_office.glb",
-   "bytes": 487796,
+   "bytes": 111021,
    "triangles": 21156,
    "size": [
     23.3,
@@ -2191,7 +2378,7 @@
    "id": "building_tenement",
    "kind": "city",
    "file": "models/city/building_tenement.glb",
-   "bytes": 349648,
+   "bytes": 77112,
    "triangles": 14788,
    "size": [
     19.3,
@@ -2208,7 +2395,7 @@
    "id": "building_tower",
    "kind": "city",
    "file": "models/city/building_tower.glb",
-   "bytes": 147772,
+   "bytes": 40943,
    "triangles": 6468,
    "size": [
     25.3,
@@ -2225,7 +2412,7 @@
    "id": "building_tower_slim",
    "kind": "city",
    "file": "models/city/building_tower_slim.glb",
-   "bytes": 127256,
+   "bytes": 35617,
    "triangles": 5268,
    "size": [
     17.3,
@@ -2242,7 +2429,7 @@
    "id": "building_walkup",
    "kind": "city",
    "file": "models/city/building_walkup.glb",
-   "bytes": 202724,
+   "bytes": 52691,
    "triangles": 8106,
    "size": [
     15.3,
@@ -2259,12 +2446,12 @@
    "id": "building_warehouse",
    "kind": "city",
    "file": "models/city/building_warehouse.glb",
-   "bytes": 161632,
-   "triangles": 6272,
+   "bytes": 49784,
+   "triangles": 6404,
    "size": [
     19.3,
     15.2,
-    15.61
+    15.28
    ],
    "tags": [
     "city"
@@ -2276,7 +2463,7 @@
    "id": "buoy_green",
    "kind": "city",
    "file": "models/city/buoy_green.glb",
-   "bytes": 10976,
+   "bytes": 5434,
    "triangles": 284,
    "size": [
     1.85,
@@ -2293,7 +2480,7 @@
    "id": "buoy_red",
    "kind": "city",
    "file": "models/city/buoy_red.glb",
-   "bytes": 10964,
+   "bytes": 5428,
    "triangles": 284,
    "size": [
     1.85,
@@ -2310,12 +2497,12 @@
    "id": "bus_shelter",
    "kind": "city",
    "file": "models/city/bus_shelter.glb",
-   "bytes": 14948,
-   "triangles": 196,
+   "bytes": 8461,
+   "triangles": 620,
    "size": [
-    4.35,
+    4.38,
     3.05,
-    1.6
+    1.63
    ],
    "tags": [
     "city"
@@ -2327,7 +2514,7 @@
    "id": "bush_round",
    "kind": "city",
    "file": "models/city/bush_round.glb",
-   "bytes": 8872,
+   "bytes": 6455,
    "triangles": 294,
    "size": [
     1.86,
@@ -2341,10 +2528,44 @@
    "source": "generated"
   },
   {
+   "id": "caffe",
+   "kind": "city",
+   "file": "models/city/caffe.glb",
+   "bytes": 24359,
+   "triangles": 2349,
+   "size": [
+    12.75,
+    2.95,
+    4.26
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "campanile",
+   "kind": "city",
+   "file": "models/city/campanile.glb",
+   "bytes": 17430,
+   "triangles": 2540,
+   "size": [
+    6.7,
+    46,
+    6.7
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "car_park",
    "kind": "city",
    "file": "models/city/car_park.glb",
-   "bytes": 55932,
+   "bytes": 12312,
    "triangles": 1730,
    "size": [
     24.1,
@@ -2358,15 +2579,202 @@
    "source": "generated"
   },
   {
+   "id": "casa_a",
+   "kind": "city",
+   "file": "models/city/casa_a.glb",
+   "bytes": 42079,
+   "triangles": 4671,
+   "size": [
+    13.97,
+    18.73,
+    12.28
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "casa_b",
+   "kind": "city",
+   "file": "models/city/casa_b.glb",
+   "bytes": 37626,
+   "triangles": 4782,
+   "size": [
+    13.67,
+    21.53,
+    11.95
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "casa_c",
+   "kind": "city",
+   "file": "models/city/casa_c.glb",
+   "bytes": 32024,
+   "triangles": 3685,
+   "size": [
+    17.01,
+    18.07,
+    12.28
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "casa_d",
+   "kind": "city",
+   "file": "models/city/casa_d.glb",
+   "bytes": 41826,
+   "triangles": 5085,
+   "size": [
+    10.56,
+    21.83,
+    11.95
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "casa_e",
+   "kind": "city",
+   "file": "models/city/casa_e.glb",
+   "bytes": 33483,
+   "triangles": 4398,
+   "size": [
+    17.01,
+    19.03,
+    11.95
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "casa_f",
+   "kind": "city",
+   "file": "models/city/casa_f.glb",
+   "bytes": 40896,
+   "triangles": 4707,
+   "size": [
+    13.8,
+    21.53,
+    11.95
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "chevron_board",
    "kind": "city",
    "file": "models/city/chevron_board.glb",
-   "bytes": 6112,
-   "triangles": 52,
+   "bytes": 3936,
+   "triangles": 196,
    "size": [
     3,
-    1.5,
-    0.14
+    1.53,
+    0.37
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "chevron_board_left",
+   "kind": "city",
+   "file": "models/city/chevron_board_left.glb",
+   "bytes": 3934,
+   "triangles": 196,
+   "size": [
+    3,
+    1.53,
+    0.37
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "cipresso",
+   "kind": "city",
+   "file": "models/city/cipresso.glb",
+   "bytes": 7288,
+   "triangles": 299,
+   "size": [
+    2.5,
+    10.01,
+    2.46
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "colonna_alta",
+   "kind": "city",
+   "file": "models/city/colonna_alta.glb",
+   "bytes": 16791,
+   "triangles": 1644,
+   "size": [
+    8,
+    26.69,
+    8
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "colonne_a",
+   "kind": "city",
+   "file": "models/city/colonne_a.glb",
+   "bytes": 16533,
+   "triangles": 2168,
+   "size": [
+    15.5,
+    14.9,
+    8.28
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "colonne_b",
+   "kind": "city",
+   "file": "models/city/colonne_b.glb",
+   "bytes": 15910,
+   "triangles": 2138,
+   "size": [
+    15.8,
+    8.79,
+    11.2
    ],
    "tags": [
     "city"
@@ -2378,7 +2786,7 @@
    "id": "container_yard",
    "kind": "city",
    "file": "models/city/container_yard.glb",
-   "bytes": 425552,
+   "bytes": 57976,
    "triangles": 18644,
    "size": [
     27,
@@ -2395,12 +2803,46 @@
    "id": "crash_cushion",
    "kind": "city",
    "file": "models/city/crash_cushion.glb",
-   "bytes": 17644,
-   "triangles": 480,
+   "bytes": 10966,
+   "triangles": 1160,
    "size": [
-    1.08,
+    1.16,
     0.86,
-    5.07
+    4.91
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "crate_stack",
+   "kind": "city",
+   "file": "models/city/crate_stack.glb",
+   "bytes": 6812,
+   "triangles": 876,
+   "size": [
+    1.2,
+    1.12,
+    0.95
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "crowd_bare",
+   "kind": "city",
+   "file": "models/city/crowd_bare.glb",
+   "bytes": 4116,
+   "triangles": 454,
+   "size": [
+    2.28,
+    1.06,
+    0.62
    ],
    "tags": [
     "city"
@@ -2412,7 +2854,7 @@
    "id": "crowd_one",
    "kind": "city",
    "file": "models/city/crowd_one.glb",
-   "bytes": 16192,
+   "bytes": 5817,
    "triangles": 598,
    "size": [
     2.28,
@@ -2426,10 +2868,27 @@
    "source": "generated"
   },
   {
+   "id": "cupola",
+   "kind": "city",
+   "file": "models/city/cupola.glb",
+   "bytes": 24616,
+   "triangles": 3138,
+   "size": [
+    19,
+    48.3,
+    19
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "delineators",
    "kind": "city",
    "file": "models/city/delineators.glb",
-   "bytes": 17732,
+   "bytes": 6195,
    "triangles": 640,
    "size": [
     8.26,
@@ -2446,7 +2905,7 @@
    "id": "drum_lamp",
    "kind": "city",
    "file": "models/city/drum_lamp.glb",
-   "bytes": 17776,
+   "bytes": 7565,
    "triangles": 568,
    "size": [
     0.72,
@@ -2463,8 +2922,8 @@
    "id": "factory_saw",
    "kind": "city",
    "file": "models/city/factory_saw.glb",
-   "bytes": 86788,
-   "triangles": 3414,
+   "bytes": 19750,
+   "triangles": 3406,
    "size": [
     27.31,
     9.85,
@@ -2480,7 +2939,7 @@
    "id": "fence_plank",
    "kind": "city",
    "file": "models/city/fence_plank.glb",
-   "bytes": 4584,
+   "bytes": 1619,
    "triangles": 54,
    "size": [
     1.49,
@@ -2497,7 +2956,7 @@
    "id": "ferris_wheel",
    "kind": "city",
    "file": "models/city/ferris_wheel.glb",
-   "bytes": 123768,
+   "bytes": 45080,
    "triangles": 4576,
    "size": [
     44,
@@ -2511,10 +2970,27 @@
    "source": "generated"
   },
   {
+   "id": "festone",
+   "kind": "city",
+   "file": "models/city/festone.glb",
+   "bytes": 5127,
+   "triangles": 1128,
+   "size": [
+    25.8,
+    1.6,
+    0.64
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "flats_low",
    "kind": "city",
    "file": "models/city/flats_low.glb",
-   "bytes": 136672,
+   "bytes": 29171,
    "triangles": 5382,
    "size": [
     20,
@@ -2528,15 +3004,49 @@
    "source": "generated"
   },
   {
+   "id": "fontana",
+   "kind": "city",
+   "file": "models/city/fontana.glb",
+   "bytes": 26978,
+   "triangles": 3380,
+   "size": [
+    14.8,
+    7.99,
+    14.8
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "food_truck",
    "kind": "city",
    "file": "models/city/food_truck.glb",
-   "bytes": 48284,
-   "triangles": 1646,
+   "bytes": 51993,
+   "triangles": 10230,
    "size": [
-    4.87,
-    3.35,
-    3.02
+    2.98,
+    3.45,
+    5.72
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "food_truck_far",
+   "kind": "city",
+   "file": "models/city/food_truck_far.glb",
+   "bytes": 18731,
+   "triangles": 2530,
+   "size": [
+    2.98,
+    3.43,
+    5.73
    ],
    "tags": [
     "city"
@@ -2548,12 +3058,12 @@
    "id": "gantry_sign",
    "kind": "city",
    "file": "models/city/gantry_sign.glb",
-   "bytes": 21576,
-   "triangles": 716,
+   "bytes": 12595,
+   "triangles": 1228,
    "size": [
-    21.74,
-    7.82,
-    0.47
+    22.02,
+    8.59,
+    0.64
    ],
    "tags": [
     "city"
@@ -2565,7 +3075,7 @@
    "id": "garage_room",
    "kind": "city",
    "file": "models/city/garage_room.glb",
-   "bytes": 608572,
+   "bytes": 256957,
    "triangles": 33931,
    "size": [
     25.8,
@@ -2582,12 +3092,12 @@
    "id": "garage_shop",
    "kind": "city",
    "file": "models/city/garage_shop.glb",
-   "bytes": 45896,
-   "triangles": 1654,
+   "bytes": 10224,
+   "triangles": 998,
    "size": [
     21.3,
     9.23,
-    13.23
+    12.42
    ],
    "tags": [
     "city"
@@ -2599,7 +3109,7 @@
    "id": "gas_station_canopy",
    "kind": "city",
    "file": "models/city/gas_station_canopy.glb",
-   "bytes": 89352,
+   "bytes": 20383,
    "triangles": 3016,
    "size": [
     20.2,
@@ -2613,10 +3123,27 @@
    "source": "generated"
   },
   {
+   "id": "gradini",
+   "kind": "city",
+   "file": "models/city/gradini.glb",
+   "bytes": 19207,
+   "triangles": 2084,
+   "size": [
+    13.37,
+    12.66,
+    13.2
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "guardrail_4m",
    "kind": "city",
    "file": "models/city/guardrail_4m.glb",
-   "bytes": 4564,
+   "bytes": 1505,
    "triangles": 48,
    "size": [
     0.21,
@@ -2633,7 +3160,7 @@
    "id": "guardrail_end",
    "kind": "city",
    "file": "models/city/guardrail_end.glb",
-   "bytes": 17628,
+   "bytes": 4660,
    "triangles": 568,
    "size": [
     8.02,
@@ -2650,7 +3177,7 @@
    "id": "harbour_crane",
    "kind": "city",
    "file": "models/city/harbour_crane.glb",
-   "bytes": 70688,
+   "bytes": 19104,
    "triangles": 2482,
    "size": [
     42,
@@ -2667,7 +3194,7 @@
    "id": "hoarding",
    "kind": "city",
    "file": "models/city/hoarding.glb",
-   "bytes": 30276,
+   "bytes": 7922,
    "triangles": 808,
    "size": [
     17.5,
@@ -2684,7 +3211,7 @@
    "id": "house_a",
    "kind": "city",
    "file": "models/city/house_a.glb",
-   "bytes": 95344,
+   "bytes": 30634,
    "triangles": 3220,
    "size": [
     11.46,
@@ -2701,7 +3228,7 @@
    "id": "house_b",
    "kind": "city",
    "file": "models/city/house_b.glb",
-   "bytes": 82248,
+   "bytes": 28734,
    "triangles": 2773,
    "size": [
     11.86,
@@ -2718,7 +3245,7 @@
    "id": "house_c",
    "kind": "city",
    "file": "models/city/house_c.glb",
-   "bytes": 75104,
+   "bytes": 21159,
    "triangles": 2413,
    "size": [
     12.03,
@@ -2735,7 +3262,7 @@
    "id": "hydrant_stump",
    "kind": "city",
    "file": "models/city/hydrant_stump.glb",
-   "bytes": 10996,
+   "bytes": 4735,
    "triangles": 272,
    "size": [
     0.33,
@@ -2752,7 +3279,7 @@
    "id": "lamp_heritage",
    "kind": "city",
    "file": "models/city/lamp_heritage.glb",
-   "bytes": 55816,
+   "bytes": 36432,
    "triangles": 2616,
    "size": [
     3.05,
@@ -2766,10 +3293,44 @@
    "source": "generated"
   },
   {
+   "id": "lamp_lantern",
+   "kind": "city",
+   "file": "models/city/lamp_lantern.glb",
+   "bytes": 25762,
+   "triangles": 1402,
+   "size": [
+    3.09,
+    8.86,
+    0.68
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "lamp_lanterna",
+   "kind": "city",
+   "file": "models/city/lamp_lanterna.glb",
+   "bytes": 9948,
+   "triangles": 520,
+   "size": [
+    2.82,
+    8.19,
+    0.68
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "lamp_led",
    "kind": "city",
    "file": "models/city/lamp_led.glb",
-   "bytes": 35660,
+   "bytes": 14142,
    "triangles": 1372,
    "size": [
     3.84,
@@ -2783,10 +3344,27 @@
    "source": "generated"
   },
   {
+   "id": "lamp_serra",
+   "kind": "city",
+   "file": "models/city/lamp_serra.glb",
+   "bytes": 7318,
+   "triangles": 364,
+   "size": [
+    3.2,
+    8.15,
+    1.04
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "lamp_sodium",
    "kind": "city",
    "file": "models/city/lamp_sodium.glb",
-   "bytes": 27116,
+   "bytes": 16029,
    "triangles": 1092,
    "size": [
     3.28,
@@ -2803,7 +3381,7 @@
    "id": "lane_post",
    "kind": "city",
    "file": "models/city/lane_post.glb",
-   "bytes": 7896,
+   "bytes": 2973,
    "triangles": 128,
    "size": [
     0.26,
@@ -2820,7 +3398,7 @@
    "id": "lighthouse",
    "kind": "city",
    "file": "models/city/lighthouse.glb",
-   "bytes": 28588,
+   "bytes": 9917,
    "triangles": 1072,
    "size": [
     7.2,
@@ -2837,7 +3415,7 @@
    "id": "machine_front",
    "kind": "city",
    "file": "models/city/machine_front.glb",
-   "bytes": 4192,
+   "bytes": 1369,
    "triangles": 12,
    "size": [
     0.61,
@@ -2854,7 +3432,7 @@
    "id": "mailbox",
    "kind": "city",
    "file": "models/city/mailbox.glb",
-   "bytes": 8068,
+   "bytes": 2613,
    "triangles": 148,
    "size": [
     0.56,
@@ -2871,7 +3449,7 @@
    "id": "manhole_vent",
    "kind": "city",
    "file": "models/city/manhole_vent.glb",
-   "bytes": 9656,
+   "bytes": 3017,
    "triangles": 308,
    "size": [
     0.84,
@@ -2885,10 +3463,61 @@
    "source": "generated"
   },
   {
+   "id": "mura_bay",
+   "kind": "city",
+   "file": "models/city/mura_bay.glb",
+   "bytes": 13803,
+   "triangles": 1037,
+   "size": [
+    16.88,
+    11.49,
+    1.95
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "mura_bay_b",
+   "kind": "city",
+   "file": "models/city/mura_bay_b.glb",
+   "bytes": 20068,
+   "triangles": 1348,
+   "size": [
+    16.71,
+    9.51,
+    3.58
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "muro_rovina",
+   "kind": "city",
+   "file": "models/city/muro_rovina.glb",
+   "bytes": 25055,
+   "triangles": 1913,
+   "size": [
+    16.19,
+    10.98,
+    8.95
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "neon_lamp_post",
    "kind": "city",
    "file": "models/city/neon_lamp_post.glb",
-   "bytes": 37860,
+   "bytes": 14806,
    "triangles": 1228,
    "size": [
     3.18,
@@ -2905,7 +3534,7 @@
    "id": "nitro_bottle",
    "kind": "city",
    "file": "models/city/nitro_bottle.glb",
-   "bytes": 12312,
+   "bytes": 4189,
    "triangles": 444,
    "size": [
     0.19,
@@ -2919,10 +3548,78 @@
    "source": "generated"
   },
   {
+   "id": "oil_drum",
+   "kind": "city",
+   "file": "models/city/oil_drum.glb",
+   "bytes": 4151,
+   "triangles": 292,
+   "size": [
+    0.59,
+    0.89,
+    0.6
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "oil_drum_rust",
+   "kind": "city",
+   "file": "models/city/oil_drum_rust.glb",
+   "bytes": 4148,
+   "triangles": 292,
+   "size": [
+    0.59,
+    0.89,
+    0.6
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "oltre_a",
+   "kind": "city",
+   "file": "models/city/oltre_a.glb",
+   "bytes": 8750,
+   "triangles": 784,
+   "size": [
+    15.44,
+    31.2,
+    33.4
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "oltre_b",
+   "kind": "city",
+   "file": "models/city/oltre_b.glb",
+   "bytes": 4214,
+   "triangles": 296,
+   "size": [
+    8.6,
+    26.91,
+    33.4
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "overpass_20m",
    "kind": "city",
    "file": "models/city/overpass_20m.glb",
-   "bytes": 9976,
+   "bytes": 4042,
    "triangles": 404,
    "size": [
     25.4,
@@ -2936,11 +3633,96 @@
    "source": "generated"
   },
   {
+   "id": "palazzo_a",
+   "kind": "city",
+   "file": "models/city/palazzo_a.glb",
+   "bytes": 34735,
+   "triangles": 4964,
+   "size": [
+    20.35,
+    20.53,
+    11.95
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "palazzo_archi",
+   "kind": "city",
+   "file": "models/city/palazzo_archi.glb",
+   "bytes": 30401,
+   "triangles": 6600,
+   "size": [
+    22.3,
+    28.8,
+    22.39
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "palazzo_b",
+   "kind": "city",
+   "file": "models/city/palazzo_b.glb",
+   "bytes": 38037,
+   "triangles": 5712,
+   "size": [
+    17.01,
+    22.73,
+    12.28
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "palazzo_c",
+   "kind": "city",
+   "file": "models/city/palazzo_c.glb",
+   "bytes": 52574,
+   "triangles": 8213,
+   "size": [
+    23.7,
+    19.58,
+    11.84
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "paracarri",
+   "kind": "city",
+   "file": "models/city/paracarri.glb",
+   "bytes": 4495,
+   "triangles": 432,
+   "size": [
+    6.66,
+    0.97,
+    0.39
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "park_grove",
    "kind": "city",
    "file": "models/city/park_grove.glb",
-   "bytes": 86128,
-   "triangles": 4082,
+   "bytes": 49107,
+   "triangles": 4466,
    "size": [
     34,
     3.96,
@@ -2956,8 +3738,8 @@
    "id": "park_pond",
    "kind": "city",
    "file": "models/city/park_pond.glb",
-   "bytes": 93748,
-   "triangles": 4417,
+   "bytes": 50807,
+   "triangles": 4801,
    "size": [
     34,
     3.92,
@@ -2970,10 +3752,231 @@
    "source": "generated"
   },
   {
+   "id": "parked_city",
+   "kind": "city",
+   "file": "models/city/parked_city.glb",
+   "bytes": 33012,
+   "triangles": 6468,
+   "size": [
+    1.79,
+    1.57,
+    3.51
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "parked_city_far",
+   "kind": "city",
+   "file": "models/city/parked_city_far.glb",
+   "bytes": 15301,
+   "triangles": 1944,
+   "size": [
+    1.79,
+    1.56,
+    3.56
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "parked_coupe",
+   "kind": "city",
+   "file": "models/city/parked_coupe.glb",
+   "bytes": 32787,
+   "triangles": 6716,
+   "size": [
+    1.95,
+    1.34,
+    4.33
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "parked_coupe_far",
+   "kind": "city",
+   "file": "models/city/parked_coupe_far.glb",
+   "bytes": 15048,
+   "triangles": 2092,
+   "size": [
+    1.95,
+    1.32,
+    4.4
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "parked_hatch",
+   "kind": "city",
+   "file": "models/city/parked_hatch.glb",
+   "bytes": 33232,
+   "triangles": 6472,
+   "size": [
+    1.98,
+    1.47,
+    4.01
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "parked_hatch_far",
+   "kind": "city",
+   "file": "models/city/parked_hatch_far.glb",
+   "bytes": 15504,
+   "triangles": 2024,
+   "size": [
+    1.98,
+    1.45,
+    4.07
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "parked_parcel",
+   "kind": "city",
+   "file": "models/city/parked_parcel.glb",
+   "bytes": 40091,
+   "triangles": 8273,
+   "size": [
+    2.21,
+    2.58,
+    5.68
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "parked_parcel_far",
+   "kind": "city",
+   "file": "models/city/parked_parcel_far.glb",
+   "bytes": 16833,
+   "triangles": 2289,
+   "size": [
+    2.21,
+    2.54,
+    5.64
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "parked_saloon",
+   "kind": "city",
+   "file": "models/city/parked_saloon.glb",
+   "bytes": 33155,
+   "triangles": 6416,
+   "size": [
+    2.04,
+    1.46,
+    4.79
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "parked_saloon_far",
+   "kind": "city",
+   "file": "models/city/parked_saloon_far.glb",
+   "bytes": 15247,
+   "triangles": 1884,
+   "size": [
+    2.04,
+    1.44,
+    4.85
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "parked_van",
+   "kind": "city",
+   "file": "models/city/parked_van.glb",
+   "bytes": 34711,
+   "triangles": 7242,
+   "size": [
+    1.68,
+    2.14,
+    3.49
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "parked_van_far",
+   "kind": "city",
+   "file": "models/city/parked_van_far.glb",
+   "bytes": 16699,
+   "triangles": 2214,
+   "size": [
+    1.68,
+    2.11,
+    3.54
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "passetto",
+   "kind": "city",
+   "file": "models/city/passetto.glb",
+   "bytes": 46000,
+   "triangles": 4339,
+   "size": [
+    25.89,
+    14.95,
+    6.04
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "pavement_grate",
    "kind": "city",
    "file": "models/city/pavement_grate.glb",
-   "bytes": 11564,
+   "bytes": 3214,
    "triangles": 266,
    "size": [
     1.38,
@@ -2990,7 +3993,7 @@
    "id": "pavement_l0",
    "kind": "city",
    "file": "models/city/pavement_l0.glb",
-   "bytes": 34684,
+   "bytes": 9259,
    "triangles": 1058,
    "size": [
     3.42,
@@ -3007,7 +4010,7 @@
    "id": "pavement_l1",
    "kind": "city",
    "file": "models/city/pavement_l1.glb",
-   "bytes": 59464,
+   "bytes": 14213,
    "triangles": 2132,
    "size": [
     3.42,
@@ -3024,7 +4027,7 @@
    "id": "pavement_l2",
    "kind": "city",
    "file": "models/city/pavement_l2.glb",
-   "bytes": 33792,
+   "bytes": 8972,
    "triangles": 1042,
    "size": [
     3.42,
@@ -3041,7 +4044,7 @@
    "id": "pavement_l3",
    "kind": "city",
    "file": "models/city/pavement_l3.glb",
-   "bytes": 31488,
+   "bytes": 8790,
    "triangles": 1022,
    "size": [
     3.42,
@@ -3058,7 +4061,7 @@
    "id": "pavement_r0",
    "kind": "city",
    "file": "models/city/pavement_r0.glb",
-   "bytes": 34320,
+   "bytes": 9651,
    "triangles": 1054,
    "size": [
     3.42,
@@ -3075,7 +4078,7 @@
    "id": "pavement_r1",
    "kind": "city",
    "file": "models/city/pavement_r1.glb",
-   "bytes": 58600,
+   "bytes": 14097,
    "triangles": 2100,
    "size": [
     3.42,
@@ -3092,7 +4095,7 @@
    "id": "pavement_r2",
    "kind": "city",
    "file": "models/city/pavement_r2.glb",
-   "bytes": 32404,
+   "bytes": 8744,
    "triangles": 1036,
    "size": [
     3.42,
@@ -3109,7 +4112,7 @@
    "id": "pavement_r3",
    "kind": "city",
    "file": "models/city/pavement_r3.glb",
-   "bytes": 32312,
+   "bytes": 8083,
    "triangles": 1022,
    "size": [
     3.42,
@@ -3123,10 +4126,44 @@
    "source": "generated"
   },
   {
+   "id": "pino_a",
+   "kind": "city",
+   "file": "models/city/pino_a.glb",
+   "bytes": 39551,
+   "triangles": 1975,
+   "size": [
+    12.39,
+    15.11,
+    12.37
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "pino_b",
+   "kind": "city",
+   "file": "models/city/pino_b.glb",
+   "bytes": 39667,
+   "triangles": 1960,
+   "size": [
+    9.52,
+    12.79,
+    9.66
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "pipe_bridge",
    "kind": "city",
    "file": "models/city/pipe_bridge.glb",
-   "bytes": 47468,
+   "bytes": 14774,
    "triangles": 1944,
    "size": [
     26.2,
@@ -3143,7 +4180,7 @@
    "id": "plank",
    "kind": "city",
    "file": "models/city/plank.glb",
-   "bytes": 4580,
+   "bytes": 1606,
    "triangles": 54,
    "size": [
     0.92,
@@ -3160,7 +4197,7 @@
    "id": "planter_broken",
    "kind": "city",
    "file": "models/city/planter_broken.glb",
-   "bytes": 11116,
+   "bytes": 5661,
    "triangles": 360,
    "size": [
     2.6,
@@ -3177,12 +4214,12 @@
    "id": "planter_long",
    "kind": "city",
    "file": "models/city/planter_long.glb",
-   "bytes": 33756,
-   "triangles": 1290,
+   "bytes": 15937,
+   "triangles": 910,
    "size": [
-    2.74,
-    1.06,
-    0.97
+    2.66,
+    1.08,
+    0.87
    ],
    "tags": [
     "city"
@@ -3194,8 +4231,8 @@
    "id": "pocket_park",
    "kind": "city",
    "file": "models/city/pocket_park.glb",
-   "bytes": 105552,
-   "triangles": 4463,
+   "bytes": 61670,
+   "triangles": 5231,
    "size": [
     14.3,
     4.65,
@@ -3208,10 +4245,61 @@
    "source": "generated"
   },
   {
+   "id": "ponte_pietra",
+   "kind": "city",
+   "file": "models/city/ponte_pietra.glb",
+   "bytes": 36137,
+   "triangles": 7072,
+   "size": [
+    61.9,
+    9.35,
+    12.8
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "porta",
+   "kind": "city",
+   "file": "models/city/porta.glb",
+   "bytes": 28097,
+   "triangles": 3692,
+   "size": [
+    36.41,
+    21.03,
+    7.95
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "portico_lungo",
+   "kind": "city",
+   "file": "models/city/portico_lungo.glb",
+   "bytes": 15857,
+   "triangles": 1254,
+   "size": [
+    30.08,
+    11.08,
+    8.8
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "power_line",
    "kind": "city",
    "file": "models/city/power_line.glb",
-   "bytes": 37772,
+   "bytes": 13685,
    "triangles": 1396,
    "size": [
     3.15,
@@ -3228,7 +4316,7 @@
    "id": "power_pole",
    "kind": "city",
    "file": "models/city/power_pole.glb",
-   "bytes": 25672,
+   "bytes": 8855,
    "triangles": 724,
    "size": [
     3.15,
@@ -3245,7 +4333,7 @@
    "id": "quay_edge",
    "kind": "city",
    "file": "models/city/quay_edge.glb",
-   "bytes": 35076,
+   "bytes": 10704,
    "triangles": 1284,
    "size": [
     1.25,
@@ -3262,7 +4350,7 @@
    "id": "quay_wall",
    "kind": "city",
    "file": "models/city/quay_wall.glb",
-   "bytes": 63568,
+   "bytes": 15773,
    "triangles": 2964,
    "size": [
     108.58,
@@ -3279,7 +4367,7 @@
    "id": "refinery",
    "kind": "city",
    "file": "models/city/refinery.glb",
-   "bytes": 146800,
+   "bytes": 59503,
    "triangles": 6142,
    "size": [
     24,
@@ -3293,10 +4381,61 @@
    "source": "generated"
   },
   {
+   "id": "ringhiera",
+   "kind": "city",
+   "file": "models/city/ringhiera.glb",
+   "bytes": 3244,
+   "triangles": 466,
+   "size": [
+    8.41,
+    1.56,
+    0.54
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "riva",
+   "kind": "city",
+   "file": "models/city/riva.glb",
+   "bytes": 4265,
+   "triangles": 490,
+   "size": [
+    70.23,
+    3,
+    33.81
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "riva_fine",
+   "kind": "city",
+   "file": "models/city/riva_fine.glb",
+   "bytes": 897,
+   "triangles": 4,
+   "size": [
+    70.05,
+    1.65,
+    0.02
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "road_block",
    "kind": "city",
    "file": "models/city/road_block.glb",
-   "bytes": 46332,
+   "bytes": 17332,
    "triangles": 1834,
    "size": [
     2.42,
@@ -3313,7 +4452,7 @@
    "id": "road_corner_90",
    "kind": "city",
    "file": "models/city/road_corner_90.glb",
-   "bytes": 13688,
+   "bytes": 6443,
    "triangles": 464,
    "size": [
     30.1,
@@ -3330,7 +4469,7 @@
    "id": "road_crossing",
    "kind": "city",
    "file": "models/city/road_crossing.glb",
-   "bytes": 21392,
+   "bytes": 4983,
    "triangles": 620,
    "size": [
     34.2,
@@ -3347,7 +4486,7 @@
    "id": "road_straight_20m",
    "kind": "city",
    "file": "models/city/road_straight_20m.glb",
-   "bytes": 17392,
+   "bytes": 3573,
    "triangles": 516,
    "size": [
     20.2,
@@ -3364,8 +4503,8 @@
    "id": "roadworks_left",
    "kind": "city",
    "file": "models/city/roadworks_left.glb",
-   "bytes": 87108,
-   "triangles": 4370,
+   "bytes": 36985,
+   "triangles": 4514,
    "size": [
     2.56,
     2.87,
@@ -3381,8 +4520,8 @@
    "id": "roadworks_right",
    "kind": "city",
    "file": "models/city/roadworks_right.glb",
-   "bytes": 87132,
-   "triangles": 4370,
+   "bytes": 36986,
+   "triangles": 4514,
    "size": [
     2.56,
     2.87,
@@ -3395,10 +4534,1370 @@
    "source": "generated"
   },
   {
+   "id": "rotonda",
+   "kind": "city",
+   "file": "models/city/rotonda.glb",
+   "bytes": 27427,
+   "triangles": 4939,
+   "size": [
+    24.2,
+    20.6,
+    29.05
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "scooter",
+   "kind": "city",
+   "file": "models/city/scooter.glb",
+   "bytes": 26752,
+   "triangles": 3746,
+   "size": [
+    0.69,
+    1.31,
+    1.9
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "scooter_far",
+   "kind": "city",
+   "file": "models/city/scooter_far.glb",
+   "bytes": 7403,
+   "triangles": 492,
+   "size": [
+    0.69,
+    1.3,
+    1.85
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_bar",
+   "kind": "city",
+   "file": "models/city/serra_bar.glb",
+   "bytes": 15660,
+   "triangles": 1472,
+   "size": [
+    14,
+    5.55,
+    9
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_beach_a",
+   "kind": "city",
+   "file": "models/city/serra_beach_a.glb",
+   "bytes": 14002,
+   "triangles": 1012,
+   "size": [
+    33.88,
+    13.5,
+    40.05
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_beach_b",
+   "kind": "city",
+   "file": "models/city/serra_beach_b.glb",
+   "bytes": 27698,
+   "triangles": 2552,
+   "size": [
+    33.88,
+    11.2,
+    40.05
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_beach_c",
+   "kind": "city",
+   "file": "models/city/serra_beach_c.glb",
+   "bytes": 14409,
+   "triangles": 1256,
+   "size": [
+    33.88,
+    12.6,
+    40.05
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_below_a",
+   "kind": "city",
+   "file": "models/city/serra_below_a.glb",
+   "bytes": 65502,
+   "triangles": 6627,
+   "size": [
+    33.63,
+    18.69,
+    23.03
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_below_b",
+   "kind": "city",
+   "file": "models/city/serra_below_b.glb",
+   "bytes": 54454,
+   "triangles": 5211,
+   "size": [
+    33.42,
+    18.7,
+    23.03
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_bulbs",
+   "kind": "city",
+   "file": "models/city/serra_bulbs.glb",
+   "bytes": 10530,
+   "triangles": 888,
+   "size": [
+    25.52,
+    8.3,
+    3.33
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_casa_a",
+   "kind": "city",
+   "file": "models/city/serra_casa_a.glb",
+   "bytes": 33974,
+   "triangles": 3108,
+   "size": [
+    9.16,
+    13.37,
+    11.71
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_casa_b",
+   "kind": "city",
+   "file": "models/city/serra_casa_b.glb",
+   "bytes": 21908,
+   "triangles": 1798,
+   "size": [
+    7.66,
+    9.92,
+    11.67
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_casa_c",
+   "kind": "city",
+   "file": "models/city/serra_casa_c.glb",
+   "bytes": 33053,
+   "triangles": 3660,
+   "size": [
+    10.16,
+    13.37,
+    11.64
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_casa_d",
+   "kind": "city",
+   "file": "models/city/serra_casa_d.glb",
+   "bytes": 17733,
+   "triangles": 1952,
+   "size": [
+    8.19,
+    13.37,
+    11.68
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_casa_e",
+   "kind": "city",
+   "file": "models/city/serra_casa_e.glb",
+   "bytes": 20834,
+   "triangles": 1926,
+   "size": [
+    11.16,
+    9.92,
+    11.64
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_casa_f",
+   "kind": "city",
+   "file": "models/city/serra_casa_f.glb",
+   "bytes": 22619,
+   "triangles": 2576,
+   "size": [
+    8.16,
+    16.82,
+    11.67
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_casa_g",
+   "kind": "city",
+   "file": "models/city/serra_casa_g.glb",
+   "bytes": 20306,
+   "triangles": 2016,
+   "size": [
+    9.66,
+    13.37,
+    11.64
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_casa_h",
+   "kind": "city",
+   "file": "models/city/serra_casa_h.glb",
+   "bytes": 14493,
+   "triangles": 1288,
+   "size": [
+    8.66,
+    9.92,
+    11.23
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_cascata",
+   "kind": "city",
+   "file": "models/city/serra_cascata.glb",
+   "bytes": 126391,
+   "triangles": 8777,
+   "size": [
+    33.42,
+    25.1,
+    23.6
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_deck",
+   "kind": "city",
+   "file": "models/city/serra_deck.glb",
+   "bytes": 19222,
+   "triangles": 1802,
+   "size": [
+    33.42,
+    19.38,
+    29.03
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_drop_a",
+   "kind": "city",
+   "file": "models/city/serra_drop_a.glb",
+   "bytes": 47317,
+   "triangles": 3340,
+   "size": [
+    33.42,
+    41.12,
+    20.04
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_drop_b",
+   "kind": "city",
+   "file": "models/city/serra_drop_b.glb",
+   "bytes": 50050,
+   "triangles": 3579,
+   "size": [
+    33.43,
+    41.47,
+    20.04
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_flags",
+   "kind": "city",
+   "file": "models/city/serra_flags.glb",
+   "bytes": 7639,
+   "triangles": 352,
+   "size": [
+    25.52,
+    8.6,
+    0.15
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_igreja",
+   "kind": "city",
+   "file": "models/city/serra_igreja.glb",
+   "bytes": 26371,
+   "triangles": 2076,
+   "size": [
+    20,
+    24.5,
+    25
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_knoll",
+   "kind": "city",
+   "file": "models/city/serra_knoll.glb",
+   "bytes": 61724,
+   "triangles": 4062,
+   "size": [
+    17,
+    26.86,
+    28.5
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_knoll_far",
+   "kind": "city",
+   "file": "models/city/serra_knoll_far.glb",
+   "bytes": 40856,
+   "triangles": 2823,
+   "size": [
+    38,
+    53.79,
+    45.3
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_lago",
+   "kind": "city",
+   "file": "models/city/serra_lago.glb",
+   "bytes": 36655,
+   "triangles": 2932,
+   "size": [
+    33.63,
+    14.55,
+    29.03
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_mar_a",
+   "kind": "city",
+   "file": "models/city/serra_mar_a.glb",
+   "bytes": 17535,
+   "triangles": 1724,
+   "size": [
+    18.15,
+    41.55,
+    15.41
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_mar_b",
+   "kind": "city",
+   "file": "models/city/serra_mar_b.glb",
+   "bytes": 27935,
+   "triangles": 2694,
+   "size": [
+    16.15,
+    35.35,
+    15.88
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_mar_c",
+   "kind": "city",
+   "file": "models/city/serra_mar_c.glb",
+   "bytes": 18355,
+   "triangles": 4892,
+   "size": [
+    14.22,
+    50.85,
+    15.48
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_mar_d",
+   "kind": "city",
+   "file": "models/city/serra_mar_d.glb",
+   "bytes": 15228,
+   "triangles": 1362,
+   "size": [
+    20.15,
+    32.25,
+    15.41
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_mar_e",
+   "kind": "city",
+   "file": "models/city/serra_mar_e.glb",
+   "bytes": 32593,
+   "triangles": 3474,
+   "size": [
+    16.15,
+    44.65,
+    15.89
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_mata_down_a",
+   "kind": "city",
+   "file": "models/city/serra_mata_down_a.glb",
+   "bytes": 66459,
+   "triangles": 5052,
+   "size": [
+    33.42,
+    32.93,
+    25.5
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_mata_down_b",
+   "kind": "city",
+   "file": "models/city/serra_mata_down_b.glb",
+   "bytes": 66477,
+   "triangles": 5061,
+   "size": [
+    33.42,
+    32.63,
+    25.24
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_mata_far",
+   "kind": "city",
+   "file": "models/city/serra_mata_far.glb",
+   "bytes": 37003,
+   "triangles": 2752,
+   "size": [
+    39.55,
+    53.14,
+    40
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_mata_up_a",
+   "kind": "city",
+   "file": "models/city/serra_mata_up_a.glb",
+   "bytes": 115709,
+   "triangles": 9140,
+   "size": [
+    35.06,
+    18.79,
+    25.32
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_mata_up_b",
+   "kind": "city",
+   "file": "models/city/serra_mata_up_b.glb",
+   "bytes": 117384,
+   "triangles": 9321,
+   "size": [
+    34.53,
+    19.75,
+    24.54
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_mata_up_c",
+   "kind": "city",
+   "file": "models/city/serra_mata_up_c.glb",
+   "bytes": 118493,
+   "triangles": 9599,
+   "size": [
+    35.03,
+    19.61,
+    24.59
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_mirante",
+   "kind": "city",
+   "file": "models/city/serra_mirante.glb",
+   "bytes": 6204,
+   "triangles": 316,
+   "size": [
+    18.9,
+    9.7,
+    7.09
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_morro_a",
+   "kind": "city",
+   "file": "models/city/serra_morro_a.glb",
+   "bytes": 96752,
+   "triangles": 10090,
+   "size": [
+    34.05,
+    21.98,
+    24.81
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_morro_b",
+   "kind": "city",
+   "file": "models/city/serra_morro_b.glb",
+   "bytes": 100862,
+   "triangles": 10822,
+   "size": [
+    33.78,
+    19.36,
+    24.81
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_morro_c",
+   "kind": "city",
+   "file": "models/city/serra_morro_c.glb",
+   "bytes": 87173,
+   "triangles": 9754,
+   "size": [
+    33.78,
+    24.59,
+    24.88
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_morro_far",
+   "kind": "city",
+   "file": "models/city/serra_morro_far.glb",
+   "bytes": 51955,
+   "triangles": 4049,
+   "size": [
+    38.49,
+    49.32,
+    41.75
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_palacio",
+   "kind": "city",
+   "file": "models/city/serra_palacio.glb",
+   "bytes": 29722,
+   "triangles": 2164,
+   "size": [
+    30,
+    9.63,
+    24
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_pave_leaf",
+   "kind": "city",
+   "file": "models/city/serra_pave_leaf.glb",
+   "bytes": 7963,
+   "triangles": 1402,
+   "size": [
+    3.64,
+    0.24,
+    33.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_pave_old",
+   "kind": "city",
+   "file": "models/city/serra_pave_old.glb",
+   "bytes": 5600,
+   "triangles": 594,
+   "size": [
+    3.64,
+    0.24,
+    33.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_pave_tooth",
+   "kind": "city",
+   "file": "models/city/serra_pave_tooth.glb",
+   "bytes": 6128,
+   "triangles": 762,
+   "size": [
+    3.64,
+    0.24,
+    33.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_placa_a",
+   "kind": "city",
+   "file": "models/city/serra_placa_a.glb",
+   "bytes": 9430,
+   "triangles": 666,
+   "size": [
+    26.34,
+    8.57,
+    0.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_placa_b",
+   "kind": "city",
+   "file": "models/city/serra_placa_b.glb",
+   "bytes": 8910,
+   "triangles": 610,
+   "size": [
+    26.34,
+    8.57,
+    0.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_placa_c",
+   "kind": "city",
+   "file": "models/city/serra_placa_c.glb",
+   "bytes": 9625,
+   "triangles": 676,
+   "size": [
+    26.34,
+    8.57,
+    0.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_portal",
+   "kind": "city",
+   "file": "models/city/serra_portal.glb",
+   "bytes": 87788,
+   "triangles": 6710,
+   "size": [
+    96,
+    64.6,
+    42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_portal_low",
+   "kind": "city",
+   "file": "models/city/serra_portal_low.glb",
+   "bytes": 87532,
+   "triangles": 6671,
+   "size": [
+    82.4,
+    64.61,
+    39.96
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_praca",
+   "kind": "city",
+   "file": "models/city/serra_praca.glb",
+   "bytes": 53757,
+   "triangles": 4056,
+   "size": [
+    18,
+    9.06,
+    20
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_praca_b",
+   "kind": "city",
+   "file": "models/city/serra_praca_b.glb",
+   "bytes": 56251,
+   "triangles": 4310,
+   "size": [
+    18,
+    6.41,
+    20
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_quadra",
+   "kind": "city",
+   "file": "models/city/serra_quadra.glb",
+   "bytes": 9714,
+   "triangles": 1126,
+   "size": [
+    24.3,
+    10,
+    15.45
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_rock_a",
+   "kind": "city",
+   "file": "models/city/serra_rock_a.glb",
+   "bytes": 57354,
+   "triangles": 3758,
+   "size": [
+    33.59,
+    21.17,
+    23.38
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_rock_b",
+   "kind": "city",
+   "file": "models/city/serra_rock_b.glb",
+   "bytes": 61163,
+   "triangles": 4325,
+   "size": [
+    33.7,
+    23.59,
+    23.21
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_rock_c",
+   "kind": "city",
+   "file": "models/city/serra_rock_c.glb",
+   "bytes": 56121,
+   "triangles": 3859,
+   "size": [
+    33.7,
+    21.05,
+    23.1
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_rock_end",
+   "kind": "city",
+   "file": "models/city/serra_rock_end.glb",
+   "bytes": 30381,
+   "triangles": 1890,
+   "size": [
+    64,
+    71.77,
+    43.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_rock_far",
+   "kind": "city",
+   "file": "models/city/serra_rock_far.glb",
+   "bytes": 20048,
+   "triangles": 1239,
+   "size": [
+    33.42,
+    70,
+    33
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_square",
+   "kind": "city",
+   "file": "models/city/serra_square.glb",
+   "bytes": 28159,
+   "triangles": 3520,
+   "size": [
+    66.85,
+    18.2,
+    23.3
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_stall_a",
+   "kind": "city",
+   "file": "models/city/serra_stall_a.glb",
+   "bytes": 5746,
+   "triangles": 492,
+   "size": [
+    3.4,
+    2.8,
+    2.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_stall_b",
+   "kind": "city",
+   "file": "models/city/serra_stall_b.glb",
+   "bytes": 5744,
+   "triangles": 492,
+   "size": [
+    3.4,
+    2.8,
+    2.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_stall_c",
+   "kind": "city",
+   "file": "models/city/serra_stall_c.glb",
+   "bytes": 5910,
+   "triangles": 492,
+   "size": [
+    3.4,
+    2.8,
+    2.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_station",
+   "kind": "city",
+   "file": "models/city/serra_station.glb",
+   "bytes": 18645,
+   "triangles": 1494,
+   "size": [
+    26,
+    12.5,
+    20.55
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_tower_comb",
+   "kind": "city",
+   "file": "models/city/serra_tower_comb.glb",
+   "bytes": 9685,
+   "triangles": 1270,
+   "size": [
+    20.62,
+    54.45,
+    16.62
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_tower_fin",
+   "kind": "city",
+   "file": "models/city/serra_tower_fin.glb",
+   "bytes": 12874,
+   "triangles": 1352,
+   "size": [
+    22.62,
+    71.25,
+    18.62
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_tower_glass",
+   "kind": "city",
+   "file": "models/city/serra_tower_glass.glb",
+   "bytes": 23584,
+   "triangles": 1948,
+   "size": [
+    20.6,
+    101.3,
+    20.6
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_tower_round",
+   "kind": "city",
+   "file": "models/city/serra_tower_round.glb",
+   "bytes": 41366,
+   "triangles": 3958,
+   "size": [
+    18.83,
+    62.7,
+    19.59
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_tower_wave",
+   "kind": "city",
+   "file": "models/city/serra_tower_wave.glb",
+   "bytes": 25630,
+   "triangles": 3116,
+   "size": [
+    32,
+    61.9,
+    16.15
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_tunnel_a",
+   "kind": "city",
+   "file": "models/city/serra_tunnel_a.glb",
+   "bytes": 12169,
+   "triangles": 1472,
+   "size": [
+    26.24,
+    9.57,
+    33.52
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_tunnel_b",
+   "kind": "city",
+   "file": "models/city/serra_tunnel_b.glb",
+   "bytes": 13256,
+   "triangles": 1604,
+   "size": [
+    26.52,
+    9.6,
+    33.52
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_vao_a",
+   "kind": "city",
+   "file": "models/city/serra_vao_a.glb",
+   "bytes": 5954,
+   "triangles": 376,
+   "size": [
+    2.82,
+    3.2,
+    6.13
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_vao_b",
+   "kind": "city",
+   "file": "models/city/serra_vao_b.glb",
+   "bytes": 12506,
+   "triangles": 706,
+   "size": [
+    2.82,
+    3.12,
+    2.51
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_vao_c",
+   "kind": "city",
+   "file": "models/city/serra_vao_c.glb",
+   "bytes": 16372,
+   "triangles": 1024,
+   "size": [
+    3.28,
+    3.2,
+    6.13
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_verge",
+   "kind": "city",
+   "file": "models/city/serra_verge.glb",
+   "bytes": 5920,
+   "triangles": 594,
+   "size": [
+    3.64,
+    0.24,
+    33.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_viaduct",
+   "kind": "city",
+   "file": "models/city/serra_viaduct.glb",
+   "bytes": 21047,
+   "triangles": 4236,
+   "size": [
+    29.94,
+    52.6,
+    68.45
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_villa_a",
+   "kind": "city",
+   "file": "models/city/serra_villa_a.glb",
+   "bytes": 51289,
+   "triangles": 3781,
+   "size": [
+    20.69,
+    4.4,
+    17.01
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_villa_b",
+   "kind": "city",
+   "file": "models/city/serra_villa_b.glb",
+   "bytes": 49633,
+   "triangles": 3577,
+   "size": [
+    20.62,
+    8.06,
+    17.01
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "serra_wire",
+   "kind": "city",
+   "file": "models/city/serra_wire.glb",
+   "bytes": 9036,
+   "triangles": 808,
+   "size": [
+    144.01,
+    36.45,
+    5.1
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "sign_hanging",
    "kind": "city",
    "file": "models/city/sign_hanging.glb",
-   "bytes": 6096,
+   "bytes": 2711,
    "triangles": 112,
    "size": [
     1.46,
@@ -3415,8 +5914,8 @@
    "id": "sign_post",
    "kind": "city",
    "file": "models/city/sign_post.glb",
-   "bytes": 5164,
-   "triangles": 68,
+   "bytes": 3743,
+   "triangles": 160,
    "size": [
     0.95,
     3.13,
@@ -3432,7 +5931,7 @@
    "id": "sign_roof",
    "kind": "city",
    "file": "models/city/sign_roof.glb",
-   "bytes": 12144,
+   "bytes": 4387,
    "triangles": 278,
    "size": [
     7.2,
@@ -3449,7 +5948,7 @@
    "id": "sign_stump",
    "kind": "city",
    "file": "models/city/sign_stump.glb",
-   "bytes": 6256,
+   "bytes": 3363,
    "triangles": 96,
    "size": [
     0.2,
@@ -3466,7 +5965,7 @@
    "id": "skyline_mid",
    "kind": "city",
    "file": "models/city/skyline_mid.glb",
-   "bytes": 35840,
+   "bytes": 10694,
    "triangles": 782,
    "size": [
     59.75,
@@ -3480,10 +5979,27 @@
    "source": "generated"
   },
   {
+   "id": "skyline_serra",
+   "kind": "city",
+   "file": "models/city/skyline_serra.glb",
+   "bytes": 14735,
+   "triangles": 1408,
+   "size": [
+    35.9,
+    95.04,
+    128.29
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "skyline_tall",
    "kind": "city",
    "file": "models/city/skyline_tall.glb",
-   "bytes": 39484,
+   "bytes": 11693,
    "triangles": 920,
    "size": [
     57.03,
@@ -3500,7 +6016,7 @@
    "id": "snack_box",
    "kind": "city",
    "file": "models/city/snack_box.glb",
-   "bytes": 71640,
+   "bytes": 12989,
    "triangles": 2200,
    "size": [
     1.07,
@@ -3517,7 +6033,7 @@
    "id": "soda_fizz",
    "kind": "city",
    "file": "models/city/soda_fizz.glb",
-   "bytes": 57224,
+   "bytes": 12655,
    "triangles": 2000,
    "size": [
     1.03,
@@ -3534,7 +6050,7 @@
    "id": "soda_volta",
    "kind": "city",
    "file": "models/city/soda_volta.glb",
-   "bytes": 29488,
+   "bytes": 7545,
    "triangles": 602,
    "size": [
     0.99,
@@ -3551,7 +6067,7 @@
    "id": "start_gate",
    "kind": "city",
    "file": "models/city/start_gate.glb",
-   "bytes": 9956,
+   "bytes": 2659,
    "triangles": 150,
    "size": [
     22.4,
@@ -3568,7 +6084,7 @@
    "id": "stone_chunk",
    "kind": "city",
    "file": "models/city/stone_chunk.glb",
-   "bytes": 2664,
+   "bytes": 1220,
    "triangles": 12,
    "size": [
     0.38,
@@ -3582,15 +6098,151 @@
    "source": "generated"
   },
   {
+   "id": "strada_l0",
+   "kind": "city",
+   "file": "models/city/strada_l0.glb",
+   "bytes": 3184,
+   "triangles": 220,
+   "size": [
+    4.19,
+    0.24,
+    33.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "strada_l1",
+   "kind": "city",
+   "file": "models/city/strada_l1.glb",
+   "bytes": 3162,
+   "triangles": 220,
+   "size": [
+    4.19,
+    0.24,
+    33.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "strada_l2",
+   "kind": "city",
+   "file": "models/city/strada_l2.glb",
+   "bytes": 3359,
+   "triangles": 240,
+   "size": [
+    4.19,
+    0.24,
+    33.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "strada_l3",
+   "kind": "city",
+   "file": "models/city/strada_l3.glb",
+   "bytes": 3134,
+   "triangles": 220,
+   "size": [
+    4.19,
+    0.24,
+    33.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "strada_r0",
+   "kind": "city",
+   "file": "models/city/strada_r0.glb",
+   "bytes": 3077,
+   "triangles": 220,
+   "size": [
+    4.19,
+    0.24,
+    33.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "strada_r1",
+   "kind": "city",
+   "file": "models/city/strada_r1.glb",
+   "bytes": 3065,
+   "triangles": 220,
+   "size": [
+    4.19,
+    0.24,
+    33.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "strada_r2",
+   "kind": "city",
+   "file": "models/city/strada_r2.glb",
+   "bytes": 3234,
+   "triangles": 240,
+   "size": [
+    4.19,
+    0.24,
+    33.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "strada_r3",
+   "kind": "city",
+   "file": "models/city/strada_r3.glb",
+   "bytes": 3044,
+   "triangles": 220,
+   "size": [
+    4.19,
+    0.24,
+    33.42
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "street_bench",
    "kind": "city",
    "file": "models/city/street_bench.glb",
-   "bytes": 6268,
-   "triangles": 108,
+   "bytes": 4881,
+   "triangles": 300,
    "size": [
     1.8,
-    0.84,
-    0.43
+    0.87,
+    0.56
    ],
    "tags": [
     "city"
@@ -3602,7 +6254,7 @@
    "id": "street_tree",
    "kind": "city",
    "file": "models/city/street_tree.glb",
-   "bytes": 87236,
+   "bytes": 62369,
    "triangles": 3131,
    "size": [
     5.3,
@@ -3616,10 +6268,95 @@
    "source": "generated"
   },
   {
+   "id": "tempio",
+   "kind": "city",
+   "file": "models/city/tempio.glb",
+   "bytes": 46366,
+   "triangles": 6602,
+   "size": [
+    17.02,
+    18.7,
+    17.65
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "terme_aula",
+   "kind": "city",
+   "file": "models/city/terme_aula.glb",
+   "bytes": 42954,
+   "triangles": 4190,
+   "size": [
+    33.85,
+    20.2,
+    15.6
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "torre",
+   "kind": "city",
+   "file": "models/city/torre.glb",
+   "bytes": 7080,
+   "triangles": 744,
+   "size": [
+    8.85,
+    16.93,
+    8.72
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "torre_tonda",
+   "kind": "city",
+   "file": "models/city/torre_tonda.glb",
+   "bytes": 8753,
+   "triangles": 2900,
+   "size": [
+    15.91,
+    51.3,
+    15.83
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "torre_vetro",
+   "kind": "city",
+   "file": "models/city/torre_vetro.glb",
+   "bytes": 4010,
+   "triangles": 382,
+   "size": [
+    20.41,
+    69.45,
+    18.77
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
    "id": "traffic_cone",
    "kind": "city",
    "file": "models/city/traffic_cone.glb",
-   "bytes": 9896,
+   "bytes": 3898,
    "triangles": 252,
    "size": [
     0.42,
@@ -3636,7 +6373,7 @@
    "id": "traffic_light",
    "kind": "city",
    "file": "models/city/traffic_light.glb",
-   "bytes": 37972,
+   "bytes": 12689,
    "triangles": 1672,
    "size": [
     7.67,
@@ -3653,7 +6390,7 @@
    "id": "traffic_wheel",
    "kind": "city",
    "file": "models/city/traffic_wheel.glb",
-   "bytes": 19272,
+   "bytes": 6993,
    "triangles": 752,
    "size": [
     1.2,
@@ -3670,7 +6407,7 @@
    "id": "tree_blossom",
    "kind": "city",
    "file": "models/city/tree_blossom.glb",
-   "bytes": 91268,
+   "bytes": 67413,
    "triangles": 4030,
    "size": [
     6.12,
@@ -3687,7 +6424,7 @@
    "id": "tree_blossom_b",
    "kind": "city",
    "file": "models/city/tree_blossom_b.glb",
-   "bytes": 74376,
+   "bytes": 55551,
    "triangles": 3196,
    "size": [
     6.23,
@@ -3704,7 +6441,7 @@
    "id": "tree_maple",
    "kind": "city",
    "file": "models/city/tree_maple.glb",
-   "bytes": 70680,
+   "bytes": 53022,
    "triangles": 3102,
    "size": [
     6.45,
@@ -3721,7 +6458,7 @@
    "id": "tree_maple_b",
    "kind": "city",
    "file": "models/city/tree_maple_b.glb",
-   "bytes": 68072,
+   "bytes": 51055,
    "triangles": 2954,
    "size": [
     4.91,
@@ -3738,7 +6475,7 @@
    "id": "tree_palm",
    "kind": "city",
    "file": "models/city/tree_palm.glb",
-   "bytes": 33576,
+   "bytes": 24392,
    "triangles": 1152,
    "size": [
     3.83,
@@ -3755,7 +6492,7 @@
    "id": "tree_palm_b",
    "kind": "city",
    "file": "models/city/tree_palm_b.glb",
-   "bytes": 33760,
+   "bytes": 24448,
    "triangles": 1152,
    "size": [
     4.07,
@@ -3772,7 +6509,7 @@
    "id": "tree_pine",
    "kind": "city",
    "file": "models/city/tree_pine.glb",
-   "bytes": 16292,
+   "bytes": 10451,
    "triangles": 444,
    "size": [
     5.16,
@@ -3789,7 +6526,7 @@
    "id": "tree_pine_b",
    "kind": "city",
    "file": "models/city/tree_pine_b.glb",
-   "bytes": 16304,
+   "bytes": 10437,
    "triangles": 444,
    "size": [
     5.04,
@@ -3806,7 +6543,7 @@
    "id": "tree_pit",
    "kind": "city",
    "file": "models/city/tree_pit.glb",
-   "bytes": 15472,
+   "bytes": 5898,
    "triangles": 430,
    "size": [
     1.38,
@@ -3823,7 +6560,7 @@
    "id": "tree_plane",
    "kind": "city",
    "file": "models/city/tree_plane.glb",
-   "bytes": 86716,
+   "bytes": 67211,
    "triangles": 3813,
    "size": [
     6.51,
@@ -3840,7 +6577,7 @@
    "id": "tree_plane_b",
    "kind": "city",
    "file": "models/city/tree_plane_b.glb",
-   "bytes": 88300,
+   "bytes": 67707,
    "triangles": 3912,
    "size": [
     5.37,
@@ -3857,7 +6594,7 @@
    "id": "tree_round",
    "kind": "city",
    "file": "models/city/tree_round.glb",
-   "bytes": 62380,
+   "bytes": 49019,
    "triangles": 2668,
    "size": [
     5.4,
@@ -3874,7 +6611,7 @@
    "id": "tree_round_b",
    "kind": "city",
    "file": "models/city/tree_round_b.glb",
-   "bytes": 54084,
+   "bytes": 42374,
    "triangles": 2289,
    "size": [
     4.78,
@@ -3891,7 +6628,7 @@
    "id": "tree_tall",
    "kind": "city",
    "file": "models/city/tree_tall.glb",
-   "bytes": 49852,
+   "bytes": 35558,
    "triangles": 2191,
    "size": [
     3.93,
@@ -3908,7 +6645,7 @@
    "id": "tree_tall_b",
    "kind": "city",
    "file": "models/city/tree_tall_b.glb",
-   "bytes": 49544,
+   "bytes": 35215,
    "triangles": 2184,
    "size": [
     3.95,
@@ -3925,7 +6662,7 @@
    "id": "tunnel_20m",
    "kind": "city",
    "file": "models/city/tunnel_20m.glb",
-   "bytes": 12724,
+   "bytes": 3065,
    "triangles": 200,
    "size": [
     18,
@@ -3942,12 +6679,12 @@
    "id": "tyre_black",
    "kind": "city",
    "file": "models/city/tyre_black.glb",
-   "bytes": 8456,
-   "triangles": 236,
+   "bytes": 5869,
+   "triangles": 370,
    "size": [
-    0.61,
+    0.63,
     0.21,
-    0.63
+    0.64
    ],
    "tags": [
     "city"
@@ -3959,12 +6696,12 @@
    "id": "tyre_red",
    "kind": "city",
    "file": "models/city/tyre_red.glb",
-   "bytes": 8452,
-   "triangles": 236,
+   "bytes": 5598,
+   "triangles": 314,
    "size": [
-    0.61,
+    0.63,
     0.21,
-    0.63
+    0.64
    ],
    "tags": [
     "city"
@@ -3976,12 +6713,29 @@
    "id": "tyre_stack",
    "kind": "city",
    "file": "models/city/tyre_stack.glb",
-   "bytes": 22968,
-   "triangles": 944,
+   "bytes": 7621,
+   "triangles": 776,
    "size": [
-    0.61,
-    0.87,
-    0.63
+    0.63,
+    0.86,
+    0.64
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "tyre_stack_red",
+   "kind": "city",
+   "file": "models/city/tyre_stack_red.glb",
+   "bytes": 7618,
+   "triangles": 776,
+   "size": [
+    0.63,
+    0.86,
+    0.64
    ],
    "tags": [
     "city"
@@ -3993,12 +6747,12 @@
    "id": "tyre_wall",
    "kind": "city",
    "file": "models/city/tyre_wall.glb",
-   "bytes": 67976,
-   "triangles": 4140,
+   "bytes": 24155,
+   "triangles": 4656,
    "size": [
     3.83,
     0.86,
-    0.68
+    0.69
    ],
    "tags": [
     "city"
@@ -4010,12 +6764,63 @@
    "id": "tyre_white",
    "kind": "city",
    "file": "models/city/tyre_white.glb",
-   "bytes": 8448,
-   "triangles": 236,
+   "bytes": 5599,
+   "triangles": 314,
    "size": [
-    0.61,
+    0.63,
     0.21,
-    0.63
+    0.64
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "ufficio_pietra",
+   "kind": "city",
+   "file": "models/city/ufficio_pietra.glb",
+   "bytes": 6379,
+   "triangles": 1554,
+   "size": [
+    26.74,
+    25.6,
+    14.8
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "varco",
+   "kind": "city",
+   "file": "models/city/varco.glb",
+   "bytes": 4692,
+   "triangles": 290,
+   "size": [
+    3.48,
+    3.1,
+    3.41
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "vasi",
+   "kind": "city",
+   "file": "models/city/vasi.glb",
+   "bytes": 16130,
+   "triangles": 1193,
+   "size": [
+    3.19,
+    1.87,
+    1.3
    ],
    "tags": [
     "city"
@@ -4027,12 +6832,63 @@
    "id": "vending",
    "kind": "city",
    "file": "models/city/vending.glb",
-   "bytes": 8516,
+   "bytes": 2418,
    "triangles": 108,
    "size": [
-    4.01,
+    3.72,
     2.23,
     1.2
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "villa_a",
+   "kind": "city",
+   "file": "models/city/villa_a.glb",
+   "bytes": 24016,
+   "triangles": 3363,
+   "size": [
+    22,
+    17.51,
+    14.38
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "villa_cancello",
+   "kind": "city",
+   "file": "models/city/villa_cancello.glb",
+   "bytes": 11479,
+   "triangles": 1068,
+   "size": [
+    16.71,
+    6.39,
+    2.05
+   ],
+   "tags": [
+    "city"
+   ],
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "villa_muro",
+   "kind": "city",
+   "file": "models/city/villa_muro.glb",
+   "bytes": 13815,
+   "triangles": 1246,
+   "size": [
+    18.87,
+    3.58,
+    3.57
    ],
    "tags": [
     "city"
@@ -4044,7 +6900,7 @@
    "id": "water_orange",
    "kind": "city",
    "file": "models/city/water_orange.glb",
-   "bytes": 8760,
+   "bytes": 3242,
    "triangles": 174,
    "size": [
     1.5,
@@ -4061,7 +6917,7 @@
    "id": "water_white",
    "kind": "city",
    "file": "models/city/water_white.glb",
-   "bytes": 8756,
+   "bytes": 3234,
    "triangles": 174,
    "size": [
     1.5,
@@ -4078,7 +6934,7 @@
    "id": "yard",
    "kind": "city",
    "file": "models/city/yard.glb",
-   "bytes": 61688,
+   "bytes": 15149,
    "triangles": 2054,
    "size": [
     12.06,
@@ -4095,7 +6951,7 @@
    "id": "yard_small",
    "kind": "city",
    "file": "models/city/yard_small.glb",
-   "bytes": 43284,
+   "bytes": 11142,
    "triangles": 1368,
    "size": [
     6.46,
@@ -4112,7 +6968,7 @@
    "id": "yard_town",
    "kind": "city",
    "file": "models/city/yard_town.glb",
-   "bytes": 67012,
+   "bytes": 11906,
    "triangles": 2290,
    "size": [
     26.06,
@@ -4129,7 +6985,7 @@
    "id": "yard_wide",
    "kind": "city",
    "file": "models/city/yard_wide.glb",
-   "bytes": 79564,
+   "bytes": 16332,
    "triangles": 2724,
    "size": [
     18.06,
@@ -4146,7 +7002,7 @@
    "id": "shop_arcade",
    "kind": "shop",
    "file": "models/shops/shop_arcade.glb",
-   "bytes": 223872,
+   "bytes": 52377,
    "triangles": 10458,
    "size": [
     6.6,
@@ -4163,7 +7019,7 @@
    "id": "shop_bakery",
    "kind": "shop",
    "file": "models/shops/shop_bakery.glb",
-   "bytes": 208700,
+   "bytes": 69049,
    "triangles": 9790,
    "size": [
     4.44,
@@ -4180,7 +7036,7 @@
    "id": "shop_barber",
    "kind": "shop",
    "file": "models/shops/shop_barber.glb",
-   "bytes": 114644,
+   "bytes": 50738,
    "triangles": 6048,
    "size": [
     4.48,
@@ -4197,7 +7053,7 @@
    "id": "shop_books",
    "kind": "shop",
    "file": "models/shops/shop_books.glb",
-   "bytes": 273760,
+   "bytes": 92125,
    "triangles": 12282,
    "size": [
     4.44,
@@ -4214,7 +7070,7 @@
    "id": "shop_cafe",
    "kind": "shop",
    "file": "models/shops/shop_cafe.glb",
-   "bytes": 206960,
+   "bytes": 88959,
    "triangles": 10850,
    "size": [
     6.64,
@@ -4231,7 +7087,7 @@
    "id": "shop_club",
    "kind": "shop",
    "file": "models/shops/shop_club.glb",
-   "bytes": 139476,
+   "bytes": 47939,
    "triangles": 8138,
    "size": [
     6.6,
@@ -4248,7 +7104,7 @@
    "id": "shop_corner",
    "kind": "shop",
    "file": "models/shops/shop_corner.glb",
-   "bytes": 272728,
+   "bytes": 70818,
    "triangles": 13738,
    "size": [
     6.6,
@@ -4265,7 +7121,7 @@
    "id": "shop_diner",
    "kind": "shop",
    "file": "models/shops/shop_diner.glb",
-   "bytes": 204052,
+   "bytes": 89206,
    "triangles": 10902,
    "size": [
     6.71,
@@ -4282,7 +7138,7 @@
    "id": "shop_entry",
    "kind": "shop",
    "file": "models/shops/shop_entry.glb",
-   "bytes": 37008,
+   "bytes": 14827,
    "triangles": 1916,
    "size": [
     2.2,
@@ -4299,7 +7155,7 @@
    "id": "shop_flowers",
    "kind": "shop",
    "file": "models/shops/shop_flowers.glb",
-   "bytes": 438072,
+   "bytes": 123169,
    "triangles": 17246,
    "size": [
     4.4,
@@ -4316,7 +7172,7 @@
    "id": "shop_garage",
    "kind": "shop",
    "file": "models/shops/shop_garage.glb",
-   "bytes": 126508,
+   "bytes": 44073,
    "triangles": 8084,
    "size": [
     5.4,
@@ -4333,7 +7189,7 @@
    "id": "shop_hifi",
    "kind": "shop",
    "file": "models/shops/shop_hifi.glb",
-   "bytes": 412712,
+   "bytes": 101037,
    "triangles": 17948,
    "size": [
     4.4,
@@ -4350,7 +7206,7 @@
    "id": "shop_hotel",
    "kind": "shop",
    "file": "models/shops/shop_hotel.glb",
-   "bytes": 158024,
+   "bytes": 64612,
    "triangles": 8422,
    "size": [
     6.6,
@@ -4367,7 +7223,7 @@
    "id": "shop_laundrette",
    "kind": "shop",
    "file": "models/shops/shop_laundrette.glb",
-   "bytes": 81824,
+   "bytes": 35168,
    "triangles": 4768,
    "size": [
     6.6,
@@ -4384,7 +7240,7 @@
    "id": "shop_office",
    "kind": "shop",
    "file": "models/shops/shop_office.glb",
-   "bytes": 86364,
+   "bytes": 40710,
    "triangles": 5632,
    "size": [
     6.6,
@@ -4401,7 +7257,7 @@
    "id": "shop_pawn",
    "kind": "shop",
    "file": "models/shops/shop_pawn.glb",
-   "bytes": 127632,
+   "bytes": 43922,
    "triangles": 6702,
    "size": [
     4.4,
@@ -4418,7 +7274,7 @@
    "id": "shop_pharmacy",
    "kind": "shop",
    "file": "models/shops/shop_pharmacy.glb",
-   "bytes": 195864,
+   "bytes": 71267,
    "triangles": 8696,
    "size": [
     4.4,
@@ -4435,7 +7291,7 @@
    "id": "shop_phones",
    "kind": "shop",
    "file": "models/shops/shop_phones.glb",
-   "bytes": 115804,
+   "bytes": 36082,
    "triangles": 5882,
    "size": [
     4.4,
@@ -4452,7 +7308,7 @@
    "id": "shop_pizza",
    "kind": "shop",
    "file": "models/shops/shop_pizza.glb",
-   "bytes": 111144,
+   "bytes": 54387,
    "triangles": 6282,
    "size": [
     4.4,
@@ -4469,7 +7325,7 @@
    "id": "shop_records",
    "kind": "shop",
    "file": "models/shops/shop_records.glb",
-   "bytes": 98180,
+   "bytes": 43812,
    "triangles": 6014,
    "size": [
     4.4,
@@ -4486,7 +7342,7 @@
    "id": "shop_shutter_a",
    "kind": "shop",
    "file": "models/shops/shop_shutter_a.glb",
-   "bytes": 13512,
+   "bytes": 3505,
    "triangles": 458,
    "size": [
     4.4,
@@ -4503,7 +7359,7 @@
    "id": "shop_shutter_b",
    "kind": "shop",
    "file": "models/shops/shop_shutter_b.glb",
-   "bytes": 27616,
+   "bytes": 11036,
    "triangles": 1614,
    "size": [
     4.4,
@@ -4520,7 +7376,7 @@
    "id": "shop_sneakers",
    "kind": "shop",
    "file": "models/shops/shop_sneakers.glb",
-   "bytes": 147104,
+   "bytes": 44527,
    "triangles": 7798,
    "size": [
     6.6,
@@ -4537,7 +7393,7 @@
    "id": "shop_tattoo",
    "kind": "shop",
    "file": "models/shops/shop_tattoo.glb",
-   "bytes": 53456,
+   "bytes": 22514,
    "triangles": 3196,
    "size": [
     4.45,
@@ -4554,7 +7410,7 @@
    "id": "shop_tea",
    "kind": "shop",
    "file": "models/shops/shop_tea.glb",
-   "bytes": 92528,
+   "bytes": 42685,
    "triangles": 4862,
    "size": [
     4.4,
@@ -4571,7 +7427,7 @@
    "id": "shop_tyres",
    "kind": "shop",
    "file": "models/shops/shop_tyres.glb",
-   "bytes": 326368,
+   "bytes": 68795,
    "triangles": 14028,
    "size": [
     6.6,
@@ -4588,7 +7444,7 @@
    "id": "traffic_ambulance",
    "kind": "traffic",
    "file": "models/traffic/traffic_ambulance.glb",
-   "bytes": 247408,
+   "bytes": 111256,
    "triangles": 24264,
    "size": [
     2.21,
@@ -4634,7 +7490,7 @@
    "id": "traffic_bus",
    "kind": "traffic",
    "file": "models/traffic/traffic_bus.glb",
-   "bytes": 253028,
+   "bytes": 105540,
    "triangles": 26810,
    "size": [
     2.65,
@@ -4675,7 +7531,7 @@
    "id": "traffic_city",
    "kind": "traffic",
    "file": "models/traffic/traffic_city.glb",
-   "bytes": 204600,
+   "bytes": 94861,
    "triangles": 18370,
    "size": [
     1.79,
@@ -4721,7 +7577,7 @@
    "id": "traffic_coupe",
    "kind": "traffic",
    "file": "models/traffic/traffic_coupe.glb",
-   "bytes": 193772,
+   "bytes": 87922,
    "triangles": 18678,
    "size": [
     1.95,
@@ -4767,7 +7623,7 @@
    "id": "traffic_estate",
    "kind": "traffic",
    "file": "models/traffic/traffic_estate.glb",
-   "bytes": 226872,
+   "bytes": 104569,
    "triangles": 20684,
    "size": [
     2.04,
@@ -4813,7 +7669,7 @@
    "id": "traffic_hatch",
    "kind": "traffic",
    "file": "models/traffic/traffic_hatch.glb",
-   "bytes": 203156,
+   "bytes": 95032,
    "triangles": 18870,
    "size": [
     1.98,
@@ -4859,7 +7715,7 @@
    "id": "traffic_parcel",
    "kind": "traffic",
    "file": "models/traffic/traffic_parcel.glb",
-   "bytes": 212184,
+   "bytes": 96351,
    "triangles": 21001,
    "size": [
     2.21,
@@ -4905,7 +7761,7 @@
    "id": "traffic_parcel_b",
    "kind": "traffic",
    "file": "models/traffic/traffic_parcel_b.glb",
-   "bytes": 223892,
+   "bytes": 97538,
    "triangles": 21968,
    "size": [
     2.21,
@@ -4922,7 +7778,7 @@
    "id": "traffic_pickup",
    "kind": "traffic",
    "file": "models/traffic/traffic_pickup.glb",
-   "bytes": 222372,
+   "bytes": 100722,
    "triangles": 20500,
    "size": [
     2.07,
@@ -4968,7 +7824,7 @@
    "id": "traffic_police",
    "kind": "traffic",
    "file": "models/traffic/traffic_police.glb",
-   "bytes": 232584,
+   "bytes": 106766,
    "triangles": 20916,
    "size": [
     2.04,
@@ -5014,7 +7870,7 @@
    "id": "traffic_saloon",
    "kind": "traffic",
    "file": "models/traffic/traffic_saloon.glb",
-   "bytes": 206392,
+   "bytes": 93958,
    "triangles": 18874,
    "size": [
     2.04,
@@ -5060,7 +7916,7 @@
    "id": "traffic_suv",
    "kind": "traffic",
    "file": "models/traffic/traffic_suv.glb",
-   "bytes": 222136,
+   "bytes": 101945,
    "triangles": 20234,
    "size": [
     2.1,
@@ -5106,7 +7962,7 @@
    "id": "traffic_taxi",
    "kind": "traffic",
    "file": "models/traffic/traffic_taxi.glb",
-   "bytes": 222568,
+   "bytes": 102200,
    "triangles": 20474,
    "size": [
     2,
@@ -5152,7 +8008,7 @@
    "id": "traffic_truck",
    "kind": "traffic",
    "file": "models/traffic/traffic_truck.glb",
-   "bytes": 249936,
+   "bytes": 103949,
    "triangles": 24436,
    "size": [
     2.41,
@@ -5198,7 +8054,7 @@
    "id": "traffic_truck_b",
    "kind": "traffic",
    "file": "models/traffic/traffic_truck_b.glb",
-   "bytes": 265340,
+   "bytes": 106792,
    "triangles": 26350,
    "size": [
     2.41,
@@ -5215,7 +8071,7 @@
    "id": "traffic_van",
    "kind": "traffic",
    "file": "models/traffic/traffic_van.glb",
-   "bytes": 213772,
+   "bytes": 92617,
    "triangles": 19558,
    "size": [
     1.68,
@@ -5261,7 +8117,7 @@
    "id": "traffic_wheels",
    "kind": "traffic",
    "file": "models/traffic/traffic_wheels.glb",
-   "bytes": 50772,
+   "bytes": 18573,
    "triangles": 4376,
    "size": [
     1.03,
@@ -5278,7 +8134,7 @@
    "id": "barrel_03",
    "kind": "prop",
    "file": "models/props/barrel_03.glb",
-   "bytes": 88844,
+   "bytes": 81345,
    "triangles": 1473,
    "size": [
     0.63,
@@ -5298,7 +8154,7 @@
    "id": "concrete_road_barrier",
    "kind": "prop",
    "file": "models/props/concrete_road_barrier.glb",
-   "bytes": 101556,
+   "bytes": 99072,
    "triangles": 1500,
    "size": [
     1.54,
@@ -5318,7 +8174,7 @@
    "id": "concrete_road_barrier_02",
    "kind": "prop",
    "file": "models/props/concrete_road_barrier_02.glb",
-   "bytes": 123876,
+   "bytes": 121230,
    "triangles": 1500,
    "size": [
     1.56,
@@ -5338,7 +8194,7 @@
    "id": "covered_car",
    "kind": "prop",
    "file": "models/props/covered_car.glb",
-   "bytes": 139900,
+   "bytes": 117347,
    "triangles": 3993,
    "size": [
     1.79,
@@ -5365,7 +8221,7 @@
    "id": "fire_hydrant",
    "kind": "prop",
    "file": "models/props/fire_hydrant.glb",
-   "bytes": 190036,
+   "bytes": 177298,
    "triangles": 3322,
    "size": [
     0.87,
@@ -5397,7 +8253,7 @@
    "id": "metal_trash_can",
    "kind": "prop",
    "file": "models/props/metal_trash_can.glb",
-   "bytes": 268548,
+   "bytes": 252354,
    "triangles": 2504,
    "size": [
     1.78,
@@ -5427,7 +8283,7 @@
    "id": "modular_chainlink_fence",
    "kind": "prop",
    "file": "models/props/modular_chainlink_fence.glb",
-   "bytes": 631168,
+   "bytes": 525537,
    "triangles": 12109,
    "size": [
     8.11,
@@ -5470,7 +8326,7 @@
    "id": "modular_electricity_poles",
    "kind": "prop",
    "file": "models/props/modular_electricity_poles.glb",
-   "bytes": 804748,
+   "bytes": 581518,
    "triangles": 25756,
    "size": [
     13.11,
@@ -5595,7 +8451,7 @@
    "id": "modular_factory_facade",
    "kind": "prop",
    "file": "models/props/modular_factory_facade.glb",
-   "bytes": 1964956,
+   "bytes": 1227549,
    "triangles": 59818,
    "size": [
     53.33,
@@ -5809,7 +8665,7 @@
    "id": "modular_street_seating",
    "kind": "prop",
    "file": "models/props/modular_street_seating.glb",
-   "bytes": 418500,
+   "bytes": 359468,
    "triangles": 10618,
    "size": [
     4.34,
@@ -5847,7 +8703,7 @@
    "id": "modular_urban_apartments_facade",
    "kind": "prop",
    "file": "models/props/modular_urban_apartments_facade.glb",
-   "bytes": 1345364,
+   "bytes": 750050,
    "triangles": 60082,
    "size": [
     51.53,
@@ -6016,7 +8872,7 @@
    "id": "old_tyre",
    "kind": "prop",
    "file": "models/props/old_tyre.glb",
-   "bytes": 105764,
+   "bytes": 99853,
    "triangles": 1500,
    "size": [
     0.6,
@@ -6036,7 +8892,7 @@
    "id": "street_lamp_01",
    "kind": "prop",
    "file": "models/props/street_lamp_01.glb",
-   "bytes": 84808,
+   "bytes": 75903,
    "triangles": 3163,
    "size": [
     0.7,
@@ -6056,7 +8912,7 @@
    "id": "street_lamp_02",
    "kind": "prop",
    "file": "models/props/street_lamp_02.glb",
-   "bytes": 96192,
+   "bytes": 86639,
    "triangles": 3151,
    "size": [
     0.38,
@@ -6076,7 +8932,7 @@
    "id": "tool_cart",
    "kind": "prop",
    "file": "models/props/tool_cart.glb",
-   "bytes": 158996,
+   "bytes": 144668,
    "triangles": 4994,
    "size": [
     1.27,
@@ -6096,7 +8952,7 @@
    "id": "trashbag",
    "kind": "prop",
    "file": "models/props/trashbag.glb",
-   "bytes": 97640,
+   "bytes": 95501,
    "triangles": 1200,
    "size": [
     0.53,
@@ -6116,7 +8972,7 @@
    "id": "utility_box_01",
    "kind": "prop",
    "file": "models/props/utility_box_01.glb",
-   "bytes": 87328,
+   "bytes": 77554,
    "triangles": 2000,
    "size": [
     0.52,
@@ -6136,7 +8992,7 @@
    "id": "utility_box_02",
    "kind": "prop",
    "file": "models/props/utility_box_02.glb",
-   "bytes": 91048,
+   "bytes": 82541,
    "triangles": 2000,
    "size": [
     0.92,
@@ -6667,7 +9523,7 @@
   },
   "plaster": {
    "set": "grey_plaster",
-   "damp": 0.35,
+   "damp": 0.085,
    "tint": "#e8dcc6"
   },
   "shutter": {
@@ -6772,6 +9628,69 @@
    "color": "windows/panes_8x4.webp",
    "emissive": "windows/panes_8x4.webp",
    "glow": 0.62
+  },
+  "wash_white": {
+   "set": "grey_plaster",
+   "damp": 0.05,
+   "tint": "#fff6ea",
+   "lift": 1.5
+  },
+  "wash_ochre": {
+   "set": "grey_plaster",
+   "damp": 0.08,
+   "tint": "#f0a63e"
+  },
+  "wash_rose": {
+   "set": "grey_plaster",
+   "damp": 0.08,
+   "tint": "#ec8078"
+  },
+  "wash_blue": {
+   "set": "grey_plaster",
+   "damp": 0.08,
+   "tint": "#6c9fe0"
+  },
+  "wash_green": {
+   "set": "grey_plaster",
+   "damp": 0.08,
+   "tint": "#83bf8c"
+  },
+  "wash_red": {
+   "set": "grey_plaster",
+   "damp": 0.08,
+   "tint": "#cf5238"
+  },
+  "wash_lilac": {
+   "set": "grey_plaster",
+   "damp": 0.08,
+   "tint": "#b290d6"
+  },
+  "wash_teal": {
+   "set": "grey_plaster",
+   "damp": 0.08,
+   "tint": "#4bb3ac"
+  },
+  "granite": {
+   "set": "concrete_wall_008",
+   "damp": 0.35,
+   "tint": "#b8aab6",
+   "lift": 2
+  },
+  "mosaic_light": {
+   "set": "concrete_pavers",
+   "ground": "sidewalk",
+   "tint": "#fff4e2",
+   "lift": 3
+  },
+  "mosaic_dark": {
+   "set": "concrete_pavers",
+   "ground": "sidewalk",
+   "tint": "#3a3642"
+  },
+  "pave_cobble": {
+   "set": "cobblestone_embedded_asphalt",
+   "ground": "sidewalk",
+   "tint": "#e2d3c6"
   }
  },
  "fit": {
@@ -6970,7 +9889,7 @@
     0
    ],
    [
-    "covered_car",
+    "parked_coupe",
     0,
     2,
     0,
@@ -7300,6 +10219,178 @@
     1.06,
     0.48,
     0.97
+   ]
+  ],
+  "serra_tower_comb": [
+   [
+    "shop_diner",
+    -6.1,
+    0,
+    0,
+    0
+   ],
+   [
+    "shop_phones",
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    "shop_office",
+    6.1,
+    0,
+    0,
+    0
+   ]
+  ],
+  "serra_mar_a": [
+   [
+    "shop_hotel",
+    -5.6,
+    0,
+    0,
+    0
+   ],
+   [
+    "shop_cafe",
+    5.6,
+    0,
+    0,
+    0
+   ]
+  ],
+  "serra_mar_b": [
+   [
+    "shop_bakery",
+    -4.55,
+    0,
+    0,
+    0
+   ],
+   [
+    "shop_entry",
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    "shop_tea",
+    4.55,
+    0,
+    0,
+    0
+   ]
+  ],
+  "serra_mar_c": [
+   [
+    "shop_cafe",
+    -3.5,
+    0,
+    0,
+    0
+   ],
+   [
+    "shop_entry",
+    1.1,
+    0,
+    0,
+    0
+   ],
+   [
+    "shop_flowers",
+    4.6,
+    0,
+    0,
+    0
+   ]
+  ],
+  "serra_mar_d": [
+   [
+    "shop_diner",
+    -5.55,
+    0,
+    0,
+    0
+   ],
+   [
+    "shop_entry",
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    "shop_hotel",
+    5.55,
+    0,
+    0,
+    0
+   ]
+  ],
+  "serra_mar_e": [
+   [
+    "shop_pharmacy",
+    -5.1,
+    0,
+    0,
+    0
+   ],
+   [
+    "shop_entry",
+    -1.1,
+    0,
+    0,
+    0
+   ],
+   [
+    "shop_cafe",
+    4,
+    0,
+    0,
+    0
+   ]
+  ],
+  "serra_casa_d": [
+   [
+    "shop_cafe",
+    0,
+    0,
+    0,
+    0
+   ]
+  ],
+  "serra_casa_f": [
+   [
+    "shop_bakery",
+    -1.333,
+    0,
+    0,
+    0
+   ],
+   [
+    "shop_entry",
+    2.433,
+    0,
+    0,
+    0
+   ]
+  ],
+  "serra_casa_g": [
+   [
+    "shop_books",
+    -2.317,
+    0,
+    0,
+    0
+   ],
+   [
+    "shop_flowers",
+    2.317,
+    0,
+    0,
+    0
    ]
   ]
  },
@@ -8002,7 +11093,7 @@
   {
    "id": "hansaplatz",
    "file": "hdri/hansaplatz.hdr",
-   "bytes": 1728448,
+   "bytes": 1531041,
    "license": "CC0-1.0",
    "source": "https://polyhaven.com/a/hansaplatz",
    "authors": [
@@ -8012,7 +11103,7 @@
   {
    "id": "shanghai_bund",
    "file": "hdri/shanghai_bund.hdr",
-   "bytes": 1640377,
+   "bytes": 1305770,
    "license": "CC0-1.0",
    "source": "https://polyhaven.com/a/shanghai_bund",
    "authors": [
