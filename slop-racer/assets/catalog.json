@@ -1,6 +1,6 @@
 {
  "version": 1,
- "totalBytes": 63134216,
+ "totalBytes": 63485296,
  "models": [
   {
    "id": "brawler",
@@ -2565,12 +2565,12 @@
    "id": "garage_room",
    "kind": "city",
    "file": "models/city/garage_room.glb",
-   "bytes": 257492,
-   "triangles": 14312,
+   "bytes": 608572,
+   "triangles": 33931,
    "size": [
     25.8,
-    5.4,
-    20.6
+    5.41,
+    21.33
    ],
    "tags": [
     "city"
