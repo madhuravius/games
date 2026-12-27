@@ -1,12 +1,12 @@
 {
  "version": 1,
- "totalBytes": 50733488,
+ "totalBytes": 50661294,
  "models": [
   {
    "id": "brawler",
    "kind": "car",
    "file": "models/cars/brawler.glb",
-   "bytes": 310172,
+   "bytes": 286599,
    "triangles": 44486,
    "size": [
     2.18,
@@ -163,12 +163,12 @@
    "id": "gremlin",
    "kind": "car",
    "file": "models/cars/gremlin.glb",
-   "bytes": 318876,
+   "bytes": 303724,
    "triangles": 44902,
    "size": [
     1.98,
-    1.49,
-    4.53
+    1.66,
+    4.36
    ],
    "tags": [
     "cars"
@@ -320,7 +320,7 @@
    "id": "ronin",
    "kind": "car",
    "file": "models/cars/ronin.glb",
-   "bytes": 304627,
+   "bytes": 290569,
    "triangles": 43210,
    "size": [
     2.07,
@@ -477,7 +477,7 @@
    "id": "wheels",
    "kind": "wheels",
    "file": "models/cars/wheels.glb",
-   "bytes": 92651,
+   "bytes": 92292,
    "triangles": 12924,
    "size": [
     0.25,
@@ -504,7 +504,7 @@
    "id": "wisp",
    "kind": "car",
    "file": "models/cars/wisp.glb",
-   "bytes": 316843,
+   "bytes": 292771,
    "triangles": 45194,
    "size": [
     2.01,
@@ -661,7 +661,7 @@
    "id": "brawler_lod1",
    "kind": "lod",
    "file": "models/lods/brawler_lod1.glb",
-   "bytes": 111705,
+   "bytes": 100629,
    "triangles": 10232,
    "size": [
     2.18,
@@ -678,7 +678,7 @@
    "id": "brawler_lod2",
    "kind": "lod",
    "file": "models/lods/brawler_lod2.glb",
-   "bytes": 60112,
+   "bytes": 55933,
    "triangles": 3563,
    "size": [
     2.18,
@@ -695,12 +695,12 @@
    "id": "gremlin_lod1",
    "kind": "lod",
    "file": "models/lods/gremlin_lod1.glb",
-   "bytes": 117371,
-   "triangles": 10240,
+   "bytes": 110482,
+   "triangles": 10234,
    "size": [
     1.98,
-    1.49,
-    4.53
+    1.66,
+    4.36
    ],
    "tags": [
     "lods"
@@ -712,12 +712,12 @@
    "id": "gremlin_lod2",
    "kind": "lod",
    "file": "models/lods/gremlin_lod2.glb",
-   "bytes": 66602,
+   "bytes": 63275,
    "triangles": 3887,
    "size": [
     1.98,
-    1.49,
-    4.53
+    1.66,
+    4.36
    ],
    "tags": [
     "lods"
@@ -729,7 +729,7 @@
    "id": "ronin_lod1",
    "kind": "lod",
    "file": "models/lods/ronin_lod1.glb",
-   "bytes": 112015,
+   "bytes": 105124,
    "triangles": 9900,
    "size": [
     2.07,
@@ -746,7 +746,7 @@
    "id": "ronin_lod2",
    "kind": "lod",
    "file": "models/lods/ronin_lod2.glb",
-   "bytes": 60228,
+   "bytes": 57442,
    "triangles": 3442,
    "size": [
     2.07,
@@ -1630,8 +1630,8 @@
    "id": "wheels_lod1",
    "kind": "lod",
    "file": "models/lods/wheels_lod1.glb",
-   "bytes": 65851,
-   "triangles": 8939,
+   "bytes": 65735,
+   "triangles": 8941,
    "size": [
     0.25,
     0.66,
@@ -1647,8 +1647,8 @@
    "id": "wheels_lod2",
    "kind": "lod",
    "file": "models/lods/wheels_lod2.glb",
-   "bytes": 54802,
-   "triangles": 5280,
+   "bytes": 55009,
+   "triangles": 5275,
    "size": [
     0.25,
     0.66,
@@ -1664,7 +1664,7 @@
    "id": "wisp_lod1",
    "kind": "lod",
    "file": "models/lods/wisp_lod1.glb",
-   "bytes": 118096,
+   "bytes": 106183,
    "triangles": 10385,
    "size": [
     2.01,
@@ -1681,7 +1681,7 @@
    "id": "wisp_lod2",
    "kind": "lod",
    "file": "models/lods/wisp_lod2.glb",
-   "bytes": 66487,
+   "bytes": 61751,
    "triangles": 3885,
    "size": [
     2.01,
@@ -10964,6 +10964,17 @@
    "height": 256,
    "alpha": false,
    "bytes": 82990,
+   "license": "original",
+   "source": "generated"
+  },
+  {
+   "id": "night",
+   "group": "car",
+   "file": "car/night.webp",
+   "width": 1024,
+   "height": 512,
+   "alpha": false,
+   "bytes": 56726,
    "license": "original",
    "source": "generated"
   },
