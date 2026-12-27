@@ -1,1 +1,2 @@
+if (/[?&]lab=1(&|$)/.test(location.search) && !/[?&]full=1(&|$)/.test(location.search)) history.replaceState(null, '', location.pathname + location.search + '&full=1' + location.hash)
 window.__watchSite = {"back":{"href":"../index.html","label":"← About this AI"},"play":{"href":"../../../slop-racer/","label":"Play it yourself"},"run":"../replay.js","player":"../player.js","name":"AI: driver","scoreName":"points"}

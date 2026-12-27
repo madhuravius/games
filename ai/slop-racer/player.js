@@ -66,5 +66,5 @@ __watch.player({
   explain: null,
   marks: null,
   screen: null,
-  say: null,
+  say: ((name) => ({ coast: 'Foot off', go: 'Full throttle', brake: 'Brake', left: 'Steer left', right: 'Steer right' })[name] ?? name.replace('go ', 'Full throttle, ').replace('brake ', 'Brake, ').replace('slide ', 'Handbrake, ')),
 })
