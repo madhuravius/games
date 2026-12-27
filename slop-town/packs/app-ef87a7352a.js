@@ -2468,6 +2468,13 @@ export function createDetails($, get, on) {
     "services": {"per_covered_share": 0.15, "$note": "r demand + per_covered_share * how well the average home is covered by school, police, fire and hospital"},
     "parks": {"per_park_per_100_residents": 0.02, "max": 0.1}
   },
+  "maps": {
+    "$note": "Each kind of map's own economy, as multipliers: export_jobs and export_growth_per_year scale the outside world's buying (demand.i), per_resident the shops the residents want (demand.c). A number or a kind left out counts as 1.",
+    "island": {"export_jobs": 1, "export_growth_per_year": 1, "per_resident": 1},
+    "lake": {"export_jobs": 1, "export_growth_per_year": 1, "per_resident": 1},
+    "river": {"export_jobs": 1, "export_growth_per_year": 1, "per_resident": 1},
+    "coast": {"export_jobs": 1, "export_growth_per_year": 1, "per_resident": 1}
+  },
   "tax": {
     "$note": "One rate per zone, set by the player. Revenue a year = sum over buildings of people * per_capita[zone] * wealth * rate / 100 * how full it is. A rate away from neutral moves that zone's demand; above the decay threshold it also stresses every building of the zone, the rich most.",
     "rate": {"min": 0, "max": 20, "default": 9, "step": 1, "neutral": 9},
@@ -8837,12 +8844,16 @@ export function decay(city, dw) {
 // see sim.js.
 import { SERVICES, ZONES, clamp } from 'slop/sim-base.js';
 
+// how this kind of map scales one of the numbers below (see maps in economy.json)
+const mapScale = (city, key) => city.E.maps?.[city.t.kind]?.[key] ?? 1;
+
 // --- demand: what the town wants more of, eased so it never jumps ---
 export function demand(city, dw) {
   const { E, stats: s } = city, D = E.demand, T = E.tax, W = E.time.weeks_per_year;
   const tax = (z) => (city.tax[z] - T.rate.neutral) * T.demand_per_point * T.zone_sensitivity[z];
   const parks = [...city.civics.values()].filter((c) => E.decor[c.kind]).length;
-  const cWant = D.c.per_resident * s.residents, iWant = D.i.per_resident * s.residents + D.i.export_jobs + D.i.export_growth_per_year * city.week / W;
+  const exports = D.i.export_jobs * mapScale(city, 'export_jobs') + D.i.export_growth_per_year * mapScale(city, 'export_growth_per_year') * city.week / W;
+  const cWant = D.c.per_resident * mapScale(city, 'per_resident') * s.residents, iWant = D.i.per_resident * s.residents + exports;
   city.raw = {
     r: Math.max(D.r.floor, D.r.base * Math.max(0, 1 - s.residents / D.r.base_fades_by_residents)) + D.r.jobs_weight * (s.jobsAll - s.workers) / Math.max(s.workers, 40) + tax('r')
       + D.services.per_covered_share * s.homes.cover + Math.min(D.parks.max, parks * D.parks.per_park_per_100_residents * 100 / Math.max(100, s.residents))
