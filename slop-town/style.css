@@ -324,6 +324,7 @@ body.compact #views button.back .nm, body.compact #views button[aria-pressed="tr
 #ng-warn { margin: 0 0 8px; padding: 8px 12px; border-radius: 12px; background: rgba(255, 90, 110, .14); border: 1px solid rgba(255, 90, 110, .45); color: #ffb3bd; font-size: 13px; font-weight: 700; }
 #newgame .pair { display: flex; justify-content: flex-end; gap: 4px; margin: 0 0 6px; }
 #newgame .small { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
+#newgame #ng-trait { color: var(--text); font-weight: 700; margin: 0 0 8px; }
 .acts { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 16px; }
 .cta { padding: 10px 22px; border: 0; border-radius: 14px; cursor: pointer; font: 900 14px var(--font); color: #3b1d00; background: var(--accent); box-shadow: 0 3px 0 var(--accent-dark); }
 .cta:hover { transform: translateY(-1px); } .cta:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--accent-dark); }
