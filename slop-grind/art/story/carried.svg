@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 240" font-family="sans-serif" font-size="16" fill="#fff4df">
+<rect x="10" y="0" width="340" height="38" rx="7" fill="#75442d"/>
+<text x="22" y="24">Stretcher → Race to van</text>
+<path d="M22 38V67h12" stroke="#dfa563" stroke-width="2" fill="none"/>
+<rect x="34" y="48" width="316" height="38" rx="7" fill="#203439"/>
+<text x="46" y="72">Stop and kill the carriers</text>
+<path d="M46 86V115h12" stroke="#dfa563" stroke-width="2" fill="none"/>
+<rect x="58" y="96" width="292" height="38" rx="7" fill="#203439"/>
+<text x="70" y="120">Invite Pim → Camp</text>
+<path d="M46 86V163h12" stroke="#dfa563" stroke-width="2" fill="none"/>
+<rect x="58" y="144" width="292" height="38" rx="7" fill="#203439"/>
+<text x="70" y="168">Give Pim a medkit</text>
+<path d="M22 38V211h12" stroke="#dfa563" stroke-width="2" fill="none"/>
+<rect x="34" y="192" width="316" height="38" rx="7" fill="#203439"/>
+<text x="46" y="216">Van reached → Too late</text>
+</svg>
